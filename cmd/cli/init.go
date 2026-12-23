@@ -227,7 +227,7 @@ func NewInitCmd() (*cobra.Command, error) {
 	}
 
 	cmd.Flags().String("name", "", "Name of the project to create")
-	cmd.Flags().String("type", "", "Project type: static-page, http-api, or web-app")
+	cmd.Flags().String("type", "", "Project type: web-app or http-api")
 	cmd.Flags().String("dir", "", "Directory to create the project in (defaults to ./<name>)")
 	cmd.Flags().Bool("skip-install", false, "Skip automatically installing npm dependencies for project types that declare them")
 

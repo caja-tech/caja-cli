@@ -1035,21 +1035,17 @@ private const droppedHandlerCount = fn(handlers: [Handler]) -> Number {
 	return rest
 }
 
-# renderToString — the static-page terminal. Pure except for one
-# intentional side channel: it warns (via log.warn) when it walks a View
-# carrying handlers, since a static page has no JS runtime to attach them
-# to. Confirmed this actually surfaces at `caja build` time for a
-# static-page project: that build step runs the compiled binary once (to
-# populate dist/) with stdout/stderr wired to the CLI's own, so a log.warn
-# call here prints during `caja build` exactly like any other log.warn in a
-# static-page's own main.caja would.
+# renderToString — turns a View into HTML. Pure except for one intentional
+# side channel: it warns (via log.warn) about a handler whose script is empty,
+# which it cannot render. A web-app build runs the compiled program once to
+# populate dist/, so the warning shows up during `caja build`.
 #
 # An empty tag means "text node": styles()' throwaway View is the only one
 # this library builds, but a consumer could make one too, and rendering it
 # as its escaped text rather than as <>...</> is the sane reading.
 const renderToString = fn(target: View) -> String {
 	if (droppedHandlerCount(target.handlers) > 0) {
-		let msg = "caja-ui: view <${target.tag}> has Caja event handlers, but renderToString() drops them (no JS runtime in a static-page build) — use @caja/ui's onX functions to attach JavaScript instead"
+		let msg = "caja-ui: view <${target.tag}> has event handlers with no JavaScript, which renderToString() drops"
 		log.warn(msg, "")
 	}
 
