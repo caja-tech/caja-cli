@@ -1,30 +1,15 @@
 package lsp
 
 import (
-	"context"
 	"strings"
 
 	"github.com/owenrumney/go-lsp/lsp"
 )
 
-// FoldingRange implements textDocument/foldingRange, giving editors
-// collapsible #region/#endregion blocks (C#-style, optionally named:
-// "#region Setup" ... "#endregion"). #region/#endregion are ordinary "#"
-// comments to the rest of the pipeline — ast/analyzer never see them,
-// because skipWhitespace swallows every comment before the lexer emits a
-// token (see internal/pipeline/lexer/CLAUDE.md) — so there is no AST node
-// to hang a folding range on. This scans the raw document text instead,
-// tracking string/date-literal spans just enough that a "#" inside one
-// isn't mistaken for a comment.
-func (h *CajaHandler) FoldingRange(_ context.Context, params *lsp.FoldingRangeParams) ([]lsp.FoldingRange, error) {
-	h.mu.RLock()
-	text, ok := h.docs.Text(params.TextDocument.URI)
-	h.mu.RUnlock()
-	if !ok {
-		return nil, nil
-	}
-
-	kind := lsp.FoldingRangeKindRegion
+// regionFoldingRanges returns the collapsible #region/#endregion blocks in text
+// (C#-style, optionally named). They are ordinary "#" comments, which the lexer
+// never tokenizes, so there is no AST node for them and the raw text is scanned.
+func regionFoldingRanges(text string) []lsp.FoldingRange {
 	var ranges []lsp.FoldingRange
 	var openStarts []int
 
@@ -39,13 +24,13 @@ func (h *CajaHandler) FoldingRange(_ context.Context, params *lsp.FoldingRangePa
 		start := openStarts[len(openStarts)-1]
 		openStarts = openStarts[:len(openStarts)-1]
 		if m.line > start {
-			ranges = append(ranges, lsp.FoldingRange{StartLine: start, EndLine: m.line, Kind: &kind})
+			ranges = append(ranges, lsp.FoldingRange{StartLine: start, EndLine: m.line, Kind: foldKind(lsp.FoldingRangeKindRegion)})
 		}
 	}
 	// Any #region left on openStarts has no matching #endregion — left
 	// unfolded rather than guessing an end at EOF.
 
-	return ranges, nil
+	return ranges
 }
 
 type regionMarker struct {

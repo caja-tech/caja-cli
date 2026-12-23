@@ -1,7 +1,5 @@
-# A facade that named-imports Size purely to re-export it, the shape
-# @caja/siriguela uses to forward @caja/ui's CSSProperty. An enum has
-# no Go declaration of its own, so the re-export must NOT emit a forwarding
-# var for it.
+# Named-imports Size to use it here. An import is a local binding, so Size is
+# not part of this module's own exports.
 import { Size } from "second_types"
 
 const describe = fn(s: Size) -> Number {

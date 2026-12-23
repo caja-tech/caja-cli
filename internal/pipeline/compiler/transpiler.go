@@ -8,7 +8,6 @@ import (
 	"caja-cli/internal/pipeline/environment"
 
 	"fmt"
-	"sort"
 	"strings"
 )
 
@@ -910,7 +909,6 @@ func Transpile(program *ast.Program, a *analyzer.Analyzer, opts TranspileOptions
 					bodyBuf.WriteString(fmt.Sprintf("\t_ = %s\n", sanitizeIdentifier(ctx.CurrentModulePath)+"_"+constStmt.Name.Value))
 				}
 			}
-			writeReexportForwards(&bodyBuf, ctx)
 			bodyBuf.WriteString("\n")
 		}
 	}
@@ -1603,7 +1601,7 @@ func (s *%s) cajaClone() *%s {
 
 			return buf.String(), nil
 		}
-		if s.TargetType != "" || s.Signature != nil {
+		if s.TargetType.Text() != "" || s.Signature != nil {
 			sym, ok := a.GetSymbol(s)
 			if ok {
 				goType := ctx.mapSymbolToGoType(sym)
@@ -2140,6 +2138,16 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 			if modSym, isMod := objSym.(*symbol.ModuleSymbol); isMod && builtinModules[modSym.FilePath] {
 				return transpileBuiltinCall(modSym.FilePath, prop.Property.Value, e.Arguments, ctx)
 			}
+			// UFCS sugar: receiver.fn(args...) where receiver is a plain value
+			// (not a module), resolved by the analyzer against a function
+			// exported by an imported module (builtin or real) or declared
+			// as a top-level function in this file, whose first parameter
+			// type matches the receiver's type. Route through the same
+			// codegen the direct/qualified call form for that function
+			// already uses, with the receiver spliced in as argument 0.
+			if modulePath, isUFCS := a.GetUFCSModulePath(prop); isUFCS {
+				return transpileUFCSCall(modulePath, prop, e.Arguments, ctx)
+			}
 		} else if ident, ok := e.Function.(*ast.Identifier); ok {
 			importedMod := a.GetImportedModule(ident)
 			if importedMod != "" && builtinModules[importedMod] {
@@ -2171,17 +2179,7 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 		if resolved, ok := a.GetResolvedCallArguments(e); ok {
 			callArgs = resolved
 		}
-
-		args := []string{}
-		for _, arg := range callArgs {
-			argStr, err := transpileExpression(arg, ctx, "")
-			if err != nil {
-				return "", err
-			}
-			argStr = maybeShareValue(arg, argStr, ctx)
-			args = append(args, argStr)
-		}
-		return fmt.Sprintf("%s(%s)", fn, strings.Join(args, ", ")), nil
+		return transpileCallWithArgs(fn, callArgs, ctx)
 	case *ast.PropertyExpression:
 		objSym, _ := a.GetSymbol(e.Object)
 		if modSym, ok := objSym.(*symbol.ModuleSymbol); ok {
@@ -2622,87 +2620,6 @@ func transpileAwaitStatement(node *ast.AwaitStatement, ctx *transpileContext) (s
 	return buf.String(), nil
 }
 
-// writeReexportForwards closes the gap a facade module leaves when it named-
-// imports a value only to re-export it ("import { X } from sub", never
-// itself calling X) rather than declaring it directly: that ImportStatement
-// transpiles to a no-op comment, so nothing ever declares a Go symbol under
-// this module's own prefix, and a downstream caller who named-imports X
-// from THIS module gets an "undefined: <thisModule>_X" build failure even
-// though semantic analysis accepted the whole chain. For every such
-// re-exported name, emit a forwarding declaration pointing at the name's
-// immediate origin (one hop back — exactly what ScopeEntry.FilePath already
-// holds), so `caja build` sees `var thisModule_X = origin_X` and the
-// origin's own already-emitted declaration backs it. getOrderedModules
-// processes modules dependency-first, so the origin's declaration is
-// guaranteed to already exist by the time this runs — and since each hop
-// only ever needs the PRECEDING hop's name, this chains correctly through
-// arbitrarily many re-export hops with no "walk back to the true declarer"
-// logic required anywhere.
-//
-// Builtin-module re-exports (e.g. "import { max } from math", re-exported
-// rather than called) are deliberately skipped: a builtin has no real named
-// Go value to forward to (it's dispatched per-call-site, not materialized
-// as a symbol), so attempting this would trade today's
-// "undefined: facade_max" for an equally-broken "undefined: math_max"
-// instead of actually fixing anything. Left as a known, separate,
-// still-open limitation.
-//
-// A re-exported GENERIC function (TypeParameters non-empty, e.g. a
-// "fn<T>(...)" imported from a package like @caja/std) is skipped for a
-// different, structural reason, not a punted-on gap: Go has no way to name
-// an unbound generic function's type in a plain "var" declaration (only a
-// func/type declaration can itself introduce type parameters), so
-// "var facade_forEach func(*cajaArray[T], func(T) T) = std_forEach" is
-// invalid Go regardless of how it's derived — T isn't in scope on a var.
-// A module that only *calls* a generic import directly (the common case)
-// never goes through this forwarding path at all — Go's own call-site type
-// inference handles that fine; only re-exporting the generic value itself,
-// unforced to a concrete instantiation, is impossible to forward this way.
-func writeReexportForwards(bodyBuf *bytes.Buffer, ctx *transpileContext) {
-	names := make([]string, 0)
-	for name, entry := range ctx.analyzer.GlobalScope() {
-		if !entry.IsImport {
-			continue
-		}
-		// Names pulled in by `import * from ...` are deliberately not
-		// re-exported (the analyzer keeps them out of this module's export
-		// set), so nothing downstream can ever reference <thisModule>_<name>.
-		// Forwarding them would emit dead code proportional to the imported
-		// module's entire surface area.
-		if len(entry.WildcardModules) > 0 {
-			continue
-		}
-		if _, _, isBuiltin := symbol.GetStandardModule(entry.FilePath); isBuiltin {
-			continue
-		}
-		if fnSym, isFn := entry.Sym.(*symbol.FunctionSymbol); isFn && len(fnSym.TypeParameters) > 0 {
-			continue
-		}
-		// An enum has no Go declaration of its own to forward to (see the
-		// *ast.EnumStatement case: it emits nothing, and a member access
-		// transpiles straight to the member's literal value), so emitting
-		// `var thisModule_E T = origin_E` would reference a Go symbol that
-		// was never declared. Re-exporting an enum still works for both of
-		// its uses — as a type annotation, resolved through the symbol
-		// table, and as `E.Member`, inlined at the use site — neither of
-		// which needs a runtime value here.
-		if _, isEnum := entry.Sym.(*symbol.EnumSymbol); isEnum {
-			continue
-		}
-		names = append(names, name)
-	}
-	sort.Strings(names)
-
-	for _, name := range names {
-		entry := ctx.analyzer.GlobalScope()[name]
-		goType := ctx.mapSymbolToGoType(entry.Sym)
-		localName := sanitizeIdentifier(ctx.CurrentModulePath) + "_" + name
-		originName := sanitizeIdentifier(entry.FilePath) + "_" + name
-		bodyBuf.WriteString(fmt.Sprintf("\tvar %s %s = %s\n", localName, goType, originName))
-		bodyBuf.WriteString(fmt.Sprintf("\t_ = %s\n", localName))
-	}
-}
-
 func getOrderedModules(p *ast.Program, asts map[string]*ast.Program) []string {
 	var ordered []string
 	visited := make(map[string]bool)
@@ -2748,6 +2665,54 @@ func sanitizeIdentifier(path string) string {
 	s = strings.ReplaceAll(s, "-", "_")
 	s = strings.ReplaceAll(s, "@", "_") // scoped node_modules-style paths, e.g. "@caja/query"
 	return s
+}
+
+// transpileCallWithArgs transpiles a call to fn (a Go expression string
+// already resolved to callable form) applied to args, sharing the
+// per-argument transpileExpression + maybeShareValue logic used by every
+// non-builtin call path: the generic function-call codegen and UFCS calls
+// routed to a real module's function or a same-file top-level function.
+func transpileCallWithArgs(fn string, args []ast.Expression, ctx *transpileContext) (string, error) {
+	argStrs := make([]string, len(args))
+	for i, arg := range args {
+		argStr, err := transpileExpression(arg, ctx, "")
+		if err != nil {
+			return "", err
+		}
+		argStrs[i] = maybeShareValue(arg, argStr, ctx)
+	}
+	return fmt.Sprintf("%s(%s)", fn, strings.Join(argStrs, ", ")), nil
+}
+
+// transpileUFCSCall transpiles a UFCS-matched call (receiver.fn(args...))
+// to whatever the direct/qualified call form for the matched function
+// already emits, with the receiver spliced in as argument 0:
+//   - a builtin module's function (modulePath is a builtinModules key):
+//     the same transpileBuiltinCall dispatcher a real array.push(...) call
+//     uses.
+//   - a real (non-builtin) module's function: the same
+//     sanitizeIdentifier(modulePath)+"_"+name Go identifier the module's own
+//     definition is transpiled under (see prefixIdentifier) and that a
+//     direct qualified call to it already resolves to (see the
+//     *ast.PropertyExpression case above). Note this uses the callee's own
+//     module path, not ctx.CurrentModulePath (the caller's) — they only
+//     coincide when the UFCS call is inside the same module that declares
+//     the function.
+//   - a same-file top-level function (modulePath == ""): named exactly
+//     as its own `let` binding was, via the same prefixIdentifier(ctx, name)
+//     the definition site used — including the case where ctx itself is
+//     transpiling the entry script under a non-empty CurrentModulePath (the
+//     entry script is transpiled like any other module), so a bare name is
+//     NOT always correct here.
+func transpileUFCSCall(modulePath string, prop *ast.PropertyExpression, callArgs []ast.Expression, ctx *transpileContext) (string, error) {
+	args := append([]ast.Expression{prop.Object}, callArgs...)
+	if modulePath == "" {
+		return transpileCallWithArgs(prefixIdentifier(ctx, prop.Property.Value), args, ctx)
+	}
+	if builtinModules[modulePath] {
+		return transpileBuiltinCall(modulePath, prop.Property.Value, args, ctx)
+	}
+	return transpileCallWithArgs(sanitizeIdentifier(modulePath)+"_"+prop.Property.Value, args, ctx)
 }
 
 func prefixIdentifier(ctx *transpileContext, name string) string {
