@@ -4645,3 +4645,19 @@ let pair = Pair { a: xs, b: move xs }
 	}
 	runTestScenarios(t, scenarios)
 }
+
+// BUG-9.
+func TestElementsOfActiveVariablesHaveTypes(t *testing.T) {
+	runTestScenarios(t, []testScenario{
+		{
+			name:           "write",
+			input:          "let active xs = [1, 2]\nxs[0] = \"a\"\n",
+			expectedErrors: []string{"cannot assign String to array of Number"},
+		},
+		{
+			name:           "read",
+			input:          "let active m = {\"a\": 1}\nlet s: String = m[\"a\"]\n",
+			expectedErrors: []string{"cannot assign Number to"},
+		},
+	})
+}

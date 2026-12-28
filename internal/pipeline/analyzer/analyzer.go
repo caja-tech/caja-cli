@@ -2413,7 +2413,7 @@ func (a *Analyzer) resolveNamedCallArguments(n *ast.CallExpression, fnSymbol *sy
 
 // analyzeIndexExpression ensures the left side is an array or map and the index is valid.
 func (a *Analyzer) analyzeIndexExpression(n *ast.IndexExpression) symbol.Symbol {
-	leftSym := a.analyze(n.Left)
+	leftSym := symbol.WithoutActive(a.analyze(n.Left))
 	indexSym := a.analyze(n.Index)
 
 	if leftSym.Type() == environment.ARRAY_OBJ {
@@ -2441,7 +2441,7 @@ func (a *Analyzer) analyzeIndexExpression(n *ast.IndexExpression) symbol.Symbol 
 // the index is a number, and then evaluates the assigned value.
 func (a *Analyzer) analyzeIndexAssignmentStatement(n *ast.IndexAssignmentStatement) symbol.Symbol {
 	a.enforcePurity(n.Left, n.Token)
-	leftSym := a.analyze(n.Left)
+	leftSym := symbol.WithoutActive(a.analyze(n.Left))
 	idxSym := a.analyze(n.Index)
 	valSym := a.analyze(n.Value)
 

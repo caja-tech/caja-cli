@@ -303,7 +303,7 @@ func ensureUnshared(expr ast.Expression, ctx *transpileContext, buf *bytes.Buffe
 		}
 		leftSym, _ := a.GetSymbol(e.Left)
 		var elemExpr string
-		if _, isArr := leftSym.(*symbol.ArraySymbol); isArr {
+		if _, isArr := symbol.WithoutActive(leftSym).(*symbol.ArraySymbol); isArr {
 			elemExpr = fmt.Sprintf("%s.Data[int(%s)]", parent, index)
 		} else {
 			if indexSym, _ := a.GetSymbol(e.Index); isStructKeySymbol(indexSym) {
@@ -327,13 +327,77 @@ func ensureUnshared(expr ast.Expression, ctx *transpileContext, buf *bytes.Buffe
 			return "", err
 		}
 		if _, ok := expr.(*ast.Identifier); ok {
-			if sym, ok := a.GetSymbol(expr); ok && isSharableSymbol(sym) {
+			sym, ok := a.GetSymbol(expr)
+			if isActive(sym) {
+				name = activeValue // see writeInto
+			}
+			if ok && isSharableSymbol(sym) {
 				ctx.usedModules["cow_shared"] = true
 				buf.WriteString(fmt.Sprintf("if %s.cajaShared {\n%s = %s.cajaClone()\n}\n", name, name, name))
 			}
 		}
 		return name, nil
 	}
+}
+
+// activeValue is the Go variable that holds the contents of an active variable
+// while part of them is written.
+const activeValue = "_active"
+
+// activeRoot returns the active variable that a path starts at, or nil.
+func activeRoot(path ast.Expression, a *analyzer.Analyzer) *ast.Identifier {
+	switch e := path.(type) {
+	case *ast.PropertyExpression:
+		return activeRoot(e.Object, a)
+	case *ast.IndexExpression:
+		return activeRoot(e.Left, a)
+	case *ast.Identifier:
+		if sym, _ := a.GetSymbol(e); isActive(sym) {
+			return e
+		}
+	}
+	return nil
+}
+
+// writeInto returns the statements that store val in one part of container,
+// which place spells given the Go expression for the container.
+func writeInto(container ast.Expression, safe []ast.Expression, val string, ctx *transpileContext, place func(container string) (string, error)) (string, error) {
+	var buf bytes.Buffer
+	left, err := ensureUnshared(container, ctx, &buf)
+	if err != nil {
+		return "", err
+	}
+	target, err := place(left)
+	if err != nil {
+		return "", err
+	}
+
+	root := activeRoot(container, ctx.analyzer)
+	if root == nil {
+		buf.WriteString(fmt.Sprintf("%s = %s", target, val))
+		return guardSafeWrite(safe, buf.String(), ctx)
+	}
+
+	// Set is what updates everything that reacts to the variable. The value
+	// comes first because computing it may write to the same variable.
+	cell := resolveIdentifierGoName(root, ctx)
+	value := val
+	var before string
+	if val != "nil" {
+		value = "_value"
+		before = fmt.Sprintf("_value := %s\n", val)
+	}
+	buf.WriteString(fmt.Sprintf("%s = %s\n%s.Set(%s)", target, value, cell, activeValue))
+	code, err := guardSafeWrite(safe, buf.String(), ctx)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("{\n%s%s := %s.Get()\n%s\n}", before, activeValue, cell, code), nil
+}
+
+func isActive(sym symbol.Symbol) bool {
+	_, ok := sym.(*symbol.ActiveSymbol)
+	return ok
 }
 
 // guardSafeWrite makes the statement code, which writes to a path, run only if
@@ -388,6 +452,9 @@ func isSharableSymbol(sym symbol.Symbol) bool {
 	}
 	if nullableSym, ok := sym.(*symbol.NullableSymbol); ok {
 		return isSharableSymbol(nullableSym.Underlying)
+	}
+	if isActive(sym) {
+		return isSharableSymbol(symbol.WithoutActive(sym))
 	}
 	switch s := sym.(type) {
 	case *symbol.StructInstanceSymbol, *symbol.StructDefSymbol, *symbol.ArraySymbol, *symbol.MapSymbol:
@@ -1490,27 +1557,19 @@ func transpileStatement(stmt ast.Statement, ctx *transpileContext) (string, erro
 			return "", err
 		}
 
-		var buf bytes.Buffer
-		left, err := ensureUnshared(s.Left, ctx, &buf)
-		if err != nil {
-			return "", err
-		}
-		index, err := transpileExpression(s.Index, ctx, "")
-		if err != nil {
-			return "", err
-		}
-		leftSym, _ := a.GetSymbol(s.Left)
-		if _, isArr := leftSym.(*symbol.ArraySymbol); isArr {
-			buf.WriteString(fmt.Sprintf("%s.Data[int(%s)] = %s", left, index, val))
-			return guardSafeWrite(safeObjects(s.Left), buf.String(), ctx)
-		}
-
-		if indexSym, _ := a.GetSymbol(s.Index); isStructKeySymbol(indexSym) {
-			index += ".Key()"
-		}
-
-		buf.WriteString(fmt.Sprintf("%s.Data[%s] = %s", left, index, val))
-		return guardSafeWrite(safeObjects(s.Left), buf.String(), ctx)
+		return writeInto(s.Left, safeObjects(s.Left), val, ctx, func(left string) (string, error) {
+			index, err := transpileExpression(s.Index, ctx, "")
+			if err != nil {
+				return "", err
+			}
+			if _, isArr := symbol.WithoutActive(container).(*symbol.ArraySymbol); isArr {
+				return fmt.Sprintf("%s.Data[int(%s)]", left, index), nil
+			}
+			if indexSym, _ := a.GetSymbol(s.Index); isStructKeySymbol(indexSym) {
+				index += ".Key()"
+			}
+			return fmt.Sprintf("%s.Data[%s]", left, index), nil
+		})
 	case *ast.PropertyAssignmentStatement:
 		objSym, _ := a.GetSymbol(s.Object)
 		val, err := transpileValue(s.Value, ctx, "", fieldType(objSym, s.Property.Value))
@@ -1522,18 +1581,13 @@ func transpileStatement(stmt ast.Statement, ctx *transpileContext) (string, erro
 			return fmt.Sprintf("%s_%s = %s", sanitizeIdentifier(modSym.FilePath), s.Property.Value, val), nil
 		}
 
-		var buf bytes.Buffer
-		left, err := ensureUnshared(s.Object, ctx, &buf)
-		if err != nil {
-			return "", err
-		}
-		exportedName := strings.ToUpper(s.Property.Value[:1]) + s.Property.Value[1:]
-		buf.WriteString(fmt.Sprintf("%s.%s = %s", left, exportedName, val))
 		objects := safeObjects(s.Object)
 		if s.Safe {
 			objects = append(objects, s.Object)
 		}
-		return guardSafeWrite(objects, buf.String(), ctx)
+		return writeInto(s.Object, objects, val, ctx, func(left string) (string, error) {
+			return left + "." + strings.ToUpper(s.Property.Value[:1]) + s.Property.Value[1:], nil
+		})
 	case *ast.BlockStatement:
 		var buf bytes.Buffer
 		buf.WriteString("{\n")
@@ -1762,6 +1816,7 @@ func uncheckedConstraint(given, wanted symbol.Symbol) *symbol.ConstraintSymbol {
 }
 
 func withoutNil(sym symbol.Symbol) symbol.Symbol {
+	sym = symbol.WithoutActive(sym)
 	if nullable, ok := sym.(*symbol.NullableSymbol); ok {
 		return nullable.Underlying
 	}
@@ -2097,6 +2152,7 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 			return "", err
 		}
 		leftSym, _ := a.GetSymbol(e.Left)
+		leftSym = symbol.WithoutActive(leftSym)
 		if _, isArr := leftSym.(*symbol.ArraySymbol); isArr {
 			return fmt.Sprintf("%s.Data[int(%s)]", left, index), nil
 		}

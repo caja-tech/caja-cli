@@ -372,3 +372,49 @@ import "./counter"
 log.info("value", tool.get(counter.make()))
 `, "[INFO] loading 1\n[INFO] value 1\n")
 }
+
+// BUG-9.
+func TestWritingAnElementUpdatesReactiveVariables(t *testing.T) {
+	expectOutput(t, `import "log"
+type Item struct {
+	price Number
+	next Item?
+}
+let sum = fn(xs: [Number]) -> Number { return xs[0] + xs[1] }
+let get = fn(m: map[String]Number) -> Number { return m["a"] }
+let corner = fn(g: [[Number]]) -> Number { return g[1][0] }
+let price = fn(items: [Item]) -> Number { return items[0].price }
+
+let active xs = [1, 2]
+let copy = xs
+let active total = sum(react xs)
+xs[0] = 9
+xs[1] = xs[0] + 1
+log.info("array", total)
+log.info("copy", copy[0])
+
+let active prices = {"a": 1}
+let active a = get(react prices)
+prices["a"] = 5
+log.info("map", a)
+
+let active grid = [[1, 2], [3, 4]]
+let before = grid
+let active c = corner(react grid)
+grid[1][0] = 8
+log.info("grid", c)
+log.info("before", before[1][0])
+
+let active items = [Item { price: 1, next: nil }]
+let active p = price(react items)
+items[0].price = 7
+items[0].next?.price = 100
+log.info("field", p)
+`, `[INFO] array 19
+[INFO] copy 1
+[INFO] map 5
+[INFO] grid 8
+[INFO] before 3
+[INFO] field 7
+`)
+}
