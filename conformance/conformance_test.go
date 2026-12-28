@@ -4,15 +4,22 @@ package conformance
 
 import (
 	"bytes"
+	"errors"
 	"go/format"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"caja-cli/internal/file"
+	"caja-cli/internal/ilruntime"
+	"caja-cli/internal/pipeline/analyzer"
+	"caja-cli/internal/pipeline/ast"
 	"caja-cli/internal/pipeline/compiler"
+	"caja-cli/internal/pipeline/il"
 	"caja-cli/internal/script"
 	"caja-cli/internal/toolchain"
 )
@@ -158,6 +165,104 @@ func check(t *testing.T, want expectation, stdout, stderr string, runErr error) 
 
 func runOnGo(t *testing.T, path string) (string, string, error) {
 	t.Helper()
+	program, analyzed := parse(t, path)
+	goCode, err := compiler.Transpile(program, analyzed, compiler.TranspileOptions{PrintResult: true})
+	if err != nil {
+		t.Fatalf("transpilation failed: %v", err)
+	}
+	formatted, err := format.Source([]byte(goCode))
+	if err != nil {
+		t.Fatalf("generated Go is invalid: %v\n%s", err, goCode)
+	}
+	var stdout, stderr bytes.Buffer
+	err = compiler.Run(string(formatted), nil, nil, &stdout, &stderr)
+	return strings.ReplaceAll(stdout.String(), "\r\n", "\n"), stderr.String(), err
+}
+
+// pendingFile lists the programs that use features the IL backend doesn't have
+// yet. The list may only shrink.
+const pendingFile = "il_pending.txt"
+
+// TestILBackend runs every program on the Caja runtime, except the pending
+// ones, which must fail because of an unsupported feature and nothing else.
+func TestILBackend(t *testing.T) {
+	text, _ := readOptional(t, pendingFile)
+	pending := map[string]bool{}
+	for _, name := range strings.Fields(text) {
+		pending[name] = true
+	}
+	t.Setenv(ilruntime.PathVariable, buildRuntime(t))
+	dir := t.TempDir()
+	// A group, so that the parallel programs end before t.Setenv is undone.
+	t.Run("programs", func(t *testing.T) {
+		for _, base := range programs(t) {
+			name := filepath.ToSlash(base)
+			isPending := pending[name]
+			delete(pending, name)
+			t.Run(name, func(t *testing.T) {
+				program, analyzed := parse(t, base+file.EXTENSION)
+				module, err := il.Generate(program, analyzed)
+				var unsupported *il.UnsupportedError
+				if isPending {
+					if !errors.As(err, &unsupported) {
+						t.Fatalf("remove it from %s: it compiles now, or fails for another reason (%v)", pendingFile, err)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				path := filepath.Join(dir, strings.ReplaceAll(name, "/", "-")+file.IL_EXTENSION)
+				if err := os.WriteFile(path, []byte(module.String()), 0644); err != nil {
+					t.Fatal(err)
+				}
+				var stdout, stderr bytes.Buffer
+				err = ilruntime.Run(path, nil, nil, &stdout, &stderr)
+				want, _ := readExpectation(t, base)
+				check(t, want, stdout.String(), stderr.String(), err)
+				if t.Failed() {
+					t.Logf("IL:\n%s", module)
+				}
+			})
+		}
+	})
+	for name := range pending {
+		t.Errorf("%s lists %s, which doesn't exist", pendingFile, name)
+	}
+}
+
+// buildRuntime returns the path of caja-rt, built from runtime/ unless CAJA_RT
+// already names one. Without Rust there is nothing to test.
+func buildRuntime(t *testing.T) string {
+	t.Helper()
+	if path := os.Getenv(ilruntime.PathVariable); path != "" {
+		return path
+	}
+	cargo, err := exec.LookPath("cargo")
+	if err != nil {
+		home, _ := os.UserHomeDir()
+		if cargo, err = exec.LookPath(filepath.Join(home, ".cargo", "bin", "cargo")); err != nil {
+			t.Skip("Rust is not installed, so the Caja runtime can't be built")
+		}
+	}
+	build := exec.Command(cargo, "build", "--quiet", "--locked")
+	build.Dir = filepath.Join("..", "runtime")
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("can't build the Caja runtime: %v\n%s", err, output)
+	}
+	name := "caja-rt"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	path, err := filepath.Abs(filepath.Join(build.Dir, "target", "debug", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func parse(t *testing.T, path string) (*ast.Program, *analyzer.Analyzer) {
+	t.Helper()
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		t.Fatal(err)
@@ -170,15 +275,5 @@ func runOnGo(t *testing.T, path string) (string, string, error) {
 	if err != nil {
 		t.Fatalf("analysis failed: %v", err)
 	}
-	goCode, err := compiler.Transpile(program, analyzed, compiler.TranspileOptions{PrintResult: true})
-	if err != nil {
-		t.Fatalf("transpilation failed: %v", err)
-	}
-	formatted, err := format.Source([]byte(goCode))
-	if err != nil {
-		t.Fatalf("generated Go is invalid: %v\n%s", err, goCode)
-	}
-	var stdout, stderr bytes.Buffer
-	err = compiler.Run(string(formatted), nil, nil, &stdout, &stderr)
-	return strings.ReplaceAll(stdout.String(), "\r\n", "\n"), stderr.String(), err
+	return program, analyzed
 }

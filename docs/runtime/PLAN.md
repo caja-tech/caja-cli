@@ -5,10 +5,10 @@ The goal is to replace the Go backend with [Caja IL](IL.md) and a Rust runtime, 
 ## Rules that keep this under control
 
 1. **The Go backend stays the default until phase 7.** Until then the IL backend is opt-in: `--backend il`.
-2. **One phase, one pull request into `develop`.** If a phase grows too big, split it; don't start the next one early.
-3. **A phase is done when its "Done when" list passes in CI**, not when the code is written.
+2. **All phases are built on `feature/caja-runtime`, one at a time.** Each phase ends with its own commit, and the next one starts only when it is done. The branch is merged into `develop` when we decide to, not after every phase.
+3. **A phase is done when its "Done when" list passes**, not when the code is written. The project has no CI yet, so that means running `go test ./...` and, in `runtime/`, `cargo test` and `cargo clippy --all-targets`.
 4. **Unsupported features fail clearly.** The IL generator says `not supported by the IL backend yet: async (file:line)`. It never emits wrong IL.
-5. **The spec changes first.** If the code needs to differ from `IL.md`, update `IL.md` in the same pull request.
+5. **The spec changes first.** If the code needs to differ from `IL.md`, update `IL.md` in the same commit.
 
 ## Layout
 
@@ -32,17 +32,16 @@ The goal is to replace the Go backend with [Caja IL](IL.md) and a Rust runtime, 
 | 7. Distribution | Single executables, npm; IL becomes the default | 6 |
 | 8. Clean-up | Go backend and toolchain download removed | 7 |
 
-## Phase 0: Foundations
+## Phase 0: Foundations (done)
 
 - Set up the Rust workspace in `runtime/` with a pinned Rust version.
-- Add a CI workflow that runs the Go and Rust tests. Today the only workflow publishes to npm.
 - Create the conformance suite: each program has an expected output, plus an optional separate one for the Go backend, used only for the differences in IL.md section 13.
 - Write conformance programs for the existing language features. 28 of the 49 samples print nothing, so comparing their output would prove nothing.
 - Keep number literals exact: the parser stores a `float64`, so the IL generator must use the token's original text.
 
-**Done when** CI is green, the Go backend passes the suite, and every listed difference has a test.
+**Done when** all tests are green, the Go backend passes the suite, and every listed difference has a test.
 
-## Phase 1: First program
+## Phase 1: First program (done)
 
 - **Go:** IL model and text writer; generator for numbers, strings, booleans, `let`/`const`, assignment, `if`, functions, direct calls, tail calls, interpolation and `log.info`/`warn`/`error`.
 - **Rust:** decimal128 numbers, IL reader, verifier, interpreter loop, traps with Caja locations.
@@ -50,7 +49,9 @@ The goal is to replace the Go backend with [Caja IL](IL.md) and a Rust runtime, 
 - **Finding the runtime:** `caja` uses the path in `CAJA_RT` if it is set, for development, and otherwise looks for `caja-rt` (`caja-rt.exe` on Windows) next to its own executable, after resolving symbolic links. It never searches `PATH`, where it could pick up another version. If neither exists, or `CAJA_RT` points to nothing, the error names the path it tried.
 - **Running it:** `caja start` passes through arguments, standard input, output and error, signals and the exit code.
 
-First task: choose the decimal library. It must give 34 digits, half-even rounding and correct `sqrt`, `pow` and `log`. If none qualifies, use the best one for the basic operations and write the rest ourselves.
+**The decimal library:** `runtime/caja-rt/src/number.rs` does the arithmetic and all rounding itself, on 128-bit integers with a big-integer fallback. `dashu-float` 0.6.4 only provides `ln` and `exp`, at higher precision. We tried it for everything, and checking against Python's `decimal` found one sum rounded the wrong way, and its `pow` didn't finish on some inputs. `number_vectors.py` repeats that check.
+
+**Pending programs:** `conformance/il_pending.txt` lists the programs the IL backend can't compile yet. A test fails if a listed program starts to compile, so each phase must shorten it.
 
 **Done when** the matching conformance programs pass, `0.1 + 0.2 == 0.3` with variables, a deep non-tail recursion traps instead of crashing, and random malformed IL never crashes the verifier.
 
@@ -61,6 +62,7 @@ This is the most important checkpoint: every layer exists, and changing the desi
 - Structs, arrays, maps, nested `set`, indexing, equality by content, text forms.
 - Reference counting, copy-on-write, `move`.
 - Nullables and `?.`, unions and `is`, constraints, enums.
+- Decide what a script does when it returns a value on only some paths. Phase 1 rejects it.
 
 Watch for: the AST keeps struct fields and map pairs in Go maps, whose order is random. The generator must emit them in source order.
 

@@ -39,7 +39,9 @@ Two cross-cutting support packages sit underneath/beside that chain:
 
 A Rust runtime that will replace the Go backend. Read [docs/runtime/PLAN.md](docs/runtime/PLAN.md) for the phases and [docs/runtime/IL.md](docs/runtime/IL.md) for the language it runs.
 
-- **[runtime](runtime)** — the Rust workspace. Run `cargo test` from inside it.
+- **[internal/pipeline/il](internal/pipeline/il/generate.go)** — generates IL from the analyzed AST, beside the Go `compiler`. Selected with `--backend il`.
+- **[internal/ilruntime](internal/ilruntime/ilruntime.go)** — finds `caja-rt` (`CAJA_RT`, or next to `caja`) and runs it, for `caja start` and `caja run --backend il`.
+- **[runtime](runtime)** — the Rust workspace: reader, verifier and interpreter. Run `cargo test` from inside it.
 - **[conformance](conformance/README.md)** — programs with hand-written expected results that every backend must pass.
 
 ## The composition root and the client

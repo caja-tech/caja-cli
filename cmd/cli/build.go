@@ -105,6 +105,24 @@ func NewBuildCmd() (*cobra.Command, error) {
 				return fmt.Errorf("the --file flag is required to compile a script (or run this from a directory containing %s)", project.ManifestFile)
 			}
 
+			useIL, err := usesILBackend(cmd)
+			if err != nil {
+				return err
+			}
+			if useIL {
+				for _, name := range []string{"os", "arch", "emit-go"} {
+					if cmd.Flags().Changed(name) {
+						return fmt.Errorf("--%s doesn't apply to the IL backend", name)
+					}
+				}
+				output := strings.TrimSuffix(filePath, filepath.Ext(filePath)) + file.IL_EXTENSION
+				if err := writeIL(filePath, output); err != nil {
+					return err
+				}
+				fmt.Printf("Successfully built %s\n", output)
+				return nil
+			}
+
 			goCode, err := transpileCajaFile(filePath)
 			if err != nil {
 				return err
@@ -164,6 +182,7 @@ func NewBuildCmd() (*cobra.Command, error) {
 	}
 
 	cmd.Flags().StringP("file", "f", "", "File path of the script to compile")
+	addBackendFlag(cmd)
 	cmd.Flags().Bool("emit-go", false, "Emit the intermediate Go source code alongside the binary")
 	cmd.Flags().String("os", "", "Target OS for cross-compilation (mirrors Go's GOOS, e.g. linux, darwin, windows); defaults to the host OS when omitted")
 	cmd.Flags().String("arch", "", "Target architecture for cross-compilation (mirrors Go's GOARCH, e.g. amd64, arm64); defaults to the host architecture when omitted")

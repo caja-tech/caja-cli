@@ -1,6 +1,8 @@
 package main
 
 import (
+	"caja-cli/internal/ilruntime"
+	"errors"
 	"fmt"
 	"os"
 )
@@ -62,7 +64,14 @@ func main() {
 		os.Exit(1)
 	}
 
+	start, err := NewStartCmd()
+	if err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+
 	root.AddCommand(run)
+	root.AddCommand(start)
 	root.AddCommand(encode)
 	root.AddCommand(decode)
 	root.AddCommand(lsp)
@@ -72,6 +81,10 @@ func main() {
 	root.AddCommand(initCmd)
 
 	if err := root.Execute(); err != nil {
+		var exit *ilruntime.ExitError
+		if errors.As(err, &exit) {
+			os.Exit(exit.Code)
+		}
 		fmt.Println(err)
 		os.Exit(1)
 	}

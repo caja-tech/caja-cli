@@ -1,0 +1,9 @@
+import "log"
+let a = true
+let b = false
+a = b or a
+log.info("or", a)
+b = a and !b
+log.info("and", b)
+a = (a xor b) or (b and a)
+log.info("mixed", a)

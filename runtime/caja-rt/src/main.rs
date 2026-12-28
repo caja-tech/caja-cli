@@ -1,27 +1,51 @@
-//! The Caja runtime. It runs Caja IL, described in `docs/runtime/IL.md`.
-
+use std::io::Write;
 use std::process::ExitCode;
 
-/// The IL version this runtime reads: the number on a file's `.il` line.
-const IL_VERSION: u32 = 1;
+use caja_rt::interpreter::{self, Limits};
+use caja_rt::syntax::IL_VERSION;
+use caja_rt::verify;
 
-/// Exit code for wrong usage. Code 1 is reserved for programs that trap.
-const EXIT_USAGE: u8 = 2;
+/// Exit code when no program ran: wrong usage, or a file that is missing or
+/// invalid. Code 1 is for programs that trap.
+const EXIT_NOT_RUN: u8 = 2;
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    match args.as_slice() {
-        [flag] if flag == "--version" => {
-            println!("caja-rt {} (IL {IL_VERSION})", env!("CARGO_PKG_VERSION"));
+    // Arguments after the file belong to the program. Nothing reads them yet.
+    let Some(first) = std::env::args_os().nth(1) else {
+        eprintln!("usage: caja-rt <file.cajail> | --version");
+        return ExitCode::from(EXIT_NOT_RUN);
+    };
+    if first == "--version" {
+        println!("caja-rt {} (IL {IL_VERSION})", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
+    }
+    let text = match std::fs::read_to_string(&first) {
+        Ok(text) => text,
+        Err(error) => {
+            eprintln!("error: cannot read {}: {error}", first.display());
+            return ExitCode::from(EXIT_NOT_RUN);
+        }
+    };
+    let program = match verify::load(&text) {
+        Ok(program) => program,
+        Err(error) => {
+            eprintln!("error: {}: {error}", first.display());
+            return ExitCode::from(EXIT_NOT_RUN);
+        }
+    };
+    let mut output = std::io::stdout().lock();
+    match interpreter::run(&program, &mut output, Limits::default()) {
+        Ok(result) => {
+            let written = result.map_or(Ok(()), |value| writeln!(output, "{value}"));
+            if let Err(error) = written {
+                eprintln!("error: cannot write output: {error}");
+                return ExitCode::FAILURE;
+            }
             ExitCode::SUCCESS
         }
-        [_file] => {
-            eprintln!("error: running IL files is not supported yet");
-            ExitCode::from(EXIT_USAGE)
-        }
-        _ => {
-            eprintln!("usage: caja-rt <file.cajail> | --version");
-            ExitCode::from(EXIT_USAGE)
+        Err(trap) => {
+            eprintln!("{trap}");
+            ExitCode::FAILURE
         }
     }
 }

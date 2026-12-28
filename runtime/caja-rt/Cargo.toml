@@ -8,3 +8,8 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+# Decimal arithmetic for results that don't fit the fast path in number.rs.
+dashu-float = { version = "0.6.4", default-features = false, features = ["std"] }
+dashu-int = { version = "0.6.5", default-features = false, features = ["std"] }

@@ -50,6 +50,17 @@ func NewRunCmd() (*cobra.Command, error) {
 
 			baseDir := filepath.Dir(filePath)
 
+			useIL, err := usesILBackend(cmd)
+			if err != nil {
+				return err
+			}
+			if useIL {
+				if cmd.Flags().Changed("export") {
+					return fmt.Errorf("--export is not supported by the IL backend yet")
+				}
+				return runIL(filePath)
+			}
+
 			program, _, a, err := script.ParseWithDir(string(sourceCode), baseDir, filePath)
 			if err != nil {
 				return err
@@ -85,6 +96,7 @@ func NewRunCmd() (*cobra.Command, error) {
 	}
 
 	cmd.Flags().StringP("file", "f", "", "File path of the script to run")
+	addBackendFlag(cmd)
 	cmd.Flags().StringP("export", "e", "", "File name to export log values to (e.g. data.csv)")
 
 	return cmd, nil

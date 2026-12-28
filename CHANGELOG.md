@@ -15,6 +15,7 @@ All notable changes to the Caja Language and CLI will be documented in this file
 - **`js` builtin module**: `js.raw(code)` parses a string literal as JavaScript at compile time and returns a `Script`. A `Script` can be used wherever a `String` is expected, but not the other way round.
 - **Enum types**: closed `enum` declarations, such as `enum Size { Small = "s" }`. A member can be used where a `String` is expected, but a plain `String` is not accepted as the enum.
 - **Zero-parameter trailing lambdas**: `call(args) => { ... }` passes a function with no parameters as the last argument.
+- **Caja IL backend (experimental)**: `caja build --backend il` compiles a script to readable IL (`.cajail`), `caja start` runs it on the new Caja runtime, and `caja run --backend il` does both. Numbers are exact decimals with 34 digits. It supports numbers, strings, Booleans, functions and `log` so far, and the runtime must be built from `runtime/` with Cargo. Go stays the default backend.
 - **Code folding for `#region`/`#endregion`** in the language server and the VS Code extension.
 - **`caja init` installs npm dependencies** for any project type whose template has a `package.json`, and now creates nested template folders.
 

@@ -1,6 +1,6 @@
 # Caja IL, version 1
 
-Status: **draft**. Nothing here is implemented yet; see [PLAN.md](PLAN.md) for the order of work.
+Status: **draft**, implemented up to phase 1 of [PLAN.md](PLAN.md): numbers, strings, Booleans, functions and `log`.
 
 Caja IL is the typed, human-readable intermediate language between the Caja compiler (Go) and the Caja runtime (Rust).
 
@@ -76,7 +76,7 @@ small:
 - Every path must end in `ret`, `tailcall`, `trap` or a jump. A `Nothing` function uses `ret` with no operand.
 - `.func memo @name(...)` marks a memoized function (section 7).
 
-Top-level statements become `@main`. If the script returns a value, `@main` returns it.
+Top-level statements become `@main`. If the script returns a value, or ends with an expression that has one, `@main` returns it and the runtime prints its text form. An early `return` ends the script and gives its result in the same way.
 
 ## 4. Types
 
@@ -113,9 +113,10 @@ How Caja types map to these:
 
 - `add`, `sub` and `mul` are exact whenever the result fits in 34 digits. So `0.1 + 0.2 == 0.3` is `true`.
 - Results that don't fit, such as `1 / 3`, are rounded to 34 digits, **half to even**. No finite decimal format can store them exactly.
-- There is no NaN, infinity or negative zero. Division by zero, overflow and undefined results such as `sqrt(-1)` **trap**. Underflow gives zero.
+- There is no NaN, infinity or negative zero. Division by zero, overflow and undefined results such as `sqrt(-1)` **trap**. A result closer to zero than 1e-6143 becomes zero.
 - `1.0` and `1` are the same value. They compare equal, print the same and are the same map key.
 - `mod` takes the sign of the dividend: `-7 % 3` is `-1`.
+- `pow` works for any base with a whole exponent, and for positive bases with any exponent. `0 ^ 0` is `1`; zero to a negative power is a division by zero.
 - `pow`, `math.sqrt` and `math.log` return the exact result rounded to 34 digits, half to even.
 - `math.round` rounds halves **away from zero**, as it does today: `2.5` gives `3`, `-2.5` gives `-3`.
 - `math.PI` is `3.141592653589793238462643383279503`; `math.E` is `2.718281828459045235360287471352662`.
@@ -150,10 +151,10 @@ Caja has value semantics: after `let b = a`, changing `b` never changes `a`. The
 
 | Instruction | Effect |
 |---|---|
-| `const %d, LITERAL` | Number, `"string"`, `true`, `false`, `nil` or `date"2026-12-28"` |
+| `const %d, LITERAL` | Number (`-` allowed), `"string"`, `true`, `false`, `nil` or `date"2026-12-28"` |
 | `copy %d, %a` | Share |
 | `move %d, %a` | Transfer; `%a` is dead afterwards |
-| `gload %d, @g` / `gstore @g, %a` | Read or write a global |
+| `gload %d, @g` / `gstore @g, %a` | Read or write a global. Reading one before it is written traps |
 
 String literals support `\"`, `\\`, `\n`, `\r`, `\t` and `\u{HEX}`.
 
@@ -197,7 +198,9 @@ For a callee that returns `Nothing`, the destination is `_`: `sys _, log.info(%m
 
 Arguments are evaluated left to right, and struct and map literals in source order. Named arguments, pipes (`|>`, `?>`) and `x.f()` calls are resolved by the compiler and leave no trace in the IL.
 
-Call depth is limited only by a configurable frame count, 1,000,000 by default. Frames live on the heap, so exceeding it is an ordinary trap.
+Call depth is limited only by 1,000,000 frames and 16,000,000 registers in total (512 MB). Frames live on the heap, so exceeding either is an ordinary trap.
+
+The compiler uses `tailcall` only when a function calls itself, because a replaced frame disappears from the call stack that an error shows.
 
 **Memo functions** keep one cache per function. Keys are the full argument values compared by content, not a hash alone, so two different inputs can never share a result.
 
@@ -329,7 +332,9 @@ error: division by zero
     at main (pricing.caja:12)
 ```
 
-The conformance suite fixes the wording of each message: `division by zero`, `index out of range`, `index must be a whole number`, `key not found`, `invalid date pattern`.
+A stack of more than 21 calls shows the 10 innermost and the 10 outermost. Exit code 2 means that the program never ran: wrong usage, or a missing or invalid file.
+
+The conformance suite fixes the wording of each message: `division by zero`, `number too large`, `result is undefined`, `too many nested calls`, `index out of range`, `index must be a whole number`, `key not found`, `invalid date pattern`.
 
 The verifier reports the IL line instead, because its errors mean a compiler bug or a hand-edited file.
 
@@ -358,6 +363,8 @@ Each difference below was checked by running the current backend, except the thr
 | `1 / 3` | `0.3333333333333333` (about 16 digits) | 34 digits |
 | The literal `9007199254740993` | `9.007199254740992e+15` | `9007199254740993` |
 | `1 / 0` | `+Inf` | Trap |
+| `(-8) ^ 0.5` | `NaN` | Trap |
+| `return "x"` inside a top-level `if` | Stops and prints nothing | Stops and prints `x` |
 | `arr[i]` with `i = 1.9` | Element 1 | Trap |
 | Two equal structs or arrays, `==` | `false`; `true` only while they share storage | `true` |
 | `m["zzz"]`, key missing, on `map[String]Number` | `0` | Trap |
