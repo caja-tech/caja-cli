@@ -332,6 +332,42 @@ func ensureUnshared(expr ast.Expression, ctx *transpileContext, buf *bytes.Buffe
 	}
 }
 
+// guardSafeWrite makes the statement code, which writes to a path, run only if
+// everything before a `?.` in that path has a value. objects are the parts of
+// the path that must not be nil, outermost first (see safeObjects).
+func guardSafeWrite(objects []ast.Expression, code string, ctx *transpileContext) (string, error) {
+	if len(objects) == 0 {
+		return code, nil
+	}
+	checks := make([]string, len(objects))
+	for i, object := range objects {
+		// The checks before this one make the plain path safe to read, and
+		// reading it needs no unsharing.
+		path, err := ensureUnshared(object, ctx, &bytes.Buffer{})
+		if err != nil {
+			return "", err
+		}
+		checks[i] = path + " != nil"
+	}
+	return fmt.Sprintf("if %s {\n%s\n}", strings.Join(checks, " && "), code), nil
+}
+
+// safeObjects returns the objects read with `?.` in a path, outermost first:
+// a and a?.b for `a?.b?.c`.
+func safeObjects(path ast.Expression) []ast.Expression {
+	switch e := path.(type) {
+	case *ast.PropertyExpression:
+		objects := safeObjects(e.Object)
+		if e.Safe {
+			objects = append(objects, e.Object)
+		}
+		return objects
+	case *ast.IndexExpression:
+		return safeObjects(e.Left)
+	}
+	return nil
+}
+
 // isSharableSymbol unwraps a NullableSymbol (mirroring the exact unwrapping
 // ctx.mapSymbolToGoType already does, since a nullable struct/array/map type
 // is still just a pointer under the hood) and reports whether the resolved
@@ -1466,7 +1502,7 @@ func transpileStatement(stmt ast.Statement, ctx *transpileContext) (string, erro
 		leftSym, _ := a.GetSymbol(s.Left)
 		if _, isArr := leftSym.(*symbol.ArraySymbol); isArr {
 			buf.WriteString(fmt.Sprintf("%s.Data[int(%s)] = %s", left, index, val))
-			return buf.String(), nil
+			return guardSafeWrite(safeObjects(s.Left), buf.String(), ctx)
 		}
 
 		if indexSym, _ := a.GetSymbol(s.Index); isStructKeySymbol(indexSym) {
@@ -1474,7 +1510,7 @@ func transpileStatement(stmt ast.Statement, ctx *transpileContext) (string, erro
 		}
 
 		buf.WriteString(fmt.Sprintf("%s.Data[%s] = %s", left, index, val))
-		return buf.String(), nil
+		return guardSafeWrite(safeObjects(s.Left), buf.String(), ctx)
 	case *ast.PropertyAssignmentStatement:
 		val, err := transpileExpression(s.Value, ctx, "")
 		if err != nil {
@@ -1494,7 +1530,11 @@ func transpileStatement(stmt ast.Statement, ctx *transpileContext) (string, erro
 		}
 		exportedName := strings.ToUpper(s.Property.Value[:1]) + s.Property.Value[1:]
 		buf.WriteString(fmt.Sprintf("%s.%s = %s", left, exportedName, val))
-		return buf.String(), nil
+		objects := safeObjects(s.Object)
+		if s.Safe {
+			objects = append(objects, s.Object)
+		}
+		return guardSafeWrite(objects, buf.String(), ctx)
 	case *ast.BlockStatement:
 		var buf bytes.Buffer
 		buf.WriteString("{\n")

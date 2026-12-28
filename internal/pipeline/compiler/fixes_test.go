@@ -89,3 +89,46 @@ log.info("a", a)
 [INFO] a [1, 2]
 `)
 }
+
+// BUG-3.
+func TestSafeWritesToNilDoNothing(t *testing.T) {
+	expectOutput(t, `import "log"
+type Node struct {
+	value Number
+	next Node?
+	tags [String]
+}
+let show = fn(n: Number) -> Number {
+	log.info("evaluated", n)
+	return n
+}
+let none: Node? = nil
+none?.value = show(1)
+none?.next?.value = show(2)
+none?.next?.next?.value = show(3)
+none?.tags[0] = "x"
+log.info("none", none == nil)
+
+let node: Node? = Node { value: 1, next: Node { value: 2, next: nil, tags: ["a"] }, tags: ["b"] }
+let before = node
+node?.value = show(10)
+node?.next?.value = show(20)
+node?.next?.next?.value = show(30)
+node?.next?.tags[0] = "c"
+log.info("value", node?.value)
+log.info("next", node?.next?.value)
+log.info("tags", node?.next?.tags)
+log.info("before", before?.value)
+log.info("before", before?.next?.value)
+log.info("before", before?.next?.tags)
+`, `[INFO] none true
+[INFO] evaluated 10
+[INFO] evaluated 20
+[INFO] value 10
+[INFO] next 20
+[INFO] tags [c]
+[INFO] before 1
+[INFO] before 2
+[INFO] before [a]
+`)
+}
