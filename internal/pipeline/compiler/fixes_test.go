@@ -289,3 +289,33 @@ log.info("other capture", make(4))
 [INFO] other capture 16
 `)
 }
+
+// BUG-7.
+func TestStructKeysInMapFunctions(t *testing.T) {
+	expectOutput(t, `import "log"
+import "map"
+type User struct {
+	id Number
+	key fn() -> String
+}
+let user = fn(name: String) -> User {
+	return User { id: 1, key: fn() -> String { return name } }
+}
+let ana = User { id: 1, key: fn() -> String { return "ana" } }
+let bob = user("bob")
+let scores = {ana: 10}
+log.info("ana", map.containsKey(scores, ana))
+log.info("bob", scores.containsKey(bob))
+log.info("same key", map.containsKey(scores, user("ana")))
+log.info("piped", scores |> map.containsKey(ana))
+let fewer = map.delete(scores, ana)
+log.info("deleted", map.containsKey(fewer, ana))
+log.info("original", scores[ana])
+`, `[INFO] ana true
+[INFO] bob false
+[INFO] same key true
+[INFO] piped true
+[INFO] deleted false
+[INFO] original 10
+`)
+}

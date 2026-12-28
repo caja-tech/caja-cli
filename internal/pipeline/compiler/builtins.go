@@ -314,10 +314,12 @@ func transpileBuiltinCall(module string, fn string, args []ast.Expression, ctx *
 	case "map":
 		ctx.usedModules["cow_map"] = true
 		switch fn {
-		case "containsKey":
-			return fmt.Sprintf("caja_map_containsKey(%s, %s)", argStrs[0], argStrs[1]), nil
-		case "delete":
-			return fmt.Sprintf("caja_map_delete(%s, %s)", argStrs[0], argStrs[1]), nil
+		case "containsKey", "delete":
+			key := argStrs[1]
+			if keySym, _ := ctx.analyzer.GetSymbol(args[1]); isStructKeySymbol(keySym) {
+				key += ".Key()"
+			}
+			return fmt.Sprintf("caja_map_%s(%s, %s)", fn, argStrs[0], key), nil
 		case "keys":
 			ctx.usedModules["sort"] = true
 			ctx.usedModules["cow_array"] = true
