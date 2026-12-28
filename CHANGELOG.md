@@ -34,6 +34,12 @@ All notable changes to the Caja Language and CLI will be documented in this file
 - `array.push(move box.items, 1)` also changed `box`, and moving one of two variables that share an array changed the other.
 - Writing through `?.` crashed when the value was nil. It now does nothing.
 - Constraints were only checked in `let` and `const`. They now also work for arguments, results, assignments, fields and elements, and on `Number`, `String` and `Boolean`.
+- Changing a struct inside a copied generic struct also changed the original.
+- A `memo` function declared inside another function failed to compile.
+- `map.containsKey` and `map.delete` failed to compile with a struct as the key.
+- Two different files imported by the same relative path replaced each other. One file imported by two paths ran twice.
+- Writing an element of an `active` array or map didn't update what depends on it, and the type of the new value wasn't checked.
+- Names such as `go`, `range` or `strings` failed to compile, because they mean something in Go.
 
 ## [v0.1.0-alpha.5] - 2026-08-29
 
