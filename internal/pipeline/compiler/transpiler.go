@@ -1585,7 +1585,7 @@ func transpileStatement(stmt ast.Statement, ctx *transpileContext) (string, erro
 				receiverType = fmt.Sprintf("%s[%s]", baseName, strings.Join(s.TypeParameters, ", "))
 			}
 			buf.WriteString(fmt.Sprintf("type %s struct {\n", structName))
-			var sharableFieldNames []string
+			var sharableFieldNames, genericFieldNames []string
 			sym, ok := a.GetSymbol(s)
 			if ok {
 				if structDef, isStruct := sym.(*symbol.StructDefSymbol); isStruct {
@@ -1600,6 +1600,8 @@ func transpileStatement(stmt ast.Statement, ctx *transpileContext) (string, erro
 						buf.WriteString(fmt.Sprintf("\t%s %s\n", exportedName, goType))
 						if isSharableSymbol(fieldSym.Type) {
 							sharableFieldNames = append(sharableFieldNames, exportedName)
+						} else if _, isGeneric := fieldSym.Type.(*symbol.GenericSymbol); isGeneric {
+							genericFieldNames = append(genericFieldNames, exportedName)
 						}
 					}
 				}
@@ -1628,6 +1630,11 @@ func transpileStatement(stmt ast.Statement, ctx *transpileContext) (string, erro
 				// nil-guard makes this safe to call unconditionally even
 				// for a nullable/unset field.
 				cascade.WriteString(fmt.Sprintf("\ts.%s.cajaSetShared()\n", fieldName))
+			}
+			for _, fieldName := range genericFieldNames {
+				// Whether a type parameter stands for something shared is only
+				// known once the struct is instantiated.
+				cascade.WriteString(fmt.Sprintf("\tif v, ok := any(s.%s).(cajaSharable); ok {\n\t\tv.cajaSetShared()\n\t}\n", fieldName))
 			}
 			buf.WriteString(fmt.Sprintf(`
 func (s *%s) cajaSetShared() {

@@ -239,3 +239,28 @@ func transpile(t *testing.T, source string) (string, error) {
 	}
 	return compiler.Transpile(program, a, compiler.TranspileOptions{})
 }
+
+// BUG-5.
+func TestCopiesOfGenericStructsAreIndependent(t *testing.T) {
+	expectOutput(t, `import "log"
+type Point struct {
+	x Number
+}
+type Pair<A, B> struct {
+	first A
+	second B
+	rest [B]
+}
+let one = Pair::<Point, Point> { first: Point { x: 1 }, second: Point { x: 1 }, rest: [Point { x: 1 }] }
+let two = one
+two.first.x = 9
+two.second.x = 9
+two.rest[0].x = 9
+log.info("one", one.first.x + one.second.x + one.rest[0].x)
+log.info("two", two.first.x + two.second.x + two.rest[0].x)
+let plain = Pair::<Number, String> { first: 1, second: "a", rest: ["b"] }
+let other = plain
+other.first = 2
+log.info("plain", plain.first)
+`, "[INFO] one 3\n[INFO] two 27\n[INFO] plain 1\n")
+}
