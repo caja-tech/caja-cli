@@ -30,6 +30,10 @@ All notable changes to the Caja Language and CLI will be documented in this file
 - A recursive function that was not tail-recursive, or that passed itself as a value, failed to compile.
 - In an imported module, a parameter or local with the same name as a top-level binding could resolve to the top-level one.
 - A nested import was resolved against the entry script's folder instead of the importing module's.
+- Struct fields and map pairs were evaluated in a random order, which could also reject a valid use of `move`.
+- `array.push(move box.items, 1)` also changed `box`, and moving one of two variables that share an array changed the other.
+- Writing through `?.` crashed when the value was nil. It now does nothing.
+- Constraints were only checked in `let` and `const`. They now also work for arguments, results, assignments, fields and elements, and on `Number`, `String` and `Boolean`.
 
 ## [v0.1.0-alpha.5] - 2026-08-29
 
