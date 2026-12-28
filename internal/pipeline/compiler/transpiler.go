@@ -916,7 +916,7 @@ func Transpile(program *ast.Program, a *analyzer.Analyzer, opts TranspileOptions
 
 	// Prepend imported custom modules in topological order
 	if a.GlobalEnv() != nil {
-		orderedModules := getOrderedModules(program, a.GlobalEnv().ModuleASTs)
+		orderedModules := getOrderedModules(program, a)
 		for _, modPath := range orderedModules {
 			modAST := a.GlobalEnv().ModuleASTs[modPath]
 			modAnalyzer := a.GlobalEnv().ModuleAnalyzers[modPath].(*analyzer.Analyzer)
@@ -2762,23 +2762,27 @@ func transpileAwaitStatement(node *ast.AwaitStatement, ctx *transpileContext) (s
 	return buf.String(), nil
 }
 
-func getOrderedModules(p *ast.Program, asts map[string]*ast.Program) []string {
+// getOrderedModules returns the IDs of the modules p imports, directly or
+// not, each one after the modules it imports itself. a is p's analyzer.
+func getOrderedModules(p *ast.Program, a *analyzer.Analyzer) []string {
+	asts := a.GlobalEnv().ModuleASTs
+	analyzers := a.GlobalEnv().ModuleAnalyzers
 	var ordered []string
 	visited := make(map[string]bool)
-	var visit func(prog *ast.Program)
-	visit = func(prog *ast.Program) {
+	var visit func(prog *ast.Program, a *analyzer.Analyzer)
+	visit = func(prog *ast.Program, a *analyzer.Analyzer) {
 		for _, stmt := range prog.Statements {
 			if imp, ok := stmt.(*ast.ImportStatement); ok {
-				modPath := imp.Path
+				modPath := a.ImportedModuleID(imp)
 				if asts[modPath] != nil && !visited[modPath] {
 					visited[modPath] = true
-					visit(asts[modPath])
+					visit(asts[modPath], analyzers[modPath].(*analyzer.Analyzer))
 					ordered = append(ordered, modPath)
 				}
 			}
 		}
 	}
-	visit(p)
+	visit(p, a)
 	return ordered
 }
 

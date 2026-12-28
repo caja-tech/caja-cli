@@ -367,7 +367,9 @@ func (h *CajaHandler) Definition(_ context.Context, params *lsp.DefinitionParams
 
 	targetURI := params.TextDocument.URI
 	if defFile != "" {
-		if !filepath.IsAbs(defFile) {
+		if path, ok := a.GlobalEnv().ModuleFilePaths[defFile]; ok {
+			defFile = path
+		} else if !filepath.IsAbs(defFile) {
 			defFile = filepath.Join(baseDir, defFile+".caja")
 		}
 		targetURI = lsp.DocumentURI("file://" + defFile)

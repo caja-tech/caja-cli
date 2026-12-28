@@ -3,6 +3,8 @@ package compiler_test
 import (
 	"caja-cli/internal/pipeline/compiler"
 	"caja-cli/internal/script"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -318,4 +320,55 @@ log.info("original", scores[ana])
 [INFO] deleted false
 [INFO] original 10
 `)
+}
+
+// expectOutputOfFiles runs the last source given beside the other files, which
+// are pairs of a path and its contents.
+func expectOutputOfFiles(t *testing.T, files map[string]string, source, want string) {
+	t.Helper()
+	dir := t.TempDir()
+	for name, contents := range files {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(contents), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := runCajaSourceInDir(t, dir, source)
+	if strings.TrimSpace(got) != strings.TrimSpace(want) {
+		t.Errorf("got:\n%s\nwant:\n%s\nsource:\n%s", got, want, source)
+	}
+}
+
+// BUG-8.
+func TestFilesImportedByTheSamePathStayApart(t *testing.T) {
+	expectOutputOfFiles(t, map[string]string{
+		"helper.caja":     "type T struct {\n\tn Number\n}\nlet who = fn() -> String { return \"root\" }\nlet make = fn() -> T { return T { n: 1 } }\n",
+		"lib/helper.caja": "type T struct {\n\ts String\n}\nlet who = fn() -> String { return \"lib\" }\nlet make = fn() -> T { return T { s: \"one\" } }\n",
+		"lib/tool.caja":   "import \"./helper\"\nimport { make } from \"./helper\"\nlet name = fn() -> String { return helper.who() + make().s }\n",
+		"a-b.caja":        "let v = 1\n",
+		"a_b.caja":        "let v = 2\n",
+	}, `import "log"
+import "./helper"
+import "./lib/tool"
+import "./a-b" as dash
+import "./a_b" as underscore
+log.info("root", helper.who())
+log.info("root", helper.make().n)
+log.info("lib", tool.name())
+log.info("names", dash.v * 10 + underscore.v)
+`, "[INFO] root root\n[INFO] root 1\n[INFO] lib libone\n[INFO] names 12\n")
+}
+
+func TestFileImportedByTwoPathsRunsOnce(t *testing.T) {
+	expectOutputOfFiles(t, map[string]string{
+		"counter.caja":  "import \"log\"\ntype Box<T> struct {\n\tvalue T\n}\nlog.info(\"loading\", 1)\nlet make = fn() -> Box<Number> { return Box::<Number> { value: 1 } }\n",
+		"lib/tool.caja": "import { Box } from \"../counter\"\nlet get = fn(b: Box<Number>) -> Number { return b.value }\n",
+	}, `import "log"
+import "./lib/tool"
+import "./counter"
+log.info("value", tool.get(counter.make()))
+`, "[INFO] loading 1\n[INFO] value 1\n")
 }
