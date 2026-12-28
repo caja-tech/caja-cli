@@ -1850,7 +1850,8 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 		// literal's field/element isn't addressable. The parens make `&`
 		// bind to the whole literal first, matching what's actually meant.
 		buf.WriteString(fmt.Sprintf("(&%s{\n", goType))
-		for name, val := range e.Fields {
+		for _, name := range e.FieldNames() {
+			val := e.Fields[name]
 			valStr, err := transpileExpression(val, ctx, "")
 			if err != nil {
 				return "", err
@@ -1931,7 +1932,8 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 			kType, vType = args[0], args[1]
 		}
 		var pairs []string
-		for k, v := range e.Pairs {
+		for _, k := range e.Keys() {
+			v := e.Pairs[k]
 			kStr, err := transpileExpression(k, ctx, "")
 			if err != nil {
 				return "", err

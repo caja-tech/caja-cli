@@ -618,7 +618,8 @@ func (a *Analyzer) analyzeMapLiteral(n *ast.MapLiteral) symbol.Symbol {
 	var firstValueSymbol symbol.Symbol
 	first := true
 
-	for keyNode, valueNode := range n.Pairs {
+	for _, keyNode := range n.Keys() {
+		valueNode := n.Pairs[keyNode]
 		keySym := a.analyze(keyNode)
 		valSym := a.analyze(valueNode)
 
@@ -851,7 +852,8 @@ func (a *Analyzer) analyzeStructLiteral(n *ast.StructLiteral) symbol.Symbol {
 	}
 
 	// Check excess fields and types
-	for fieldName, expr := range n.Fields {
+	for _, fieldName := range n.FieldNames() {
+		expr := n.Fields[fieldName]
 		fieldDef, exists := structDef.Fields[fieldName]
 		if !exists {
 			a.reportError(n.Token, fmt.Sprintf("semantic error: undefined field '%s' in struct literal", fieldName))

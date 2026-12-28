@@ -4627,3 +4627,21 @@ return n
 	}
 	runTestScenarios(t, tests)
 }
+
+// BUG-1. `b` moves the variable that `a` reads first. Analyzed in map order,
+// this valid program was sometimes rejected as a use of a moved variable.
+func TestStructLiteralFieldsAreAnalyzedInSourceOrder(t *testing.T) {
+	scenario := testScenario{name: "read before move", input: `type Pair struct {
+	a [Number]
+	b [Number]
+}
+let xs = [1]
+let pair = Pair { a: xs, b: move xs }
+`}
+	// The wrong order only came up now and then.
+	scenarios := make([]testScenario, 20)
+	for i := range scenarios {
+		scenarios[i] = scenario
+	}
+	runTestScenarios(t, scenarios)
+}
