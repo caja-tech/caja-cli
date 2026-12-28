@@ -22,8 +22,8 @@ func TestTranspile(t *testing.T) {
 				let m: MajorCustomer? = Customer { age: 20 }
 			`,
 			expected: []string{
-				"type MajorCustomer Customer",
-				"var validate_MajorCustomer func(*Customer) *MajorCustomer = func(val *Customer) *MajorCustomer {\n\tpred := func(c *Customer) bool {\n\treturn (c.Age > 18.0)\n}\n\tif pred(val) {\n\t\tres := (*MajorCustomer)(val)\n\t\treturn res\n\t}\n\treturn nil\n}",
+				"type MajorCustomer = Customer",
+				"var validate_MajorCustomer func(*Customer) *MajorCustomer = func(val *Customer) *MajorCustomer {\n\tpred := func(c *Customer) bool {\n\treturn (c.Age > 18.0)\n}\n\tif val != nil && pred(val) {\n\t\treturn val\n\t}\n\treturn nil\n}",
 				"var m *MajorCustomer = validate_MajorCustomer((&Customer{\nAge: 20.0,\n}))",
 			},
 		},

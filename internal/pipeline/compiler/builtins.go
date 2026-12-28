@@ -140,7 +140,14 @@ func transpileBuiltinCall(module string, fn string, args []ast.Expression, ctx *
 		if i < len(paramTypes) {
 			expectedType = ctx.mapSymbolToGoType(paramTypes[i])
 		}
-		s, err := transpileExpression(arg, ctx, expectedType)
+		var s string
+		var err error
+		if module == "array" && fn == "push" && i == 1 {
+			list, _ := ctx.analyzer.GetSymbol(args[0])
+			s, err = transpileValue(arg, ctx, expectedType, itemType(list))
+		} else {
+			s, err = transpileExpression(arg, ctx, expectedType)
+		}
 		if err != nil {
 			return "", err
 		}

@@ -34,7 +34,11 @@ type transpileContext struct {
 	// []` from a function declared to return [Transition]) resolves against
 	// the function's actual declared type instead of its own "any" default.
 	currentFunctionReturnType string
-	hasTailCall               bool
+	// currentFunction is the symbol of the function being transpiled, nil at
+	// the top level. A returned value and the arguments of a tail call are
+	// checked against its types.
+	currentFunction *symbol.FunctionSymbol
+	hasTailCall     bool
 	usedModules           map[string]bool
 	CurrentModulePath     string
 	// CurrentSourceFile is the .caja file the statement currently being
@@ -385,9 +389,11 @@ func isSharableSymbol(sym symbol.Symbol) bool {
 	if nullableSym, ok := sym.(*symbol.NullableSymbol); ok {
 		return isSharableSymbol(nullableSym.Underlying)
 	}
-	switch sym.(type) {
+	switch s := sym.(type) {
 	case *symbol.StructInstanceSymbol, *symbol.StructDefSymbol, *symbol.ArraySymbol, *symbol.MapSymbol:
 		return true
+	case *symbol.ConstraintSymbol:
+		return isSharableSymbol(s.BaseType)
 	}
 	return false
 }
@@ -1202,6 +1208,7 @@ func transpileMemoBinding(name string, fnLit *ast.FunctionLiteral, ctx *transpil
 		analyzer:                  a,
 		currentFunctionParams:     paramNames,
 		currentFunctionReturnType: retType,
+		currentFunction:           fnSym,
 		usedModules:               ctx.usedModules,
 		CurrentModulePath:         ctx.CurrentModulePath,
 		CurrentSourceFile:         ctx.CurrentSourceFile,
@@ -1333,26 +1340,17 @@ func transpileStatement(stmt ast.Statement, ctx *transpileContext) (string, erro
 			// against the *underlying* type (not varType, which is the
 			// wrapped *cajaActive[T]) and wrapped in newCajaActive.
 			underlyingType := ctx.mapSymbolToGoType(activeSym.Underlying)
-			val, err := transpileExpression(s.Value, ctx, underlyingType)
-			if err != nil {
+			val, err := transpileValue(s.Value, ctx, underlyingType, activeSym.Underlying)
+			if err != nil || val == "" {
 				return "", err
 			}
-			if val == "" {
-				return "", nil
-			}
-			val = maybeShareValue(s.Value, val, ctx)
 			return fmt.Sprintf("var %s %s = newCajaActive(%s)", prefixIdentifier(ctx, s.Name.Value), varType, val), nil
 		}
 
-		val, err := transpileExpression(s.Value, ctx, varType, sym)
-		if err != nil {
+		val, err := transpileValue(s.Value, ctx, varType, sym)
+		if err != nil || val == "" {
 			return "", err
 		}
-
-		if val == "" {
-			return "", nil
-		}
-		val = maybeShareValue(s.Value, val, ctx)
 
 		if decl, ok := selfReferencingFunctionDecl(prefixIdentifier(ctx, s.Name.Value), s.Name.Value, s.Value, varType, val); ok {
 			return decl, nil
@@ -1374,15 +1372,10 @@ func transpileStatement(stmt ast.Statement, ctx *transpileContext) (string, erro
 			varType = ctx.mapSymbolToGoType(sym)
 		}
 
-		val, err := transpileExpression(s.Value, ctx, varType, sym)
-		if err != nil {
+		val, err := transpileValue(s.Value, ctx, varType, sym)
+		if err != nil || val == "" {
 			return "", err
 		}
-
-		if val == "" {
-			return "", nil
-		}
-		val = maybeShareValue(s.Value, val, ctx)
 
 		// See the matching LetStatement case above: a self-referential
 		// function literal can't use Go's ":=" short form either, for the
@@ -1401,11 +1394,10 @@ func transpileStatement(stmt ast.Statement, ctx *transpileContext) (string, erro
 				ctx.hasTailCall = true
 				var buf bytes.Buffer
 				for i, arg := range callNode.Arguments {
-					argStr, err := transpileExpression(arg, ctx, "")
+					argStr, err := transpileValue(arg, ctx, "", parameterType(ctx.currentFunction, i))
 					if err != nil {
 						return "", err
 					}
-					argStr = maybeShareValue(arg, argStr, ctx)
 					buf.WriteString(fmt.Sprintf("_tco%d := %s\n", i, argStr))
 				}
 				for i, param := range ctx.currentFunctionParams {
@@ -1426,12 +1418,13 @@ func transpileStatement(stmt ast.Statement, ctx *transpileContext) (string, erro
 			s = &ast.ReturnStatement{Token: s.Token}
 		}
 
-		val, err := transpileExpression(s.ReturnValue, ctx, ctx.currentFunctionReturnType)
+		var returnType symbol.Symbol
+		if ctx.currentFunction != nil {
+			returnType = ctx.currentFunction.ReturnType()
+		}
+		val, err := transpileValue(s.ReturnValue, ctx, ctx.currentFunctionReturnType, returnType)
 		if err != nil {
 			return "", err
-		}
-		if val != "" {
-			val = maybeShareValue(s.ReturnValue, val, ctx)
 		}
 		// A void Go function (top level, or a "-> Nothing" Caja function —
 		// see isNothingReturnType) can't take a return value even when the
@@ -1463,16 +1456,18 @@ func transpileStatement(stmt ast.Statement, ctx *transpileContext) (string, erro
 		}
 		return fmt.Sprintf("return %s", val), nil
 	case *ast.AssignStatement:
-		val, err := transpileExpression(s.Value, ctx, "")
+		targetSym, _ := a.GetSymbol(s.Name)
+		activeSym, isActive := targetSym.(*symbol.ActiveSymbol)
+		if isActive {
+			targetSym = activeSym.Underlying
+		}
+		val, err := transpileValue(s.Value, ctx, "", targetSym)
 		if err != nil {
 			return "", err
 		}
-		val = maybeShareValue(s.Value, val, ctx)
 		targetName := resolveIdentifierGoName(s.Name, ctx)
-		if targetSym, ok := a.GetSymbol(s.Name); ok {
-			if _, isActive := targetSym.(*symbol.ActiveSymbol); isActive {
-				return fmt.Sprintf("%s.Set(%s)", targetName, val), nil
-			}
+		if isActive {
+			return fmt.Sprintf("%s.Set(%s)", targetName, val), nil
 		}
 		return fmt.Sprintf("%s = %s", targetName, val), nil
 	case *ast.ExpressionStatement:
@@ -1484,11 +1479,11 @@ func transpileStatement(stmt ast.Statement, ctx *transpileContext) (string, erro
 	case *ast.AwaitStatement:
 		return transpileAwaitStatement(s, ctx)
 	case *ast.IndexAssignmentStatement:
-		val, err := transpileExpression(s.Value, ctx, "")
+		container, _ := a.GetSymbol(s.Left)
+		val, err := transpileValue(s.Value, ctx, "", itemType(container))
 		if err != nil {
 			return "", err
 		}
-		val = maybeShareValue(s.Value, val, ctx)
 
 		var buf bytes.Buffer
 		left, err := ensureUnshared(s.Left, ctx, &buf)
@@ -1512,13 +1507,12 @@ func transpileStatement(stmt ast.Statement, ctx *transpileContext) (string, erro
 		buf.WriteString(fmt.Sprintf("%s.Data[%s] = %s", left, index, val))
 		return guardSafeWrite(safeObjects(s.Left), buf.String(), ctx)
 	case *ast.PropertyAssignmentStatement:
-		val, err := transpileExpression(s.Value, ctx, "")
+		objSym, _ := a.GetSymbol(s.Object)
+		val, err := transpileValue(s.Value, ctx, "", fieldType(objSym, s.Property.Value))
 		if err != nil {
 			return "", err
 		}
-		val = maybeShareValue(s.Value, val, ctx)
 
-		objSym, _ := a.GetSymbol(s.Object)
 		if modSym, ok := objSym.(*symbol.ModuleSymbol); ok && modSym.FilePath != "" {
 			return fmt.Sprintf("%s_%s = %s", sanitizeIdentifier(modSym.FilePath), s.Property.Value, val), nil
 		}
@@ -1560,8 +1554,21 @@ func transpileStatement(stmt ast.Statement, ctx *transpileContext) (string, erro
 			return "", err
 		}
 		var buf bytes.Buffer
-		buf.WriteString(fmt.Sprintf("type %s %s\n", s.Name.Value, baseTypeNoPtr))
-		buf.WriteString(fmt.Sprintf("var validate_%s func(%s) *%s = func(val %s) *%s {\n	pred := %s\n	if pred(val) {\n		res := (*%s)(val)\n		return res\n	}\n	return nil\n}", s.Name.Value, baseTypeGo, s.Name.Value, baseTypeGo, s.Name.Value, predGo, s.Name.Value))
+		// An alias, so that an accepted value keeps the copy-on-write methods
+		// of its base type and can be used as one. Struct types may refer to
+		// it, and those are declared at package level.
+		alias := fmt.Sprintf("type %s = %s\n", s.Name.Value, baseTypeNoPtr)
+		if ctx.packageLevelCode != nil {
+			ctx.packageLevelCode.WriteString(alias)
+		} else {
+			buf.WriteString(alias)
+		}
+		accepts, result := "pred(val)", "&val"
+		if strings.HasPrefix(baseTypeGo, "*") {
+			accepts, result = "val != nil && pred(val)", "val"
+		}
+		buf.WriteString(fmt.Sprintf("var validate_%s func(%s) *%s = func(val %s) *%s {\n	pred := %s\n	if %s {\n		return %s\n	}\n	return nil\n}\n", s.Name.Value, baseTypeGo, s.Name.Value, baseTypeGo, s.Name.Value, predGo, accepts, result))
+		buf.WriteString(fmt.Sprintf("var _ = validate_%s", s.Name.Value)) // Go rejects unused variables
 		return buf.String(), nil
 	case *ast.TypeAliasStatement:
 		if s.StructDefinition != nil {
@@ -1693,24 +1700,102 @@ func (s *%s) cajaClone() *%s {
 	}
 }
 
-func transpileExpression(expr ast.Expression, ctx *transpileContext, expectedType string, expectedSym ...symbol.Symbol) (string, error) {
-	val, err := transpileExpressionInternal(expr, ctx, expectedType)
-	if err != nil {
+func transpileExpression(expr ast.Expression, ctx *transpileContext, expectedType string) (string, error) {
+	return transpileExpressionInternal(expr, ctx, expectedType, nil)
+}
+
+// transpileValue transpiles a value that is stored in, passed to or returned
+// as something of the type target (nil if unknown). Every such place must use
+// it: this is where a shared value is marked, and where a value becomes nil if
+// it doesn't meet target's constraint.
+func transpileValue(expr ast.Expression, ctx *transpileContext, expectedType string, target symbol.Symbol) (string, error) {
+	val, err := transpileExpressionInternal(expr, ctx, expectedType, target)
+	if err != nil || val == "" {
 		return "", err
 	}
-	if len(expectedSym) > 0 && expectedSym[0] != nil {
-		exprSym, _ := ctx.analyzer.GetSymbol(expr)
-		if exprSym != nil {
-			if nullSym, ok := expectedSym[0].(*symbol.NullableSymbol); ok {
-				if constraint, ok := nullSym.Underlying.(*symbol.ConstraintSymbol); ok {
-					if constraint.BaseType.Equals(exprSym) {
-						return fmt.Sprintf("validate_%s(%s)", constraint.Name, val), nil
-					}
-				}
-			}
-		}
+	val = maybeShareValue(expr, val, ctx)
+
+	switch expr.(type) {
+	case *ast.ArrayLiteral, *ast.MapLiteral:
+		return val, nil // each item was checked on its own
+	}
+	given, _ := ctx.analyzer.GetSymbol(expr)
+	if constraint := uncheckedConstraint(given, target); constraint != nil {
+		return fmt.Sprintf("validate_%s(%s)", constraint.Name, val), nil
+	}
+	if uncheckedConstraint(itemType(given), itemType(target)) != nil {
+		return "", fmt.Errorf("line %d: %s can't be used as %s, because its items were not checked", ast.StartToken(expr).Line, given, target)
 	}
 	return val, nil
+}
+
+// uncheckedConstraint returns the constraint a value of the type given has to
+// be tested against to be used as wanted, or nil if there is none.
+func uncheckedConstraint(given, wanted symbol.Symbol) *symbol.ConstraintSymbol {
+	nullable, ok := wanted.(*symbol.NullableSymbol)
+	if !ok {
+		return nil
+	}
+	constraint, ok := nullable.Underlying.(*symbol.ConstraintSymbol)
+	if !ok {
+		return nil
+	}
+	if _, isNil := given.(*symbol.NullSymbol); isNil {
+		return nil
+	}
+	if from, ok := withoutNil(given).(*symbol.ConstraintSymbol); ok && from.Name == constraint.Name {
+		return nil
+	}
+	return constraint
+}
+
+func withoutNil(sym symbol.Symbol) symbol.Symbol {
+	if nullable, ok := sym.(*symbol.NullableSymbol); ok {
+		return nullable.Underlying
+	}
+	return sym
+}
+
+// itemType returns the type of an array's elements or a map's values, or nil.
+func itemType(container symbol.Symbol) symbol.Symbol {
+	switch c := withoutNil(container).(type) {
+	case *symbol.ArraySymbol:
+		return c.ElementSymbol()
+	case *symbol.MapSymbol:
+		return c.Value
+	}
+	return nil
+}
+
+// fieldType returns the type of a struct's field, or nil.
+func fieldType(object symbol.Symbol, name string) symbol.Symbol {
+	switch s := withoutNil(object).(type) {
+	case *symbol.StructInstanceSymbol:
+		return s.Def.Fields[name].Type
+	case *symbol.StructDefSymbol:
+		return s.Fields[name].Type
+	}
+	return nil
+}
+
+// parameterType returns the type of a function's parameter, or nil.
+func parameterType(function *symbol.FunctionSymbol, index int) symbol.Symbol {
+	if function == nil || index >= len(function.ParamTypes()) {
+		return nil
+	}
+	return function.ParamTypes()[index]
+}
+
+// literalType returns the type to give an array or map literal: target if that
+// one has constrained items, since the literal's own type, own, only knows
+// what the items are before they are checked.
+func literalType(own, target symbol.Symbol) symbol.Symbol {
+	for item := itemType(target); item != nil; item = itemType(item) {
+		if _, ok := withoutNil(item).(*symbol.ConstraintSymbol); ok {
+			return withoutNil(target)
+		}
+	}
+	return own
 }
 
 // reactiveCallInfo reports whether expr is a call expression with at least
@@ -1834,7 +1919,7 @@ func resolveIdentifierGoName(e *ast.Identifier, ctx *transpileContext) string {
 	return e.Value
 }
 
-func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, expectedType string) (string, error) {
+func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, expectedType string, target symbol.Symbol) (string, error) {
 	if expr == nil {
 		return "", nil
 	}
@@ -1892,11 +1977,10 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 		buf.WriteString(fmt.Sprintf("(&%s{\n", goType))
 		for _, name := range e.FieldNames() {
 			val := e.Fields[name]
-			valStr, err := transpileExpression(val, ctx, "")
+			valStr, err := transpileValue(val, ctx, "", fieldType(sym, name))
 			if err != nil {
 				return "", err
 			}
-			valStr = maybeShareValue(val, valStr, ctx)
 			exportedName := strings.ToUpper(name[:1]) + name[1:]
 			buf.WriteString(fmt.Sprintf("%s: %s,\n", exportedName, valStr))
 		}
@@ -1904,6 +1988,7 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 		return buf.String(), nil
 	case *ast.ArrayLiteral:
 		sym, _ := a.GetSymbol(e)
+		sym = literalType(sym, target)
 		goType := ctx.mapSymbolToGoType(sym)
 		usedFallback := false
 		// An empty array literal's own symbol is ArraySymbol(Any) — a
@@ -1930,17 +2015,17 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 		}
 		var elements []string
 		for _, el := range e.Elements {
-			elStr, err := transpileExpression(el, ctx, "")
+			elStr, err := transpileValue(el, ctx, "", itemType(sym))
 			if err != nil {
 				return "", err
 			}
-			elStr = maybeShareValue(el, elStr, ctx)
 			elements = append(elements, elStr)
 		}
 		// Parenthesized for the same reason StructLiteral's is — see its comment.
 		return fmt.Sprintf("(&%s{Data: []%s{%s}})", wrapperType, elemType, strings.Join(elements, ", ")), nil
 	case *ast.MapLiteral:
 		sym, _ := a.GetSymbol(e)
+		sym = literalType(sym, target)
 		goType := ctx.mapSymbolToGoType(sym)
 		usedFallback := false
 		if goType == "" || goType == "*cajaMap[any, any]" {
@@ -1982,11 +2067,10 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 				kStr += ".Key()"
 			}
 
-			vStr, err := transpileExpression(v, ctx, "")
+			vStr, err := transpileValue(v, ctx, "", itemType(sym))
 			if err != nil {
 				return "", err
 			}
-			vStr = maybeShareValue(v, vStr, ctx)
 			pairs = append(pairs, fmt.Sprintf("%s: %s", kStr, vStr))
 		}
 		// Parenthesized for the same reason StructLiteral's is — see its comment.
@@ -2124,7 +2208,7 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 
 		return fmt.Sprintf("func() %s { if v, ok := (%s).(%s); ok { return v }; return nil }()", variantGoType, left, variantGoType), nil
 	case *ast.SafePipeExpression:
-		leftExpr, err := transpileExpressionInternal(e.Left, ctx, "")
+		leftExpr, err := transpileExpressionInternal(e.Left, ctx, "", nil)
 		if err != nil {
 			return "", err
 		}
@@ -2159,7 +2243,7 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 		originalArg := e.Call.Arguments[0]
 		e.Call.Arguments[0] = &ast.Identifier{Value: valName}
 
-		callExpr, err := transpileExpressionInternal(e.Call, ctx, "")
+		callExpr, err := transpileExpressionInternal(e.Call, ctx, "", nil)
 
 		e.Call.Arguments[0] = originalArg
 
@@ -2221,7 +2305,7 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 		if resolved, ok := a.GetResolvedCallArguments(e); ok {
 			callArgs = resolved
 		}
-		return transpileCallWithArgs(fn, callArgs, ctx)
+		return transpileCallWithArgs(fn, e.Function, callArgs, ctx)
 	case *ast.PropertyExpression:
 		objSym, _ := a.GetSymbol(e.Object)
 		if modSym, ok := objSym.(*symbol.ModuleSymbol); ok {
@@ -2267,6 +2351,9 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 			fieldIsValueType := false
 			if nullableObj, isNullable := objSym.(*symbol.NullableSymbol); isNullable {
 				objSym = nullableObj.Underlying
+			}
+			if constraint, isConstraint := objSym.(*symbol.ConstraintSymbol); isConstraint {
+				objSym = constraint.BaseType
 			}
 			var structDef *symbol.StructDefSymbol
 			if inst, isInst := objSym.(*symbol.StructInstanceSymbol); isInst {
@@ -2318,6 +2405,7 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 			currentFuncName:           "",
 			currentFunctionParams:     paramNames,
 			currentFunctionReturnType: retType,
+			currentFunction:           fnSym,
 			hasTailCall:               false,
 			usedModules:               ctx.usedModules,
 			CurrentModulePath:         ctx.CurrentModulePath,
@@ -2411,7 +2499,7 @@ func transpileStreamPipeExpression(e *ast.StreamPipeExpression, ctx *transpileCo
 	}
 
 	sourceExpr := stages[0].Left
-	sourceStr, err := transpileExpressionInternal(sourceExpr, ctx, "")
+	sourceStr, err := transpileExpressionInternal(sourceExpr, ctx, "", nil)
 	if err != nil {
 		return "", err
 	}
@@ -2475,7 +2563,7 @@ func transpileStreamPipeExpression(e *ast.StreamPipeExpression, ctx *transpileCo
 		} else {
 			originalArg := stage.Call.Arguments[0]
 			stage.Call.Arguments[0] = &ast.Identifier{Value: "v"}
-			callExpr, err := transpileExpressionInternal(stage.Call, ctx, "")
+			callExpr, err := transpileExpressionInternal(stage.Call, ctx, "", nil)
 			stage.Call.Arguments[0] = originalArg
 			if err != nil {
 				return "", err
@@ -2545,7 +2633,7 @@ func writeJoinStageBody(buf *bytes.Buffer, stage *ast.StreamPipeExpression, ctx 
 	for j, joinCall := range stage.Join.Calls {
 		originalArg := joinCall.Arguments[0]
 		joinCall.Arguments[0] = &ast.Identifier{Value: "v"}
-		callExpr, err := transpileExpressionInternal(joinCall, ctx, "")
+		callExpr, err := transpileExpressionInternal(joinCall, ctx, "", nil)
 		joinCall.Arguments[0] = originalArg
 		if err != nil {
 			return err
@@ -2557,7 +2645,7 @@ func writeJoinStageBody(buf *bytes.Buffer, stage *ast.StreamPipeExpression, ctx 
 	for j, name := range joinVarNames {
 		stage.Call.Arguments[j] = &ast.Identifier{Value: name}
 	}
-	callExpr, err := transpileExpressionInternal(stage.Call, ctx, "")
+	callExpr, err := transpileExpressionInternal(stage.Call, ctx, "", nil)
 	for j := range joinVarNames {
 		stage.Call.Arguments[j] = nil
 	}
@@ -2610,7 +2698,7 @@ func transpileUnwrapExpression(node *ast.UnwrapExpression, ctx *transpileContext
 	ctx.usedModules["async_panic_guard"] = true
 	ctx.usedModules["sync"] = true
 
-	rightExpr, err := transpileExpressionInternal(node.Right, ctx, "")
+	rightExpr, err := transpileExpressionInternal(node.Right, ctx, "", nil)
 	if err != nil {
 		return "", err
 	}
@@ -2646,7 +2734,7 @@ func transpileAwaitStatement(node *ast.AwaitStatement, ctx *transpileContext) (s
 
 	var buf bytes.Buffer
 	for i, p := range node.Pipelines {
-		pExpr, err := transpileExpressionInternal(p, ctx, "")
+		pExpr, err := transpileExpressionInternal(p, ctx, "", nil)
 		if err != nil {
 			return "", err
 		}
@@ -2710,18 +2798,20 @@ func sanitizeIdentifier(path string) string {
 }
 
 // transpileCallWithArgs transpiles a call to fn (a Go expression string
-// already resolved to callable form) applied to args, sharing the
-// per-argument transpileExpression + maybeShareValue logic used by every
+// already resolved to callable form) applied to args. callee is the node whose
+// symbol is the function called. It shares the per-argument logic used by every
 // non-builtin call path: the generic function-call codegen and UFCS calls
 // routed to a real module's function or a same-file top-level function.
-func transpileCallWithArgs(fn string, args []ast.Expression, ctx *transpileContext) (string, error) {
+func transpileCallWithArgs(fn string, callee ast.Expression, args []ast.Expression, ctx *transpileContext) (string, error) {
+	calleeSym, _ := ctx.analyzer.GetSymbol(callee)
+	function, _ := calleeSym.(*symbol.FunctionSymbol)
 	argStrs := make([]string, len(args))
 	for i, arg := range args {
-		argStr, err := transpileExpression(arg, ctx, "")
+		argStr, err := transpileValue(arg, ctx, "", parameterType(function, i))
 		if err != nil {
 			return "", err
 		}
-		argStrs[i] = maybeShareValue(arg, argStr, ctx)
+		argStrs[i] = argStr
 	}
 	return fmt.Sprintf("%s(%s)", fn, strings.Join(argStrs, ", ")), nil
 }
@@ -2749,12 +2839,12 @@ func transpileCallWithArgs(fn string, args []ast.Expression, ctx *transpileConte
 func transpileUFCSCall(modulePath string, prop *ast.PropertyExpression, callArgs []ast.Expression, ctx *transpileContext) (string, error) {
 	args := append([]ast.Expression{prop.Object}, callArgs...)
 	if modulePath == "" {
-		return transpileCallWithArgs(prefixIdentifier(ctx, prop.Property.Value), args, ctx)
+		return transpileCallWithArgs(prefixIdentifier(ctx, prop.Property.Value), prop.Property, args, ctx)
 	}
 	if builtinModules[modulePath] {
 		return transpileBuiltinCall(modulePath, prop.Property.Value, args, ctx)
 	}
-	return transpileCallWithArgs(sanitizeIdentifier(modulePath)+"_"+prop.Property.Value, args, ctx)
+	return transpileCallWithArgs(sanitizeIdentifier(modulePath)+"_"+prop.Property.Value, prop.Property, args, ctx)
 }
 
 func prefixIdentifier(ctx *transpileContext, name string) string {

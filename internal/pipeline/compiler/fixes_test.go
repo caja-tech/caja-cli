@@ -1,6 +1,8 @@
 package compiler_test
 
 import (
+	"caja-cli/internal/pipeline/compiler"
+	"caja-cli/internal/script"
 	"strings"
 	"testing"
 )
@@ -131,4 +133,109 @@ log.info("before", before?.next?.tags)
 [INFO] before 2
 [INFO] before [a]
 `)
+}
+
+const people = `import "log"
+import "array"
+type Person struct {
+	age Number
+}
+define Adult constraints Person with: fn(p: Person) -> Boolean { return p.age >= 18 }
+define Positive constraints Number with: fn(n: Number) -> Boolean { return n > 0 }
+type Team struct {
+	lead Adult?
+}
+let ana = Person { age: 20 }
+let bob = Person { age: 10 }
+`
+
+// BUG-4.
+func TestConstraintsAreCheckedEverywhere(t *testing.T) {
+	expectOutput(t, people+`
+let isAdult = fn(a: Adult?) -> Boolean { return a != nil }
+log.info("argument", [isAdult(ana), isAdult(bob), isAdult(nil)])
+let named = fn(p: Person, a: Adult?) -> Boolean { return a != nil }
+log.info("named", [named(p: bob, a: ana), named(p: ana, a: bob)])
+log.info("dot call", [bob.named(ana), ana.named(bob)])
+let check = fn(p: Person) -> Adult? { return p }
+log.info("result", [check(ana), check(bob)])
+log.info("result", check(ana)?.age)
+log.info("result", check(bob)?.age)
+let last = fn(n: Number, a: Adult?, p: Person) -> Boolean {
+	if (n == 0) {
+		return a != nil
+	}
+	return last(n - 1, p, p)
+}
+log.info("tail call", [last(0, ana, bob), last(1, ana, bob)])
+let team = Team { lead: bob }
+log.info("field", team.lead)
+team.lead = ana
+log.info("field", team.lead)
+let list: [Adult?] = [ana, bob]
+log.info("elements", list)
+list[0] = bob
+log.info("elements", list)
+log.info("pushed", array.push(array.push(list, ana), bob))
+let lists: [[Adult?]] = [[ana, bob], [bob]]
+log.info("nested", lists)
+let someone: Adult? = ana
+someone = bob
+log.info("assigned", someone)
+let count: Positive? = 5
+let debt: Positive? = -5
+log.info("numbers", [count, debt])
+let counts: [Positive?] = [1, -1]
+log.info("numbers", counts)
+`, `[INFO] argument [true, false, false]
+[INFO] named [true, false]
+[INFO] dot call [true, false]
+[INFO] result [Person { Age: 20 }, nil]
+[INFO] result 20
+[INFO] result nil
+[INFO] tail call [true, false]
+[INFO] field nil
+[INFO] field Person { Age: 20 }
+[INFO] elements [Person { Age: 20 }, nil]
+[INFO] elements [nil, nil]
+[INFO] pushed [nil, nil, Person { Age: 20 }, nil]
+[INFO] nested [[Person { Age: 20 }, nil], [nil]]
+[INFO] assigned nil
+[INFO] numbers [5, nil]
+[INFO] numbers [1, nil]
+`)
+}
+
+// BUG-4. An accepted value is still a copy of the original.
+func TestConstrainedValuesAreCopies(t *testing.T) {
+	expectOutput(t, people+`
+let adult: Adult? = ana
+ana.age = 1
+log.info("adult", adult?.age)
+let back = fn(a: Adult) -> Person { return a }
+let person = adult ?> back
+person?.age = 2
+log.info("adult", adult?.age)
+`, `[INFO] adult 20
+[INFO] adult 20
+`)
+}
+
+// BUG-4. Only a literal's elements can be checked one by one.
+func TestUncheckedArrayIsNotAnArrayOfAConstrainedType(t *testing.T) {
+	_, err := transpile(t, people+`let everyone = [ana, bob]
+let adults: [Adult?] = everyone
+`)
+	if err == nil || !strings.Contains(err.Error(), "line 14: [Person] can't be used as [Adult?]") {
+		t.Errorf("got error %v", err)
+	}
+}
+
+func transpile(t *testing.T, source string) (string, error) {
+	t.Helper()
+	program, _, a, err := script.ParseWithDir(source, t.TempDir(), "test.caja")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return compiler.Transpile(program, a, compiler.TranspileOptions{})
 }
