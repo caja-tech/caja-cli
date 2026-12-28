@@ -2235,7 +2235,7 @@ func caja_print_result(v any) {
 		buf.WriteString(`
 // caja_format_value renders a compiled runtime value the same way the
 // tree-walking interpreter's environment.Object.Inspect() implementations
-// do, so ` + "`caja run`" + `'s auto-printed result and CSV export match the
+// do, so ` + "`caja run`" + `'s results and CSV export match the
 // interpreter's output formatting.
 func caja_format_value(v any) string {
 	if c, ok := v.(cajaContainer); ok {

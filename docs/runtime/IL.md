@@ -78,7 +78,7 @@ small:
 
 Top-level statements become `@main`. Those of imported modules come first, each module after the ones it imports. A file is one module however many times, and by whatever path, it is imported. `@main` keeps every top-level variable in a register, and also stores those that a function reads in a `.global`.
 
- If the script returns a value, or ends with an expression that has one, `@main` returns it and the runtime prints its text form. An early `return` ends the script and gives its result in the same way. `@main` may also end with a plain `ret` on some paths: the script then has no result and nothing is printed. If the values it returns have different types, its result is `Any`. No function may call `@main`.
+Only `log` prints. A `return` at the top level ends the script; its value, like that of an expression used as a statement, is computed and then dropped. `@main` therefore has the result `Nothing`, and no function may call it.
 
 ## 4. Types
 
@@ -348,7 +348,7 @@ The conformance suite fixes the wording of each message: `division by zero`, `nu
 
 The verifier reports the IL line instead, because its errors mean a compiler bug or a hand-edited file.
 
-The text form used by `text`, `log.*` and printed results:
+The text form used by `text` and `log.*`:
 
 | Value | Form |
 |---|---|
@@ -375,7 +375,6 @@ Each difference below was checked by running the current backend, except the thr
 | The literal `9007199254740993` | `9.007199254740992e+15` | `9007199254740993` |
 | `1 / 0` | `+Inf` | Trap |
 | `(-8) ^ 0.5` | `NaN` | Trap |
-| `return "x"` inside a top-level `if` | Stops and prints nothing | Stops and prints `x` |
 | Order in which struct fields and map pairs are evaluated | Changes from build to build | As written |
 | `arr[i]` with `i = 1.9` | Element 1 | Trap |
 | `p?.x = 5` when `p` is `nil` | Crashes | Does nothing, and doesn't evaluate the value |

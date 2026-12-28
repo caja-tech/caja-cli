@@ -166,7 +166,7 @@ func check(t *testing.T, want expectation, stdout, stderr string, runErr error) 
 func runOnGo(t *testing.T, path string) (string, string, error) {
 	t.Helper()
 	program, analyzed := parse(t, path)
-	goCode, err := compiler.Transpile(program, analyzed, compiler.TranspileOptions{PrintResult: true})
+	goCode, err := compiler.Transpile(program, analyzed, compiler.TranspileOptions{})
 	if err != nil {
 		t.Fatalf("transpilation failed: %v", err)
 	}

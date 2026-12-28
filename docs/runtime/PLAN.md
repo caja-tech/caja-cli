@@ -62,7 +62,7 @@ This is the most important checkpoint: every layer exists, and changing the desi
 - Structs, arrays, maps, nested `set`, indexing, equality by content, text forms.
 - Reference counting, copy-on-write, `move`.
 - Nullables and `?.`, unions and `is`, constraints, enums.
-- A script that returns a value on only some paths prints nothing on the others.
+- Only `log` prints. A script's returned value or final expression isn't shown.
 - The `array` and `map` built-ins that the data programs need: `len`, `push`, `containsKey`, `delete`, `keys`, `values`.
 
 Generic structs, fields that hold a function, and structs as map keys need phase 3.

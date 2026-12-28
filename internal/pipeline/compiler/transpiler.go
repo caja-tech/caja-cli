@@ -16,9 +16,8 @@ import (
 // interpreter-like ergonomics from the same generated code).
 type TranspileOptions struct {
 	// PrintResult, when true, prints the value of the program's last
-	// top-level statement if it is an expression statement — mirroring the
-	// tree-walking interpreter's `caja run` behavior. Left false for `caja
-	// build` so standalone binaries keep their existing output.
+	// top-level statement. Only tests set it, to observe a value without
+	// importing log: in every command, only log prints.
 	PrintResult bool
 }
 
@@ -86,8 +85,8 @@ type transpileContext struct {
 }
 
 // enableValueFormatting marks the shared caja_format_value runtime helper (and
-// the stdlib imports it needs) as required. Used by both the `caja run`
-// final-value auto-print and the `log.export` CSV writer, so a value never
+// the stdlib imports it needs) as required. Used by both
+// TranspileOptions.PrintResult and the `log.export` CSV writer, so a value never
 // needs two independent formatting implementations.
 func enableValueFormatting(ctx *transpileContext) {
 	ctx.usedModules["format_value"] = true
@@ -935,6 +934,10 @@ func Transpile(program *ast.Program, a *analyzer.Analyzer, opts TranspileOptions
 		if opts.PrintResult && i == len(program.Statements)-1 {
 			if exprStmt, ok := stmt.(*ast.ExpressionStatement); ok {
 				if sym, ok := a.GetSymbol(exprStmt.Expression); ok && !isNothingReturnType(sym) {
+					code, err := transpileExpression(exprStmt.Expression, ctx, "")
+					if err != nil {
+						return "", err
+					}
 					ctx.usedModules["print_result"] = true
 					enableValueFormatting(ctx)
 					bodyBuf.WriteString(lineDirective(ctx.CurrentSourceFile, statementLine(stmt)))
@@ -1443,6 +1446,17 @@ func transpileStatement(stmt ast.Statement, ctx *transpileContext) (string, erro
 		val, err := transpileExpression(s.Expression, ctx, "")
 		if err != nil {
 			return "", err
+		}
+		if _, isIf := s.Expression.(*ast.IfExpression); isIf || val == "" {
+			return val, nil
+		}
+		// Go rejects most expressions as statements, so a value nothing uses
+		// is discarded explicitly.
+		if _, isNil := s.Expression.(*ast.NilLiteral); isNil {
+			return "", nil
+		}
+		if sym, ok := a.GetSymbol(s.Expression); ok && !isNothingReturnType(sym) {
+			return "_ = " + val, nil
 		}
 		return val, nil
 	case *ast.AwaitStatement:

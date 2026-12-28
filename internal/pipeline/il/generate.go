@@ -177,20 +177,7 @@ func (g *generator) program(program *ast.Program, a *analyzer.Analyzer) {
 	g.current.scopes[0] = g.scope
 	g.importAll(program)
 
-	statements := program.Statements
-	var result ast.Expression
-	if len(statements) > 0 {
-		result = g.finalValue(statements[len(statements)-1])
-	}
-	entry.Result = g.scriptResult(program, result)
-	if result != nil {
-		statements = statements[:len(statements)-1]
-	}
-	g.statements(statements)
-	if result != nil {
-		g.at(expressionLine(result))
-		g.returnValue(result)
-	}
+	g.statements(program.Statements)
 	g.leave()
 
 	g.dropUnusedGlobals(entry)
@@ -198,58 +185,6 @@ func (g *generator) program(program *ast.Program, a *analyzer.Analyzer) {
 		g.module.Needs = append(g.module.Needs, need)
 	}
 	sort.Strings(g.module.Needs)
-}
-
-// finalValue returns the expression a script ends with, if it has a value.
-// Like a final return, it is the script's result.
-func (g *generator) finalValue(last ast.Statement) ast.Expression {
-	statement, ok := last.(*ast.ExpressionStatement)
-	if !ok {
-		return nil
-	}
-	if _, ok := statement.Expression.(*ast.IfExpression); ok {
-		return nil
-	}
-	g.at(expressionLine(statement.Expression))
-	if g.typeOf(statement.Expression) == Nothing {
-		return nil
-	}
-	return statement.Expression
-}
-
-// scriptResult is the entry function's return type. It only covers the paths
-// that return a value; the others have no result.
-func (g *generator) scriptResult(program *ast.Program, final ast.Expression) Type {
-	var result Type = Nothing
-	add := func(value ast.Expression) {
-		g.at(expressionLine(value))
-		switch typ := g.typeOf(value); {
-		case typ == Nothing:
-		case result == Nothing || g.assignable(result, typ):
-			result = typ
-		case !g.assignable(typ, result):
-			result = Any
-		}
-	}
-	var find func(node ast.Node)
-	find = func(node ast.Node) {
-		switch n := node.(type) {
-		case *ast.FunctionLiteral:
-			return
-		case *ast.ReturnStatement:
-			if n.ReturnValue != nil {
-				add(n.ReturnValue)
-			}
-		}
-		for _, child := range ast.Children(node) {
-			find(child)
-		}
-	}
-	find(program)
-	if final != nil {
-		add(final)
-	}
-	return result
 }
 
 func (g *generator) dropUnusedGlobals(entry *Function) {
@@ -295,7 +230,7 @@ func (g *generator) enter(function *Function, result symbol.Symbol) {
 
 func (g *generator) leave() {
 	if !g.current.unreachable {
-		if g.current.outer == nil || g.current.function.Result == Nothing {
+		if g.current.function.Result == Nothing {
 			g.returnNothing()
 		} else {
 			g.emit("trap", Text("the function ended without returning a value"))
@@ -1329,8 +1264,8 @@ func (g *generator) returnValue(value ast.Expression) {
 	g.emit("ret", Register(g.ensure(register, g.current.function.Result)))
 }
 
-// returnNothing ends the function without a value. A script may do that even
-// if it returns one on other paths; it then has no result.
+// returnNothing ends the function without a value. A script always ends like
+// this: only log prints, so nothing would use the value it returns.
 func (g *generator) returnNothing() { g.emit("ret") }
 
 func (g *generator) conditional(n *ast.IfExpression) {

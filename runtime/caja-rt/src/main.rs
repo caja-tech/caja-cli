@@ -1,4 +1,3 @@
-use std::io::Write;
 use std::process::ExitCode;
 
 use caja_rt::interpreter::{self, Limits};
@@ -35,14 +34,7 @@ fn main() -> ExitCode {
     };
     let mut output = std::io::stdout().lock();
     match interpreter::run(&program, &mut output, Limits::default()) {
-        Ok(result) => {
-            let written = result.map_or(Ok(()), |value| writeln!(output, "{value}"));
-            if let Err(error) = written {
-                eprintln!("error: cannot write output: {error}");
-                return ExitCode::FAILURE;
-            }
-            ExitCode::SUCCESS
-        }
+        Ok(_) => ExitCode::SUCCESS,
         Err(trap) => {
             eprintln!("{trap}");
             ExitCode::FAILURE

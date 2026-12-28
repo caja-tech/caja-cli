@@ -21,12 +21,14 @@ All notable changes to the Caja Language and CLI will be documented in this file
 
 ### Changed
 - **Breaking: imports are no longer re-exported.** A module exports only what it declares. To forward a name, declare it (`let registerRoutes = router.registerRoutes`, or `type MyPoint Point` for a type). An imported `enum` cannot be forwarded this way, so import it from the module that declares it.
+- **Breaking: only `log` prints.** `caja run` no longer prints the value a script returns or ends with. Use `log.info` to see it.
 - **Breaking for anyone building from `develop`** (none of these were in a tagged release):
   - The `page` module is now `doc` (`doc.write`).
   - The `static-page` project type is now `web-app`. Update `cajaproj.yml` by hand.
   - WebAssembly output and the `browser` module are gone. Use `@caja/ui` with `@caja/js` for behavior in the page.
 
 ### Fixed
+- An expression whose value isn't used, such as `a + 1` on its own line, failed in `go build`.
 - `and`, `or` and `xor` passed type checking but failed in `go build`.
 - A recursive function that was not tail-recursive, or that passed itself as a value, failed to compile.
 - In an imported module, a parameter or local with the same name as a top-level binding could resolve to the top-level one.

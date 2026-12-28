@@ -27,13 +27,13 @@ fn version_names_the_il_version() {
 }
 
 #[test]
-fn prints_the_result_of_the_entry_function() {
+fn does_not_print_the_result_of_the_entry_function() {
     let out = run_file(
         "result.cajail",
         ".il 1\n.entry @main\n.func @main() -> Number\n.reg %1: Number\nconst %1, 1.50\nret %1\n.end\n",
     );
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
-    assert_eq!(text(&out.stdout), "1.5\n");
+    assert_eq!(text(&out.stdout), "");
 }
 
 #[test]

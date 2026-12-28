@@ -66,7 +66,7 @@ func NewRunCmd() (*cobra.Command, error) {
 				return err
 			}
 
-			goCode, err := compiler.Transpile(program, a, compiler.TranspileOptions{PrintResult: true})
+			goCode, err := compiler.Transpile(program, a, compiler.TranspileOptions{})
 			if err != nil {
 				return fmt.Errorf("transpilation failed: %w", err)
 			}
