@@ -450,6 +450,40 @@ func identifierReadAfter(node ast.Node, name string, afterLine, afterCol int) bo
 	return identifierReadAfterWalk(node, name, afterLine, afterCol, false)
 }
 
+// selfReferencingFunctionDecl handles a `let`/`const` binding whose value is
+// a function literal that references its own bound name anywhere in its
+// body — self-recursion that isn't a pure tail self-call (return
+// name(args), which the *ast.ReturnStatement case above rewrites into a
+// loop with no actual reference left behind), or the function simply
+// passing/storing its own name as a value. Go can't resolve `name` inside a
+// closure literal that's part of the SAME `var name T = <closure>` /
+// `name := <closure>` statement — a variable's scope begins only after its
+// own declaration, even though the closure body isn't evaluated until
+// called much later. The fix is the standard Go idiom for a
+// self-referencing closure: declare the variable first with no initializer,
+// then assign the closure to it as a separate statement, so by the time the
+// closure literal is compiled `name` already denotes a real (zero-valued,
+// but declared) variable it can close over by reference.
+//
+// Reports ok=false (leaving the caller's normal single-statement codegen in
+// place) whenever the value isn't a function literal, or is one that never
+// references its own name — the overwhelmingly common case, where the
+// simpler single-statement form is fine (and, for a pure tail-recursive
+// function, is what the TCO loop-rewrite above already expects, since it
+// never introduces a real self-reference to begin with).
+func selfReferencingFunctionDecl(goName, cajaName string, value ast.Expression, varType, val string) (string, bool) {
+	fnLit, ok := value.(*ast.FunctionLiteral)
+	if !ok || !identifierReadAfter(fnLit.Body, cajaName, 0, 0) {
+		return "", false
+	}
+	// mapSymbolToGoType always resolves a *symbol.FunctionSymbol to a
+	// concrete "func(...)..." string (built directly from its param/return
+	// types, never falling through to the generic any-producing switch), so
+	// varType is never empty/"any" here in practice — this is just the one
+	// declaration this whole function exists to produce.
+	return fmt.Sprintf("var %s %s\n%s = %s", goName, varType, goName, val), true
+}
+
 func identifierReadAfterWalk(node ast.Node, name string, afterLine, afterCol int, insideClosure bool) bool {
 	rec := func(n ast.Node) bool {
 		return identifierReadAfterWalk(n, name, afterLine, afterCol, insideClosure)
@@ -808,9 +842,11 @@ func (ctx *transpileContext) mapSymbolToGoType(sym symbol.Symbol) string {
 		return "time.Time"
 	case environment.DURATION_OBJ:
 		return "time.Duration"
-	case environment.ELEMENT_OBJ:
-		ctx.usedModules["syscall/js"] = true
-		return "js.Value"
+	case environment.SCRIPT_OBJ:
+		// A Script is opaque to Caja but erases to a plain string here: it
+		// only ever holds JavaScript source the analyzer already parsed.
+		// It registers no usedModules entry: a Script is just text.
+		return "string"
 	default:
 		return ""
 	}
@@ -997,10 +1033,7 @@ func Transpile(program *ast.Program, a *analyzer.Analyzer, opts TranspileOptions
 	if ctx.usedModules["fnv"] {
 		finalBuf.WriteString("import \"hash/fnv\"\n")
 	}
-	if ctx.usedModules["syscall/js"] {
-		finalBuf.WriteString("import \"syscall/js\"\n")
-	}
-	if ctx.usedModules["page_write"] {
+	if ctx.usedModules["doc_write"] {
 		finalBuf.WriteString("import \"path/filepath\"\n")
 	}
 
@@ -1011,7 +1044,7 @@ func Transpile(program *ast.Program, a *analyzer.Analyzer, opts TranspileOptions
 			break
 		}
 	}
-	if needsTime || strings.Contains(bodyCode, "time.") || ctx.usedModules["time"] || ctx.usedModules["http"] || ctx.usedModules["syscall/js"] {
+	if needsTime || strings.Contains(bodyCode, "time.") || ctx.usedModules["time"] || ctx.usedModules["http"] {
 		finalBuf.WriteString("import \"time\"\n")
 	}
 
@@ -1034,43 +1067,6 @@ func Transpile(program *ast.Program, a *analyzer.Analyzer, opts TranspileOptions
 		// goroutine would be), but catches the common case where it finishes
 		// before the rest of the script does.
 		finalBuf.WriteString("\tcaja_check_async_panic()\n")
-	}
-	if ctx.usedModules["syscall/js"] {
-		// Every browser-module program blocks forever here, not just ones
-		// that happen to call browser.on today — see below for why —
-		// but NOT via a bare `select {}`. Confirmed by hitting this for
-		// real: `select {}` alone is fine (main is the only ever-blocked
-		// goroutine, and Go's deadlock detector doesn't flag a lone
-		// goroutine parked in an empty select), but the moment ANY other
-		// goroutine also blocks on an ordinary channel — e.g.
-		// browser.fetch's caja_browser_fetch, which bridges a JS Promise
-		// onto a channel receive, called from inside a browser.on
-		// handler — Go's checkdead() sees two blocked goroutines with no
-		// Go-visible way to wake either one (a pending JS Promise callback
-		// isn't tracked by the scheduler at all) and kills the whole wasm
-		// instance with "fatal error: all goroutines are asleep - deadlock!",
-		// tearing down every registered listener with it. A time.Sleep loop
-		// avoids this because it registers a real, scheduler-tracked timer
-		// (backed by JS's own setTimeout under GOOS=js) — checkdead()
-		// explicitly treats a pending timer as proof the program isn't
-		// stuck, regardless of how many other goroutines are separately
-		// blocked waiting on a JS callback. The sleep interval only needs to
-		// be short enough to be a negligible wakeup cost; it doesn't gate
-		// anything.
-		//
-		// Every browser-module program stays alive for the page's whole
-		// lifetime rather than exiting after its first pass, mirroring how a
-		// real page's own script never "returns" either — its JS environment
-		// just sits there waiting for whatever happens next. Gating this on
-		// "used browser at all" instead of "used on/fetch specifically"
-		// also matters on its own: tying it to one builtin is fragile, since
-		// every future event/async-registering builtin would have to
-		// remember to opt back in, and a forgotten one fails silently (it
-		// registers fine, then never fires once main exits). Blocking here
-		// does not freeze the browser tab: Go's wasm scheduler cooperatively
-		// yields back to the browser's own event loop between ticks rather
-		// than spinning natively.
-		finalBuf.WriteString("\tfor {\n\t\ttime.Sleep(time.Second)\n\t}\n")
 	}
 	finalBuf.WriteString("}\n")
 
@@ -1322,26 +1318,8 @@ func transpileStatement(stmt ast.Statement, ctx *transpileContext) (string, erro
 		}
 		val = maybeShareValue(s.Value, val, ctx)
 
-		// A self-referential function literal ("let f = fn() {...f()...}")
-		// can't be a one-step "var f T = func(){...f...}": Go only brings a
-		// local var's name into scope once its own VarSpec finishes, so the
-		// initializer can't reference it yet. Splitting into declare-then-
-		// assign (mirroring transpileMemoBinding's own two-step wrapper/impl
-		// declarations above) sidesteps that. Checking the already-
-		// transpiled val text (rather than walking the raw AST) means a
-		// self-call the tail-call rewrite already erased into a for{}/
-		// continue loop correctly does NOT trigger this — only a genuinely
-		// surviving self-reference does. Doesn't attempt to fix mutual
-		// recursion between two separate let-bound functions — that's a
-		// distinct, still-open forward-reference issue this narrow check
-		// doesn't touch.
-		if _, isFn := s.Value.(*ast.FunctionLiteral); isFn && selfReferenceSurvives(val, prefixIdentifier(ctx, s.Name.Value)) {
-			declType := varType
-			if declType == "" {
-				declType = "any"
-			}
-			name := prefixIdentifier(ctx, s.Name.Value)
-			return fmt.Sprintf("var %s %s\n%s = %s", name, declType, name, val), nil
+		if decl, ok := selfReferencingFunctionDecl(prefixIdentifier(ctx, s.Name.Value), s.Name.Value, s.Value, varType, val); ok {
+			return decl, nil
 		}
 
 		if varType != "" && varType != "any" {
@@ -1373,13 +1351,10 @@ func transpileStatement(stmt ast.Statement, ctx *transpileContext) (string, erro
 		// See the matching LetStatement case above: a self-referential
 		// function literal can't use Go's ":=" short form either, for the
 		// same "name not yet in scope inside its own initializer" reason.
-		if _, isFn := s.Value.(*ast.FunctionLiteral); isFn && selfReferenceSurvives(val, prefixIdentifier(ctx, s.Name.Value)) {
-			declType := varType
-			if declType == "" {
-				declType = "any"
-			}
-			name := prefixIdentifier(ctx, s.Name.Value)
-			return fmt.Sprintf("var %s %s\n%s = %s // const", name, declType, name, val), nil
+		// Appends "// const" to match the plain (non-self-referencing) const
+		// case just below, which does the same for the ordinary ":=" form.
+		if decl, ok := selfReferencingFunctionDecl(prefixIdentifier(ctx, s.Name.Value), s.Name.Value, s.Value, varType, val); ok {
+			return decl + " // const", nil
 		}
 
 		return fmt.Sprintf("%s := %s // const", prefixIdentifier(ctx, s.Name.Value), val), nil
@@ -1637,6 +1612,14 @@ func (s *%s) cajaClone() *%s {
 		}
 		return fmt.Sprintf("// type %s ...", prefixIdentifier(ctx, s.Name.Value)), nil
 
+	case *ast.EnumStatement:
+		// An enum has no Go type of its own — mapSymbolToGoType deliberately
+		// has no EnumSymbol case, so every use of an enum-typed value already
+		// transpiles as its backing primitive type (see the PropertyExpression
+		// case below, which emits an enum member access as the member's raw
+		// literal value). The declaration itself therefore emits nothing.
+		return "", nil
+
 	case *ast.UnionStatement:
 		var buf bytes.Buffer
 		unionName := prefixIdentifier(ctx, s.Name.Value)
@@ -1785,9 +1768,26 @@ func resolveIdentifierGoName(e *ast.Identifier, ctx *transpileContext) string {
 	}
 	// If it's a global variable defined in the current module being transpiled (not main)
 	if ctx.CurrentModulePath != "" {
-		_, isGlobal := a.GlobalScope()[e.Value]
-		_, filePath, ok := a.GetDefinition(e)
-		if isGlobal && ok && filePath == ctx.CurrentModulePath {
+		tok, filePath, ok := a.GetDefinition(e)
+		if entry, isGlobal := a.GlobalScope()[e.Value]; isGlobal && ok && filePath == ctx.CurrentModulePath && tok == entry.DefinitionToken {
+			// The tok == entry.DefinitionToken check is load-bearing, not
+			// redundant with the surrounding conditions: a same-named local
+			// (a function parameter, or a `let` inside a nested scope) that
+			// merely shadows a module-level binding of the same name also
+			// satisfies "a global with this name exists" (isGlobal, a pure
+			// name lookup into GlobalScope) and "this identifier's own
+			// definition lives in the current module's file" (filePath ==
+			// ctx.CurrentModulePath, trivially true for ANY binding declared
+			// in this same file, local or global) without actually
+			// referring to the global at all. Only comparing this
+			// occurrence's own resolved definition token against the
+			// global scope entry's recorded token confirms this identifier
+			// really does resolve to the module-level binding — otherwise a
+			// local shadowing a sibling global name got module-prefixed by
+			// mistake and resolved to the wrong (global) variable at
+			// runtime, a real, confirmed miscompilation for e.g. a
+			// module-level `text` function and an unrelated function
+			// elsewhere in that same module with its own `text` parameter.
 			return sanitizeIdentifier(ctx.CurrentModulePath) + "_" + e.Value
 		}
 	}
@@ -2042,7 +2042,31 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 			ctx.usedModules["math"] = true
 			return fmt.Sprintf("math.Pow(%s, %s)", left, right), nil
 		}
-		return fmt.Sprintf("(%s %s %s)", left, e.Operator, right), nil
+		// Caja spells its boolean operators as keywords; Go spells them with
+		// symbols. Without this lowering the keyword was interpolated
+		// verbatim below, producing `(a and b)` — source the analyzer had
+		// already accepted (it type-checks and/or/xor as two Booleans) but
+		// that no Go compiler would parse. The failure surfaced only at the
+		// final `go build`, as a syntax error pointing at Go the user never
+		// wrote.
+		//
+		// && and || short-circuit, which is the conventional reading of
+		// `and`/`or` and the behaviour the analyzer's Boolean-only
+		// type-check implies. xor lowers to !=, not to Go's ^: for two
+		// booleans inequality IS exclusive-or, whereas ^ is BITWISE xor and
+		// only defined on integers. Unlike the other two it cannot
+		// short-circuit, since the result depends on both operands — which
+		// is correct for xor.
+		goOperator := e.Operator
+		switch e.Operator {
+		case "and":
+			goOperator = "&&"
+		case "or":
+			goOperator = "||"
+		case "xor":
+			goOperator = "!="
+		}
+		return fmt.Sprintf("(%s %s %s)", left, goOperator, right), nil
 	case *ast.IsExpression:
 		left, err := transpileExpression(e.Left, ctx, "")
 		if err != nil {
@@ -2166,6 +2190,16 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 			} else if modSym.FilePath != "" {
 				return sanitizeIdentifier(modSym.FilePath) + "_" + e.Property.Value, nil
 			}
+		}
+		if enumSym, ok := objSym.(*symbol.EnumSymbol); ok {
+			// An enum has no Go type/value of its own (see the
+			// *ast.EnumStatement case above) — a member access transpiles
+			// directly to the member's underlying literal value, already a
+			// plain Go value of the backing type, so it drops straight into
+			// any context expecting that type (a string parameter, a
+			// map[string]string key/value, ...) with no wrapping or cast.
+			value := enumSym.Members[e.Property.Value]
+			return fmt.Sprintf("%q", value), nil
 		}
 
 		obj, err := transpileExpression(e.Object, ctx, "")

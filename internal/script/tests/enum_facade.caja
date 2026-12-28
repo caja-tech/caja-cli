@@ -1,0 +1,10 @@
+# Named-imports Size to use it here. An import is a local binding, so Size is
+# not part of this module's own exports.
+import { Size } from "second_types"
+
+const describe = fn(s: Size) -> Number {
+	if (s == Size.Large) {
+		return 10
+	}
+	return 20
+}

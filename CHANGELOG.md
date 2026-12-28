@@ -8,6 +8,28 @@ All notable changes to the Caja Language and CLI will be documented in this file
 - **UFCS / Extension-Function Dot-Call Sugar**: any function can now be called as if it were a method on its first argument, e.g. `list.push(4)` instead of `array.push(list, 4)`. The receiver's static type is matched against a function's first parameter, and candidates come from any imported builtin module (`array`, `string`, `math`, `map`, `cast`, `http`), any imported real/user-written `.caja` module, or a plain top-level function declared in the same file — the function must already be reachable by name (imported or declared above the call site). An ambiguous match (two or more equally-eligible functions) is a compile error suggesting the explicit call form(s) to use instead. Works with variable, literal, and numeric-literal receivers (`5.abs()`), and composes with `move` (`(move list).push(4)`).
 - **UFCS on struct receivers, with overloading against the struct's own fields**: `p.mag()` now resolves to a free `mag(p: Point)`. When a struct has a function-typed field of the same name, the two coexist and each call picks, in this order: named arguments mean the field (a method-call form cannot take them) and explicit type arguments mean the function (a field's type has no type parameters); then argument count; then, when counts tie, argument types. Two cases are rejected rather than guessed — a field and a function with the same parameter list (indistinguishable at every call, which is what the rule is for), and a tie whose arguments would need a known target type to infer (a bare `[]` or an unannotated lambda). Both errors name each candidate and suggest either the explicit call or binding the property first. A function whose first parameter is an unconstrained generic (`cast.to`) never contests a struct's own field.
 - **`string`/`math`/`map` type-checking overhaul**: these builtin modules now carry structured per-parameter types (like `array`/`cast` already did) instead of doc-string-only signatures, enabling the UFCS matching above and giving `map`'s functions genuine `K`/`V` generic inference.
+- **Web apps**: `caja init --type web-app` scaffolds a multi-page progressive web app with a `pages/` folder, an `assets/` folder and a theme. `caja build` writes HTML, CSS, a web app manifest, icons and a service worker into `dist/`, so the site can be installed and works offline. No Caja or Go runtime ships to the browser.
+- **`@caja/ui`**: build HTML and CSS in Caja. It provides a `View` tree with tags from a closed `HTMLElement` enum (`customView` is the escape hatch), a modifier chain checked against `CSSProperty`, a component catalog, pages and navigation, classes, rules, media queries and `@keyframes`, and about 90 `onX` event handlers that take JavaScript.
+- **`@caja/js`**: JavaScript written as Caja data and rendered to source. Strings are escaped and identifiers checked, so values computed at build time can be passed into a script safely.
+- **`@caja/siriguela`**: a theme on top of `@caja/ui`, with a palette, themed components and the building blocks of a documentation page. The UI packages are not published to npm yet, so link them into `node_modules/@caja/` by hand.
+- **`js` builtin module**: `js.raw(code)` parses a string literal as JavaScript at compile time and returns a `Script`. A `Script` can be used wherever a `String` is expected, but not the other way round.
+- **Enum types**: closed `enum` declarations, such as `enum Size { Small = "s" }`. A member can be used where a `String` is expected, but a plain `String` is not accepted as the enum.
+- **Zero-parameter trailing lambdas**: `call(args) => { ... }` passes a function with no parameters as the last argument.
+- **Code folding for `#region`/`#endregion`** in the language server and the VS Code extension.
+- **`caja init` installs npm dependencies** for any project type whose template has a `package.json`, and now creates nested template folders.
+
+### Changed
+- **Breaking: imports are no longer re-exported.** A module exports only what it declares. To forward a name, declare it (`let registerRoutes = router.registerRoutes`, or `type MyPoint Point` for a type). An imported `enum` cannot be forwarded this way, so import it from the module that declares it.
+- **Breaking for anyone building from `develop`** (none of these were in a tagged release):
+  - The `page` module is now `doc` (`doc.write`).
+  - The `static-page` project type is now `web-app`. Update `cajaproj.yml` by hand.
+  - WebAssembly output and the `browser` module are gone. Use `@caja/ui` with `@caja/js` for behavior in the page.
+
+### Fixed
+- `and`, `or` and `xor` passed type checking but failed in `go build`.
+- A recursive function that was not tail-recursive, or that passed itself as a value, failed to compile.
+- In an imported module, a parameter or local with the same name as a top-level binding could resolve to the top-level one.
+- A nested import was resolved against the entry script's folder instead of the importing module's.
 
 ## [v0.1.0-alpha.5] - 2026-08-29
 

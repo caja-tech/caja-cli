@@ -101,6 +101,24 @@ func TestModules(t *testing.T) {
 			expectVal:   160,
 		},
 		{
+			// Regression test for a real bug: a node_modules package's own
+			// nested import (index.caja importing its sibling helper.caja)
+			// used to resolve against the TOP-LEVEL script's directory
+			// (this test file's own "tests" dir) instead of the package's
+			// own directory (tests/node_modules/@caja/nestedimport/) — the
+			// existing "Transitive Module Alias Import" case above doesn't
+			// catch this, since all three of its files happen to live in
+			// the same directory, so old and new resolution coincide there.
+			// This fixture is the first one with a genuine cross-directory
+			// nested import: the top-level script lives in tests/, but
+			// index.caja's own "helper" import must resolve relative to
+			// tests/node_modules/@caja/nestedimport/, not tests/ itself.
+			name:        "Cross-Directory Nested Import (node_modules package importing its own sibling file)",
+			file:        "test_cross_dir_nested_import.caja",
+			expectError: false,
+			expectVal:   105,
+		},
+		{
 			name:        "Empty Module Import",
 			file:        "test_import_empty.caja",
 			expectError: true,
@@ -266,6 +284,27 @@ func TestModules(t *testing.T) {
 			file:        "test_named_imports_type_private.caja",
 			expectError: true,
 			errorMsg:    "semantic error: module 'second_types' has no exported member 'Hidden'",
+		},
+		{
+			// Regression test: a named-imported enum used to bind only as a
+			// value (Size.Small resolving), never as a type (s: Size failing
+			// to resolve) — an enum's name is deliberately registered in
+			// BOTH the value scope and the type registry, but the named-
+			// import resolution used to be an if/else-if chain that only
+			// ever reached one of the two. classify's `s: Size` parameter
+			// exercises the type form; `Size.Small` exercises the value form.
+			name:        "Named Imports Enum Test",
+			file:        "test_named_imports_enum.caja",
+			expectError: false,
+			expectVal:   1.0,
+		},
+		{
+			// A named-imported enum is a local binding like any other
+			// import, so a facade module does not re-export it.
+			name:        "Named Imports Enum Is Not Re-exported Test",
+			file:        "test_named_imports_enum_reexport.caja",
+			expectError: true,
+			errorMsg:    "semantic error: module 'enum_facade' has no exported member 'Size'",
 		},
 		{
 			name:        "Wildcard Imports Builtin Test",

@@ -1,0 +1,316 @@
+import * from "@caja/siriguela"
+import * from "@caja/ui"
+import * from "@caja/js"
+import js
+
+# The home page: a working reference for @caja/siriguela — every component
+# documented below is also used to render the documentation you are reading.
+# It is an ordinary page module: it exports `page` at the bottom and never
+# writes a file; main.caja wraps it in the site layout and writes it. Edit
+# it freely, or replace it.
+#
+# Both imports are wildcards, which brings every component, type and palette
+# constant into scope unqualified — the compose-style DSL this page is
+# written in. @caja/siriguela is the theme; @caja/ui is the structural layer
+# it is built on, imported here for `definePage` and `Page`. siriguela does
+# not re-export ui, so anything structural comes from ui directly.
+#
+# Most of the interactive demos below are CSS-only or native HTML, which is
+# why they work in a static page with no JavaScript at all. The one
+# exception is the "Interactivity" section, which uses js.raw to attach
+# real JavaScript — see it for the difference between the two kinds of
+# event handler and why a static page can only use one of them.
+
+# ---------------------------------------------------------------------
+# 1. What siriguela is
+# ---------------------------------------------------------------------
+
+let intro = docSection("what", "What is siriguela?", [
+	leadText("The default theme for Caja's UI libraries. It gives you a palette, a set of themed components, the page and site model, and the stylesheet that ties them together — so a project gets a coherent look without writing any CSS."),
+	paragraph("siriguela is one of two packages. @caja/ui is the structural layer: it builds a View tree — a tag, its attributes, its inline styles, its children — and renders that tree to an HTML string at build time, or to live DOM in a browser. It has no opinion about how anything looks. siriguela is that opinion."),
+	paragraph("A component is a function that returns a View. Everything below is one, which is why this page can document siriguela almost entirely in siriguela."),
+	paragraph("It is named after the fruit: deep plum skin, amber flesh, olive leaf. Those are the palette's colors.")
+])
+
+# ---------------------------------------------------------------------
+# 2. Install
+# ---------------------------------------------------------------------
+
+let install = docSection("install", "Install", [
+	paragraph("Two packages: the theme, and the structural layer it is built on. siriguela declares @caja/ui as a dependency, but this project imports it directly too — for Page, definePage and the event handlers — so both are installed."),
+	codeSample("npm install @caja/siriguela @caja/ui"),
+	subheading("Importing"),
+	paragraph("Wildcard, which is what this page uses — every name from both packages becomes available bare. Their export surfaces are disjoint, so there is nothing to collide:"),
+	codeSample("import * from \"@caja/siriguela\"\nimport * from \"@caja/ui\"\n\nlet hello = paragraph(\"Hello\")\nlet aBox = view(HTMLElement.Div)"),
+	paragraph("Qualified, which names where every call comes from at the cost of the prefix:"),
+	codeSample("import \"@caja/siriguela\" as theme\nimport \"@caja/ui\" as ui\n\nlet hello = theme.paragraph(\"Hello\")\nlet aBox = ui.view(ui.HTMLElement.Div)"),
+	mutedText("siriguela does not forward ui's catalog: every name it exports is its own. That is deliberate — a theme that forwarded a structural catalog would make your code depend on which names happen to be forwarded, and would blur the line the two packages exist to draw. It is also why you import ui yourself rather than reaching through the theme for it."),
+	subheading("A whole page"),
+	codeSample("import * from \"@caja/siriguela\"\nimport * from \"@caja/ui\"\nimport doc\n\nlet content = pageContent() {\n\tpageHeading(\"Hello\")\n\tparagraph(\"Welcome.\")\n}\n\nlet home = definePage(title: \"Home\", path: \"index.html\", content: content)\nlet site: [Page] = [home]\n\ndoc.write(\"dist/index.html\", renderPage(home, site, \"A footer note.\", \"style.css\"))\ndoc.write(\"dist/style.css\", siteStylesheet())")
+])
+
+# ---------------------------------------------------------------------
+# 3. Component reference
+# ---------------------------------------------------------------------
+
+let themePanel = stack() {
+	paragraph("The palette, and the components that apply it. These are the parts of siriguela that carry the look; everything in the other tabs is structure this theme has made a spacing or typography decision about.")
+	subheading("Palette")
+	paletteTable([
+		paletteRow("siriguelaSkin", siriguelaSkin),
+		paletteRow("siriguelaFlesh", siriguelaFlesh),
+		paletteRow("siriguelaLeaf", siriguelaLeaf),
+		paletteRow("siriguelaCream", siriguelaCream),
+		paletteRow("siriguelaInk", siriguelaInk),
+		paletteRow("siriguelaDanger", siriguelaDanger)
+	])
+	componentDoc(
+		"primaryButton(label) / secondaryButton(label)",
+		"Buttons in the theme's plum and cream.",
+		"primaryButton(\"Save\")\nsecondaryButton(\"Cancel\")",
+		inlineRow([primaryButton("Save"), secondaryButton("Cancel")])
+	)
+	componentDoc(
+		"pageHeading(content) / themedLink(href, label)",
+		"The page's top-level heading in ink, and an anchor in leaf green.",
+		"pageHeading(\"Documentation\")\nthemedLink(\"https://www.cajalang.com\", \"Caja\")",
+		stack([subheading("Documentation"), themedLink("https://www.cajalang.com", "Caja")])
+	)
+	componentDoc(
+		"card(children)",
+		"A cream surface with the theme's padding and corner radius. Takes a trailing block like every other container here.",
+		"card() {\n\tsubheading(\"Plan\")\n\tparagraph(\"Everything included.\")\n\tprimaryButton(\"Choose\")\n}",
+		card([subheading("Plan"), paragraph("Everything included."), primaryButton("Choose")])
+	)
+	componentDoc(
+		"themedAlert(variant, message) / themedBadge(variant, label)",
+		"The two components that vary by meaning. Variant is a closed enum, so an unknown one is a compile-time error rather than a silent typo.",
+		"themedAlert(Variant.Success, \"Saved.\")\nthemedBadge(Variant.Danger, \"Failed\")",
+		stack([
+			themedAlert(Variant.Info, "Heads up."),
+			themedAlert(Variant.Success, "Saved."),
+			themedAlert(Variant.Warning, "Check this."),
+			themedAlert(Variant.Danger, "Something broke."),
+			inlineRow([themedBadge(Variant.Success, "Active"), themedBadge(Variant.Danger, "Failed")])
+		])
+	)
+	componentDoc(
+		"heroPanel(imageSrc, imageAlt, title, subtitle)",
+		"An image beside a title and a lead line, on a cream panel that lifts on hover. The About page is built around one.",
+		"heroPanel(\"assets/siriguela.svg\", \"The mark\", \"About\", \"A static site generated by Caja.\")",
+		heroPanel("assets/siriguela.svg", "The siriguela mark", "About", "A static site generated by Caja.")
+	)
+}
+
+let prosePanel = stack() {
+	paragraph("Text and containers, each one a structural element plus this theme's spacing and typography. Anything taking children accepts a trailing block, so brackets and commas disappear.")
+	componentDoc(
+		"pageContent(children) / sectionBody(children) / stack(children)",
+		"The three vertical containers, differing only in how much room they leave between children: a whole page, a section's body, and a tight group.",
+		"pageContent() {\n\ttop\n\tintro\n\tinstall\n}",
+		stack([paragraph("one"), paragraph("two"), paragraph("three")])
+	)
+	componentDoc(
+		"inlineRow(children)",
+		"A horizontal row, vertically centred, with the theme's gap.",
+		"inlineRow([primaryButton(\"Yes\"), secondaryButton(\"No\")])",
+		inlineRow([primaryButton("Yes"), secondaryButton("No")])
+	)
+	componentDoc(
+		"sectionHeading(content) / subheading(content)",
+		"The two heading levels a page body needs: a section title and a heading inside one.",
+		"sectionHeading(\"Install\")\nsubheading(\"Importing\")",
+		stack([subheading("Install"), paragraph("Body copy under it.")])
+	)
+	componentDoc(
+		"paragraph(content) / leadText(content) / mutedText(content)",
+		"Body copy, a larger opening line, and de-emphasised detail.",
+		"leadText(\"The important first line.\")\nparagraph(\"Ordinary copy.\")\nmutedText(\"A caveat.\")",
+		stack([leadText("The important first line."), paragraph("Ordinary copy."), mutedText("A caveat.")])
+	)
+	componentDoc(
+		"inlineCode(content) / codeSample(content)",
+		"Inline code and a preformatted block. Angle brackets and pipes are escaped for you, so samples display exactly as written.",
+		"inlineCode(\"definePage\")\ncodeSample(\"let x = 1\\nlet y = 2\")",
+		stack([inlineCode("definePage"), codeSample("let x = 1\nlet y = 2")])
+	)
+	componentDoc(
+		"bulletList(items) / guideSection(title, items)",
+		"A bulleted list from plain strings, and the same list under a subheading — the shape most explanatory sections want.",
+		"guideSection(\"Layout\", [\n\t\"main.caja builds the site\",\n\t\"pages/ holds one file per page\"\n])",
+		guideSection("Layout", ["main.caja builds the site", "pages/ holds one file per page"])
+	)
+	componentDoc(
+		"imageBlock(src, alt, size) / divider()",
+		"A square image, and a horizontal rule.",
+		"imageBlock(\"assets/siriguela.svg\", \"The mark\", \"48px\")\ndivider()",
+		stack([imageBlock("assets/siriguela.svg", "The siriguela mark", "48px"), divider()])
+	)
+}
+
+let docsPanel = stack() {
+	paragraph("The units a reference page is written in — including the ones rendering this one. Each is a decision rather than an assembly step: docSection is a section WITH a heading, an anchor and a class, not a section you still have to attach those to.")
+	componentDoc(
+		"docSection(anchor, title, children)",
+		"A titled section with an id you can link to. Every numbered section of this page is one.",
+		"docSection(\"install\", \"Install\", [\n\tparagraph(\"A web-app project imports three packages.\")\n])",
+		docSection("demo-anchor", "A section", [paragraph("Its body goes here.")])
+	)
+	componentDoc(
+		"componentDoc(names, summary, sample, demo)",
+		"The repeated unit of a catalog: a signature, one line of prose, a copy-pasteable sample, and the live result of that sample underneath. This entry is one documenting itself.",
+		"componentDoc(\n\t\"divider()\",\n\t\"A horizontal rule.\",\n\t\"divider()\",\n\tdivider()\n)",
+		componentDoc("divider()", "A horizontal rule.", "divider()", divider())
+	)
+	componentDoc(
+		"masthead(title, tagline, badges)",
+		"The page's opening block: heading, lead line, and a row of badges. The top of this page is one.",
+		"masthead(\"siriguela\", \"The default theme.\", [\n\tthemedBadge(Variant.Success, \"zero JavaScript\")\n])",
+		masthead("siriguela", "The default theme.", [themedBadge(Variant.Success, "zero JavaScript")])
+	)
+	componentDoc(
+		"tocLink(anchor, label) / tocNav(links)",
+		"A table of contents linking to docSection anchors on the same page.",
+		"tocNav([\n\ttocLink(\"what\", \"What is siriguela?\"),\n\ttocLink(\"install\", \"Install\")\n])",
+		tocNav([tocLink("what", "What is siriguela?"), tocLink("install", "Install")])
+	)
+	componentDoc(
+		"paletteRow(name, hex) / paletteTable(rows)",
+		"A swatch, a constant name and its hex value, in a table with the header row supplied for you. The Theme tab uses these.",
+		"paletteTable([\n\tpaletteRow(\"siriguelaSkin\", siriguelaSkin)\n])",
+		paletteTable([paletteRow("siriguelaSkin", siriguelaSkin), paletteRow("siriguelaLeaf", siriguelaLeaf)])
+	)
+	componentDoc(
+		"docTab(id, label, content) / docTabs(groupName, items)",
+		"Tabs built from radio inputs and sibling-selector rules — no JavaScript. The reference you are reading is one.",
+		"docTabs(\"catalog\", [\n\tdocTab(\"a\", \"One\", paragraph(\"First panel\")),\n\tdocTab(\"b\", \"Two\", paragraph(\"Second panel\"))\n])",
+		docTabs("demo-inner", [
+			docTab("a", "One", paragraph("First panel")),
+			docTab("b", "Two", paragraph("Second panel"))
+		])
+	)
+}
+
+let sitePanel = stack() {
+	paragraph("A site is more than one page. You are reading pages/index.caja of {{.Name}}; the About link in the header goes to pages/about.caja. Both are ordinary modules that export a Page, and main.caja is a short loop that renders and writes each one.")
+	paragraph("This tab spans both packages. Page and definePage come from @caja/ui — a page with a title, an output path and some content is universal, with nothing theme-specific to decide. siriguela owns the three below it, because how the chrome LOOKS is exactly what a theme is for.")
+	paragraph("Neither package writes a file. Writing is the doc module's job and stays in main.caja on purpose: a library that wrote files would make every program importing it un-runnable with caja run.")
+	componentDoc(
+		"Page / definePage(title, path, content) — @caja/ui",
+		"A Page is a title, an output path (also the href other pages use) and its content. Named arguments disambiguate the two adjacent strings — a typo swapping title and path is a String in the wrong String-typed slot, which no analyzer can catch positionally.",
+		"let home = definePage(title: \"Home\", path: \"index.html\", content: homeContent)\nlet about = definePage(title: \"About\", path: \"about.html\", content: aboutContent)\n\nlet site: [Page] = [home, about]",
+		codeSample("Page{title: \"Home\", path: \"index.html\", content: ...}")
+	)
+	componentDoc(
+		"siteNav(pages, currentPath) — @caja/siriguela",
+		"One link per page, with the current one marked aria-current='page' — an accessibility hint and the stylesheet's highlight hook. It is ui's navLinks with this theme's class on it, and renderPage puts it in every page's header for you.",
+		"siteNav(site, \"about.html\")",
+		siteNav([
+			definePage(title: "Home", path: "index.html", content: paragraph("")),
+			definePage(title: "About", path: "about.html", content: paragraph(""))
+		], "about.html")
+	)
+	componentDoc(
+		"renderPage(current, all, footerNote, stylesheetHref) — @caja/siriguela",
+		"Everything between a Page and the file you write: the shared chrome (navigation, footer) wrapped in a complete HTML document, returned as a String. This is the only call main.caja needs per page.",
+		"doc.write(\"dist/\${current.path}\", renderPage(current, site, \"A footer note.\", \"style.css\"))",
+		codeSample("<!doctype html><html lang='en'>...")
+	)
+	componentDoc(
+		"siteStylesheet() — @caja/siriguela",
+		"The theme's entire CSS as a String: the base rules, the chrome, the CSS-only interactive components, the hover states, and the responsive block. Write it once and a project has no hand-written CSS at all.",
+		"doc.write(\"dist/style.css\", siteStylesheet())",
+		codeSample("*, *::before, *::after{box-sizing:border-box;}body{...")
+	)
+	subheading("How main.caja assembles the site")
+	paragraph("A page list, a footer note and a recursive writer. Add a page module, import it, add it to the list — that is the entire workflow.")
+	codeSample("import * from \"@caja/siriguela\"\nimport * from \"@caja/ui\"\nimport \"pages/index\" as home\nimport \"pages/about\" as about\n\nlet site: [Page] = [home.page, about.page]\n\nconst writeSite = fn(remaining: [Page], all: [Page]) -> Nothing {\n\tif (array.len(remaining) == 0) {\n\t\treturn\n\t}\n\tlet current = array.head(remaining)\n\tdoc.write(\"dist/\${current.path}\", renderPage(current, all, footerNote, \"style.css\"))\n\treturn writeSite(array.tail(remaining), all)\n}\n\nwriteSite(site, site)\ndoc.write(\"dist/style.css\", siteStylesheet())")
+}
+
+let catalog = docSection("catalog", "Component reference", [
+	paragraph("Every component siriguela ships, grouped by what it is for. Each entry shows its signature, a sample, and the live result of that sample."),
+	docTabs("catalog", [
+		docTab("theme", "Theme", themePanel),
+		docTab("prose", "Prose & layout", prosePanel),
+		docTab("docs", "Documentation", docsPanel),
+		docTab("site", "Site", sitePanel)
+	])
+])
+
+
+# ---------------------------------------------------------------------
+# 4. Interactivity
+# ---------------------------------------------------------------------
+
+let jsDemoOut = paragraph("Nothing has happened yet.") |> elementId("js-demo-out")
+
+let jsDemoIdle = "Nothing has happened yet."
+let jsDemoDone = "That was real JavaScript, in a static page."
+
+let jsDemoButton = primaryButton("Run some JavaScript")
+	|> onClick([
+		jsConst("o", jsGetElementById("js-demo-out")),
+		jsSetText(jsIdent("o"), jsTernary(
+			jsEq(jsMember(jsIdent("o"), "textContent"), jsStr(jsDemoIdle)),
+			jsStr(jsDemoDone),
+			jsStr(jsDemoIdle)))
+	])
+
+let interactive = docSection("interactive", "Interactivity", [
+	paragraph("A static page has no Caja runtime in the browser — main.caja ran at build time and produced HTML. So there are two different kinds of event handler, and only one of them works here."),
+	subheading("The one that works in a static page"),
+	paragraph("onClick takes JavaScript and renders it as an inline event attribute. The browser runs it; nothing of Caja's is involved at runtime. Press the button:"),
+	inlineRow([jsDemoButton]),
+	jsDemoOut,
+	subheading("The JavaScript is built, not written"),
+	paragraph("@caja/js builds JavaScript the way @caja/ui builds HTML: a tree of expressions and statements, rendered to source at the end. The button above is this — note that the two messages are ordinary Caja values, shared between the page text and the script."),
+	codeSample("import * from \"@caja/js\"\n\nlet idle = \"Nothing has happened yet.\"\nlet done = \"That was real JavaScript.\"\n\nlet b = primaryButton(\"Run it\")\n\t|> onClick([\n\t\tjsConst(\"o\", jsGetElementById(\"out\")),\n\t\tjsSetText(jsIdent(\"o\"), jsTernary(\n\t\t\tjsEq(jsMember(jsIdent(\"o\"), \"textContent\"), jsStr(idle)),\n\t\t\tjsStr(done),\n\t\t\tjsStr(idle)))\n\t])"),
+	paragraph("That is the part a plain string cannot do: the script depends on values your Caja program computed. jsStr escapes whatever you give it, so data crossing into JavaScript — a page list, a label, anything with a quote in it — is inert text rather than syntax."),
+	subheading("Or write it by hand, checked"),
+	paragraph("For JavaScript you would rather just write, js.raw takes a literal and parses it at compile time with a real JavaScript parser. A missing bracket is a Caja build error pointing at the call, not a page that loads and quietly does nothing:"),
+	codeSample("import js\n\nonClick([jsRawStmt(js.raw(\"alert('saved')\"))])"),
+	mutedText("js.raw's argument must be a string literal, because that is what puts the source in front of the validator while the compiler is still running. A script assembled at runtime could not be checked, so it is rejected rather than silently trusted. jsRawStmt is the only node that carries unescaped syntax, and it can only hold something js.raw produced."),
+	paragraph("There is one onX function per event, matching the onX set: onInput, onSubmit, onKeyDown, and so on. For JavaScript that is not one element's handler — a shared helper, some setup on load — scriptBlock takes the same statement list and emits a script element instead."),
+	mutedText("Neither kind of handler can read a variable from your Caja program. A script is text sent to a browser, and a Caja handler cannot close over an outer let either — Caja's purity rules forbid it. Read what you need from the page inside the handler.")
+])
+
+# ---------------------------------------------------------------------
+# 5. Building your own theme
+# ---------------------------------------------------------------------
+
+let ownTheme = docSection("theme", "Building your own theme", [
+	paragraph("siriguela is one opinion about how a page should look, and nothing forces you to keep it. A theme of your own is an ordinary .caja module that imports @caja/ui — the structural layer — and exports its own components, exactly as this one does."),
+	paragraph("Build on @caja/ui rather than on siriguela, so you are not inheriting a palette you are about to replace."),
+	codeSample("import \"@caja/ui\" as ui\n\nconst brandPrimary = \"#1D7A85\"\n\nconst brandButton = fn(label: String) -> ui.View {\n\treturn ui.button(label)\n\t\t|> ui.backgroundColor(brandPrimary)\n\t\t|> ui.color(\"#FFFFFF\")\n\t\t|> ui.rounded(\"6px\")\n\t\t|> ui.padding(\"8px 16px\")\n}"),
+	mutedText("brandPrimary is a const, not a let: Caja's purity rules let a function read an outer const but not an outer let — a real compile error brandButton would hit immediately otherwise. Note also that everything is reached qualified, types included (ui.View). Nothing is imported by name, which is what keeps a theme from re-exporting the layer it is built on: a named import is forwarded to your consumers, a qualified one is not."),
+	paragraph("@caja/ui's README documents the full structural catalog a theme is built from: the View tree, the modifier chain, the component catalog, and the CSS-in-Caja APIs for writing a stylesheet like the one siteStylesheet returns.")
+])
+
+# ---------------------------------------------------------------------
+# 6. Page assembly — this module only builds a Page; main.caja writes it
+# ---------------------------------------------------------------------
+
+let toc = tocNav([
+	tocLink("what", "What is siriguela?"),
+	tocLink("install", "Install"),
+	tocLink("catalog", "Component reference"),
+	tocLink("interactive", "Interactivity"),
+	tocLink("theme", "Building your own theme")
+])
+
+let top = masthead("siriguela", "The default theme for Caja's UI libraries. A coherent look, and no CSS to write.", [
+	themedBadge(Variant.Success, "zero JavaScript"),
+	themedBadge(Variant.Info, "static or live")
+])
+
+let content = pageContent() {
+	top
+	toc
+	intro
+	install
+	catalog
+	interactive
+	ownTheme
+}
+
+let page = definePage(title: "siriguela", path: "index.html", content: content)

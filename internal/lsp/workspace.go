@@ -159,6 +159,8 @@ func declaredSymbols(path string, prog *ast.Program) []indexedSymbol {
 			record(s.Name, typeAliasKind(s))
 		case *ast.UnionStatement:
 			record(s.Name, lsp.SymbolKindEnum)
+		case *ast.EnumStatement:
+			record(s.Name, lsp.SymbolKindEnum)
 		case *ast.TypeConstraintStatement:
 			record(s.Name, lsp.SymbolKindInterface)
 		}

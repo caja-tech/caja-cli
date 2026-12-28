@@ -181,6 +181,12 @@ func collectSemanticTokens(state *DocumentState, ix *posmap.LineIndex) []semanti
 				emit(variant, tokEnumMember, 0)
 			}
 
+		case *ast.EnumStatement:
+			emit(node.Name, tokEnum, modDeclaration)
+			for _, m := range node.Members {
+				emit(m.Name, tokEnumMember, modDeclaration)
+			}
+
 		case *ast.TypeConstraintStatement:
 			emit(node.Name, tokInterface, modDeclaration)
 			emit(node.BaseType, tokType, 0)
@@ -254,7 +260,7 @@ func identifierTokenType(state *DocumentState, node *ast.Identifier) int {
 		return tokFunction
 	case *symbol.StructDefSymbol:
 		return tokStruct
-	case *symbol.UnionSymbol:
+	case *symbol.UnionSymbol, *symbol.EnumSymbol:
 		return tokEnum
 	case *symbol.ConstraintSymbol:
 		return tokInterface

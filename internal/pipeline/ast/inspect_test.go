@@ -36,6 +36,7 @@ var allNodes = []Node{
 	&BlockStatement{},
 	&TypeConstraintStatement{},
 	&UnionStatement{},
+	&EnumStatement{},
 	&TypeAliasStatement{},
 	&ExpressionStatement{},
 	&Identifier{},
@@ -67,6 +68,7 @@ var allNodes = []Node{
 // have a position.
 var nonNodeHelpers = map[string]string{
 	"InterpolatedStringSegment": "a text run inside a string has no token; Children yields the segment's embedded expression instead",
+	"EnumMember":                "an enum entry has no token of its own; Children yields its name and value",
 	"StructField":               "field declarations have no token of their own; Children yields the field-name identifier",
 	"StructDefinition":          "a struct body is addressed through its owning TypeAliasStatement",
 	"FunctionSignature":         "a function type carries no token; Children reaches through to its parameter and return annotations",

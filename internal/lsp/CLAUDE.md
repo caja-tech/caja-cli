@@ -23,6 +23,7 @@ Text sync (`didOpen`/`didChange`/`didClose`/`didSave`), push diagnostics, and: h
 - **`astCache`** keyed by URI holds the last parsed `*ast.Program` + `*analyzer.Analyzer`, so read requests answer from memory.
 - **`workspaceIndex`** (`workspace.go`) is what the server knows about unopened files: what each declares, and which files import which. Built by *parsing* each file on a background scan — parsing yields both the declarations and the import list, and analyzing every file on startup would not be affordable. The reverse edges drive cross-file revalidation.
 - **Position lookup** goes through `PathAt`, built on `ast.Children`. See the ast package's [[../pipeline/ast/CLAUDE.md]] for why that single traversal exists.
+- **Folding** (`structure.go`) folds multi-line syntax nodes and the import block. `#region`/`#endregion` blocks are comments the lexer never tokenizes, so `folding.go` scans the raw text for them; they keep folding while the file fails to parse.
 
 ## Gotchas / invariants
 

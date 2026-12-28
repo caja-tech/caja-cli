@@ -61,6 +61,11 @@ func Children(n Node) []Node {
 		for _, v := range n.Variants {
 			add(v)
 		}
+	case *EnumStatement:
+		add(n.Name)
+		for _, m := range n.Members {
+			add(m.Name, m.Value)
+		}
 	case *ImportStatement:
 		add(n.Name)
 		for _, imp := range n.NamedImports {

@@ -79,7 +79,7 @@ func (a *Analyzer) ufcsCandidates(methodName string, receiverType symbol.Symbol)
 		if len(fnSym.ParamTypes()) == 0 || seen[fnSym] {
 			return
 		}
-		if !receiverType.Equals(fnSym.ParamTypes()[0]) {
+		if !acceptsReceiver(fnSym.ParamTypes()[0], receiverType) {
 			return
 		}
 		seen[fnSym] = true
@@ -130,6 +130,17 @@ func (a *Analyzer) ufcsCandidates(methodName string, receiverType symbol.Symbol)
 	}
 
 	return candidates
+}
+
+// acceptsReceiver reports whether receiver can be the first argument of a method
+// call. The second test admits what widens to a basic parameter (a Script to
+// String), as a plain call does.
+func acceptsReceiver(param, receiver symbol.Symbol) bool {
+	if receiver.Equals(param) {
+		return true
+	}
+	basic, isBasic := param.(*symbol.BasicSymbol)
+	return isBasic && basic.Equals(receiver)
 }
 
 // reportUFCSAmbiguity reports that methodName matches more than one candidate,
@@ -575,7 +586,7 @@ func (a *Analyzer) UFCSMethodsFor(receiverType symbol.Symbol) []UFCSMethod {
 		if fnSym == nil || len(fnSym.ParamTypes()) == 0 || seen[fnSym] {
 			return
 		}
-		if !receiverType.Equals(fnSym.ParamTypes()[0]) {
+		if !acceptsReceiver(fnSym.ParamTypes()[0], receiverType) {
 			return
 		}
 		seen[fnSym] = true

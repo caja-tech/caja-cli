@@ -98,7 +98,7 @@
           "name": "keyword.operator.logical.caja"
         },
         {
-          "match": "\\b(let|const|fn|struct|type|define|union)\\b",
+          "match": "\\b(let|const|fn|struct|type|define|union|enum)\\b",
           "name": "storage.type.caja"
         },
         {

@@ -1244,12 +1244,12 @@ func TestPrivateModifierErrors(t *testing.T) {
 		{
 			name:          "Private on import",
 			input:         "private import \"foo\"",
-			expectedError: "syntax error: 'private' modifier must be followed by 'let', 'const', 'type', 'define', or 'union'",
+			expectedError: "syntax error: 'private' modifier must be followed by 'let', 'const', 'type', 'define', 'union', or 'enum'",
 		},
 		{
 			name:          "Private on return",
 			input:         "private return 10",
-			expectedError: "syntax error: 'private' modifier must be followed by 'let', 'const', 'type', 'define', or 'union'",
+			expectedError: "syntax error: 'private' modifier must be followed by 'let', 'const', 'type', 'define', 'union', or 'enum'",
 		},
 		{
 			name:          "Return private",
@@ -1269,7 +1269,7 @@ func TestPrivateModifierErrors(t *testing.T) {
 		{
 			name:          "Private standalone",
 			input:         "private",
-			expectedError: "syntax error: 'private' modifier must be followed by 'let', 'const', 'type', 'define', or 'union'",
+			expectedError: "syntax error: 'private' modifier must be followed by 'let', 'const', 'type', 'define', 'union', or 'enum'",
 		},
 	}
 
@@ -1583,6 +1583,31 @@ func TestTrailingLambdaParsing(t *testing.T) {
 			input:    "foo() {\nbar()\n}",
 			expected: "foo([bar()])",
 		},
+		{
+			name:     "Zero-param trailing lambda with block body",
+			input:    "foo() => {\nbar()\n}",
+			expected: "foo(=>() { ... })",
+		},
+		{
+			name:     "Zero-param trailing lambda with single-expression body",
+			input:    "foo() => bar()",
+			expected: "foo(=>() { ... })",
+		},
+		{
+			name:     "Zero-param trailing lambda on a call with existing args",
+			input:    "foo(1, 2) => {\nbar()\n}",
+			expected: "foo(1, 2, =>() { ... })",
+		},
+		{
+			name:     "Zero-param trailing lambda attaches to the pipe-desugared call, not the bare call",
+			input:    "x |> foo() => {\nbar()\n}",
+			expected: "foo(x, =>() { ... })",
+		},
+		{
+			name:     "Zero-param trailing lambda nested inside a trailing block",
+			input:    "registerRoutes(server) {\nfoo() => {\nbar()\n}\n}",
+			expected: "registerRoutes(server, [foo(=>() { ... })])",
+		},
 	}
 
 	runTestScenarios(t, tests)
@@ -1595,9 +1620,11 @@ func TestTrailingLambdaParsing(t *testing.T) {
 // instead of a panic.
 func TestTrailingLambdaErrors(t *testing.T) {
 	tests := []string{
-		"foo() bar",     // IDENT with no FAT_ARROW after a call, same line: falls through to the ordinary "one statement per line" error, not a silent no-op
-		"foo() req =>",  // FAT_ARROW with nothing after it (EOF)
+		"foo() bar",      // IDENT with no FAT_ARROW after a call, same line: falls through to the ordinary "one statement per line" error, not a silent no-op
+		"foo() req =>",   // FAT_ARROW with nothing after it (EOF)
 		"foo() req => }", // invalid single-expression body (a bare '}' has no prefix parse function)
+		"foo() =>",       // zero-param form: FAT_ARROW with nothing after it (EOF)
+		"foo() => }",     // zero-param form: invalid single-expression body
 	}
 
 	for _, input := range tests {
@@ -1972,6 +1999,58 @@ func TestUnionStatementErrors(t *testing.T) {
 		"union Animal =",            // Missing first variant
 		"union Animal = Cat |",      // Missing variant after '|'
 		"union Animal = Cat, Dog",   // Comma instead of pipe
+	}
+
+	for _, input := range tests {
+		t.Run(input, func(t *testing.T) {
+			tknzr := lexer.New(input)
+			p := New(tknzr)
+			p.Parse()
+
+			errors := p.Errors()
+			if len(errors) == 0 {
+				t.Fatalf("expected parser errors for input %q, but got none", input)
+			}
+		})
+	}
+}
+
+func TestEnumStatementParsing(t *testing.T) {
+	tests := []testScenario{
+		{
+			name:     "Enum with one member",
+			input:    `enum Color { Red = "red" }`,
+			expected: `enum Color { Red = "red" }`,
+		},
+		{
+			name:     "Enum with multiple members",
+			input:    `enum CSSProperty { Padding = "padding", Margin = "margin" }`,
+			expected: `enum CSSProperty { Padding = "padding", Margin = "margin" }`,
+		},
+		{
+			name:     "Enum with trailing comma",
+			input:    `enum Color { Red = "red", Blue = "blue", }`,
+			expected: `enum Color { Red = "red", Blue = "blue" }`,
+		},
+		{
+			name:     "Private enum",
+			input:    `private enum Color { Red = "red" }`,
+			expected: `private enum Color { Red = "red" }`,
+		},
+	}
+
+	runTestScenarios(t, tests)
+}
+
+func TestEnumStatementErrors(t *testing.T) {
+	tests := []string{
+		`enum { Red = "red" }`,            // Missing enum name
+		`enum Color Red = "red" }`,        // Missing '{'
+		`enum Color { = "red" }`,          // Missing member name
+		`enum Color { Red "red" }`,        // Missing '=' after member name
+		`enum Color { Red = }`,            // Missing value after '='
+		`enum Color { Red = "red"`,        // Missing closing '}'
+		`enum Color { Red = "red" Blue = "blue" }`, // Missing comma between members
 	}
 
 	for _, input := range tests {

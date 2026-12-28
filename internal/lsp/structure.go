@@ -59,6 +59,14 @@ func declarationSymbol(ix *posmap.LineIndex, stmt ast.Statement) (lsp.DocumentSy
 		}
 		return sym, true
 
+	case *ast.EnumStatement:
+		sym := newSymbol(ix, s.Name.Value, s.String(), lsp.SymbolKindEnum, s, s.Name)
+		for _, m := range s.Members {
+			sym.Children = append(sym.Children,
+				newSymbol(ix, m.Name.Value, "", lsp.SymbolKindEnumMember, m.Name, m.Name))
+		}
+		return sym, true
+
 	case *ast.TypeConstraintStatement:
 		// A `define ... constraints ... with:` is a refinement of another type, which is
 		// closest in spirit to an interface: a named set of values a type must satisfy.
@@ -134,16 +142,24 @@ func newSymbol(ix *posmap.LineIndex, name, detail string, kind lsp.SymbolKind, w
 func (h *CajaHandler) FoldingRange(_ context.Context, params *lsp.FoldingRangeParams) (res []lsp.FoldingRange, err error) {
 	defer recoverInto("foldingRange", params.TextDocument.URI, &res, &err)
 
-	state, _, ok := h.documentFor(params.TextDocument.URI)
-	if !ok {
-		return nil, nil
+	// #region blocks come from the raw text, so they survive a failed parse.
+	ranges := make([]lsp.FoldingRange, 0)
+	if text, ok := h.docs.Text(params.TextDocument.URI); ok {
+		ranges = append(ranges, regionFoldingRanges(text)...)
 	}
 
-	ranges := make([]lsp.FoldingRange, 0)
+	state, _, ok := h.documentFor(params.TextDocument.URI)
+	if !ok {
+		return ranges, nil
+	}
+
 	// Nested constructs routinely share a span — a function literal and its body cover
 	// exactly the same lines — and duplicate folds show up as stacked, redundant chevrons
 	// in the gutter.
 	seen := make(map[[2]int]bool)
+	for _, r := range ranges {
+		seen[[2]int{r.StartLine, r.EndLine}] = true
+	}
 
 	ast.Inspect(state.Prog, func(n ast.Node) bool {
 		if !foldable(n) {
@@ -181,7 +197,7 @@ func (h *CajaHandler) FoldingRange(_ context.Context, params *lsp.FoldingRangePa
 func foldable(n ast.Node) bool {
 	switch n.(type) {
 	case *ast.BlockStatement, *ast.FunctionLiteral, *ast.TypeAliasStatement,
-		*ast.UnionStatement, *ast.TypeConstraintStatement,
+		*ast.UnionStatement, *ast.EnumStatement, *ast.TypeConstraintStatement,
 		*ast.ArrayLiteral, *ast.MapLiteral, *ast.StructLiteral,
 		*ast.CallExpression, *ast.StreamPipeExpression, *ast.JoinGroupExpression:
 		return true
