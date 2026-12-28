@@ -52,3 +52,40 @@ log.info("done", point.a + names[13])
 [INFO] done 18
 `)
 }
+
+// BUG-2.
+func TestMoveLeavesOtherOwnersAlone(t *testing.T) {
+	expectOutput(t, `import "log"
+import "array"
+type Box struct {
+	items [Number]
+}
+let box = Box { items: [1, 2] }
+log.info("pushed", array.push(move box.items, 3))
+log.info("box", box.items)
+log.info("popped", array.pop(move box.items))
+log.info("box", box.items)
+let lists = [[1], [2]]
+let first = move lists[0]
+first[0] = 9
+log.info("first", first)
+log.info("lists", lists)
+let a = [1, 2]
+let b = a
+log.info("pushed", array.push(move b, 3))
+log.info("a", a)
+let c = a
+log.info("popped", array.pop(move c))
+log.info("a", a)
+`, `[INFO] pushed [1, 2, 3]
+[INFO] box [1, 2]
+[INFO] popped [1]
+[INFO] box [1, 2]
+[INFO] first [9]
+[INFO] lists [[1], [2]]
+[INFO] pushed [1, 2, 3]
+[INFO] a [1, 2]
+[INFO] popped [1]
+[INFO] a [1, 2]
+`)
+}

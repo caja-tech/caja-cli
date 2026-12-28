@@ -43,7 +43,12 @@ func UsesDocModule(goSource string) bool {
 // unmarked — a real, if unenforced, ownership handoff.
 func isOwned(n ast.Expression) bool {
 	if prefix, ok := n.(*ast.PrefixExpression); ok && prefix.Operator == "move" {
-		return true
+		// Only a variable can be given up. In `move box.items`, box still
+		// owns the array and stays usable, so that is an ordinary read.
+		if _, isVariable := prefix.Right.(*ast.Identifier); isVariable {
+			return true
+		}
+		return isOwned(prefix.Right)
 	}
 	switch e := n.(type) {
 	case *ast.CallExpression, *ast.SafePipeExpression, *ast.StreamPipeExpression, *ast.StructLiteral, *ast.ArrayLiteral, *ast.MapLiteral:
@@ -791,6 +796,11 @@ func caja_array_push[T any](arr *cajaArray[T], item T) *cajaArray[T] {
 	return &cajaArray[T]{Data: append(newData, item)}
 }
 func caja_array_push_owned[T any](arr *cajaArray[T], item T) *cajaArray[T] {
+	// Moving a variable gives up that variable only: another one may still
+	// hold the same array.
+	if arr.cajaShared {
+		return caja_array_push(arr, item)
+	}
 	arr.Data = append(arr.Data, item)
 	return arr
 }
@@ -804,6 +814,9 @@ func caja_array_pop[T any](arr *cajaArray[T]) *cajaArray[T] {
 func caja_array_pop_owned[T any](arr *cajaArray[T]) *cajaArray[T] {
 	if len(arr.Data) == 0 {
 		return arr
+	}
+	if arr.cajaShared {
+		return caja_array_pop(arr)
 	}
 	arr.Data = arr.Data[:len(arr.Data)-1]
 	return arr
