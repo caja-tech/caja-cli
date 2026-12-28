@@ -1,0 +1,128 @@
+# Caja runtime: implementation plan
+
+The goal is to replace the Go backend with [Caja IL](IL.md) and a Rust runtime, without ever leaving `develop` in a broken state.
+
+## Rules that keep this under control
+
+1. **The Go backend stays the default until phase 7.** Until then the IL backend is opt-in: `--backend il`.
+2. **One phase, one pull request into `develop`.** If a phase grows too big, split it; don't start the next one early.
+3. **A phase is done when its "Done when" list passes in CI**, not when the code is written.
+4. **Unsupported features fail clearly.** The IL generator says `not supported by the IL backend yet: async (file:line)`. It never emits wrong IL.
+5. **The spec changes first.** If the code needs to differ from `IL.md`, update `IL.md` in the same pull request.
+
+## Layout
+
+| Path | Contents |
+|---|---|
+| `internal/pipeline/il/` | Go: IL model, text writer, generator from the analyzed AST |
+| `runtime/` | Rust workspace: number, IL reader, verifier, interpreter, built-ins, `caja-rt` binary |
+| `conformance/` | `.caja` programs with their expected output, run by both languages' tests |
+
+## Overview
+
+| Phase | Result | Depends on |
+|---|---|---|
+| 0. Foundations | Tests and tooling we can trust | - |
+| 1. First program | `caja start` runs arithmetic and functions | 0 |
+| 2. Data | Structs, arrays, maps, nullables, unions | 1 |
+| 3. Full language | Closures, generics, memo, modules, reactive | 2 |
+| 4. Pure built-ins | `string`, `math`, `array`, `map`, `date`, `cast`, JSON | 3 |
+| 5. Concurrency | Scheduler, `async`, streams, joins | 3 |
+| 6. Effects | Files, HTTP, limiters; web apps build | 4, 5 |
+| 7. Distribution | Single executables, npm; IL becomes the default | 6 |
+| 8. Clean-up | Go backend and toolchain download removed | 7 |
+
+## Phase 0: Foundations
+
+- Set up the Rust workspace in `runtime/` with a pinned Rust version.
+- Add a CI workflow that runs the Go and Rust tests. Today the only workflow publishes to npm.
+- Create the conformance suite: each program has an expected output, plus an optional separate one for the Go backend, used only for the differences in IL.md section 13.
+- Write conformance programs for the existing language features. 28 of the 49 samples print nothing, so comparing their output would prove nothing.
+- Keep number literals exact: the parser stores a `float64`, so the IL generator must use the token's original text.
+
+**Done when** CI is green, the Go backend passes the suite, and every listed difference has a test.
+
+## Phase 1: First program
+
+- **Go:** IL model and text writer; generator for numbers, strings, booleans, `let`/`const`, assignment, `if`, functions, direct calls, tail calls, interpolation and `log.info`/`warn`/`error`.
+- **Rust:** decimal128 numbers, IL reader, verifier, interpreter loop, traps with Caja locations.
+- **CLI:** `caja build --backend il` writes `.cajail`; `caja start file.cajail` runs it; `caja run --backend il` does both.
+
+First task: choose the decimal library. It must give 34 digits, half-even rounding and correct `sqrt`, `pow` and `log`. If none qualifies, use the best one for the basic operations and write the rest ourselves.
+
+**Done when** the matching conformance programs pass, `0.1 + 0.2 == 0.3` with variables, a deep non-tail recursion traps instead of crashing, and random malformed IL never crashes the verifier.
+
+This is the most important checkpoint: every layer exists, and changing the design is still cheap.
+
+## Phase 2: Data
+
+- Structs, arrays, maps, nested `set`, indexing, equality by content, text forms.
+- Reference counting, copy-on-write, `move`.
+- Nullables and `?.`, unions and `is`, constraints, enums.
+
+Watch for: the AST keeps struct fields and map pairs in Go maps, whose order is random. The generator must emit them in source order.
+
+**Done when** the data programs pass, freeing a list a million items long doesn't overflow the stack, a program run with every `move` replaced by `copy` gives the same output, and a leak check reports nothing.
+
+## Phase 3: Full language
+
+- Closures, cells, recursive closures, function values.
+- Generics, memo, named arguments, `|>` and `?>`, trailing blocks, UFCS.
+- Imports: linking every module into one file with unique names.
+- `active` and `react`.
+
+**Done when** all non-concurrent language programs pass and the only remaining "not supported" errors are for built-ins and concurrency.
+
+## Phase 4: Pure built-ins
+
+- `string`, `array`, `map`, `math`, `date`, `cast`, `js.raw`, the pure part of `time`, and JSON with exact numbers.
+- `time.format` and `time.parse` use the letter patterns in IL.md section 9. The Go backend keeps its own style until it is removed, so their conformance programs run on the IL backend only.
+- `string.format` needs the Go format verbs that Caja programs use today; list them first and reject the rest at compile time.
+- One table of built-in signatures, checked by tests on both sides, so Go and Rust can't drift apart.
+
+**Done when** every `native` built-in has conformance tests, including empty input, non-ASCII text and boundary dates.
+
+## Phase 5: Concurrency
+
+Can be done before or alongside phase 4.
+
+- The scheduler: task queue, instruction budget, timers.
+- `async`, `await`, `unwrap`, `|>>`, `?>>`, joins, `time.sleep`.
+- Failures inside tasks.
+
+**Done when** the concurrency programs pass, 1,000 repeated runs produce identical output, a task in a long loop doesn't starve the others, and 100,000 waiting tasks run without trouble.
+
+## Phase 6: Effects
+
+Split into three pull requests:
+
+1. **Files and export:** `doc.write`, `log.export`. Then `@caja/ui`, `@caja/js` and `@caja/siriguela` must build the `web-app` template.
+2. **HTTP:** server, routing, static files, middleware, timeouts, client.
+3. **Limiters:** rate, concurrency and Redis-backed distributed limits.
+
+**Done when** the existing HTTP tests pass against the IL backend, and the `web-app` template produces the same files from both backends apart from the listed differences.
+
+## Phase 7: Distribution
+
+- `caja build` makes one executable from the runtime plus the program's IL.
+- Cross-compiling picks a prebuilt runtime for the target.
+- npm platform packages ship `caja` and `caja-rt` together.
+- Make IL the default. The Go backend stays available as `--backend go` for one release.
+
+Main risk: macOS on Apple silicon requires signed executables, and adding data to a signed file can invalidate its signature. Try this first, on real machines, before building the rest. Windows signing and antivirus warnings need the same early check.
+
+**Done when** a built program runs on clean macOS, Linux and Windows machines with no Go, Rust or Caja installed, and the changelog lists the differences.
+
+## Phase 8: Clean-up
+
+- Remove the Go transpiler, `internal/toolchain`, `--backend` and `--emit-go`.
+- Update every `CLAUDE.md` that describes the Go backend.
+
+**Done when** nothing in the repository downloads or runs a Go toolchain on the user's machine.
+
+## Later, not part of this plan
+
+- **Trace mode:** `caja start --trace` shows which source lines and values produced a result. This would help agents use Caja as an oracle, and it can start any time after phase 3.
+- Permissions: let users deny effects.
+- Record and replay of `sys` results.
+- Binary IL, multi-threaded execution, and a JIT.
