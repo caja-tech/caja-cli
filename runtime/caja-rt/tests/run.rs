@@ -185,18 +185,27 @@ fn verifier_rejects_invalid_programs() {
             "expected Number, found Any",
         ),
         (in_main("  ret %n"), 10, "returns nothing"),
-        (main_with("Number", "  ret"), 6, "must return Number"),
+        (
+            main_with("Nothing", "  ret\n.end\n.func @f() -> Number\n  ret"),
+            9,
+            "must return Number",
+        ),
         (
             in_main("  call _, @nope()\n  ret"),
             10,
             "unknown function @nope",
         ),
         (
-            in_main("  call _, @main(%n)\n  ret"),
+            in_main("  call _, @f(%n)\n  ret\n.end\n.func @f() -> Nothing\n  ret"),
             10,
             "expected 0 arguments, found 1",
         ),
-        (in_main("  call %n, @main()\n  ret"), 10, "use '_'"),
+        (
+            in_main("  call %n, @f()\n  ret\n.end\n.func @f() -> Nothing\n  ret"),
+            10,
+            "use '_'",
+        ),
+        (in_main("  call _, @main()\n  ret"), 10, "can't be called"),
         (
             in_main("  sys _, log.shout(%s, %a)\n  ret"),
             10,
@@ -258,7 +267,42 @@ fn assignment_is_checked_on_every_path() {
 #[test]
 fn malformed_files_never_panic() {
     let main = "
+.type struct t.Item { name: String, sizes: [Number], next: t.Item? }
+.type struct t.Other { counts: map[String]Number }
+.type union t.Any = t.Item | t.Other
 .global @rate: Number
+.func @data(%n: Number, %s: String) -> String
+  .reg %sizes: [Number]
+  .reg %item: t.Item
+  .reg %item.2: t.Item?
+  .reg %any: t.Any
+  .reg %other: t.Other
+  .reg %counts: map[String]Number
+  .reg %b: Boolean
+  array %sizes, [%n, %n]
+  const %item.2, nil
+  struct %item, t.Item { name: %s, sizes: %sizes, next: %item.2 }
+  copy %item.2, %item
+  set %item.next, %item.2
+  const %n, 1
+  set %item.next.sizes[%n], %n
+  get %n, %item.next.sizes[%n]
+  get %item.2, %item.next
+  brnil %item.2, end
+  copy %any, %item
+  is %b, %any, t.Item
+  check %item, %any, t.Item
+  map %counts, { %s: %n }
+  struct %other, t.Other { counts: %counts }
+  set %other.counts[%s], %n
+  native %counts, map.delete(%counts, %s)
+  native %sizes, map.values(%counts)
+  native %sizes, array.push(%sizes, %n)
+  native %n, array.len(%sizes)
+end:
+  text %s, %item
+  ret %s
+.end
 .func @main() -> Any
   .reg %n: Number
   .reg %s: String
@@ -269,6 +313,8 @@ fn malformed_files_never_panic() {
   gstore @rate, %n
   const %n, 4
   call %n, @down(%n)
+  const %s, \"key\"
+  call %s, @data(%n, %s)
   gload %n, @rate
   const %s, \"text \\u{41}\"
   text %s, %n
@@ -334,7 +380,8 @@ end:
                 4 => {
                     let mut chars: Vec<char> = damaged[at].chars().collect();
                     let symbols = [
-                        '%', '@', '"', '\\', '(', ')', ',', ':', '-', '.', '0', 'é', '\0',
+                        '%', '@', '"', '\\', '(', ')', ',', ':', '-', '.', '0', 'é', '\0', '[',
+                        ']', '{', '}', '?', '|', '=',
                     ];
                     let position = random(chars.len() + 1);
                     chars.insert(position, symbols[random(symbols.len())]);

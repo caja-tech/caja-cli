@@ -1,6 +1,6 @@
 # Caja IL, version 1
 
-Status: **draft**, implemented up to phase 1 of [PLAN.md](PLAN.md): numbers, strings, Booleans, functions and `log`.
+Status: **draft**, implemented up to phase 2 of [PLAN.md](PLAN.md): numbers, strings, Booleans, functions, structs, arrays, maps, nullables, unions, constraints, enums and `log`.
 
 Caja IL is the typed, human-readable intermediate language between the Caja compiler (Go) and the Caja runtime (Rust).
 
@@ -45,7 +45,7 @@ A runtime must refuse a file whose `.il` version it doesn't support.
 
 Symbols are qualified by module: `@pricing.discount`. The compiler gives each module a unique name, because two files may share a base name. Functions with no name of their own are numbered under their parent: `@pricing.discount.fn1`.
 
-A register keeps its Caja variable name (`%total`). Temporaries are numbered (`%1`). When an inner block redeclares a name, the compiler adds a suffix (`%total.2`).
+A register keeps its Caja variable name (`%total`). Temporaries are numbered (`%1`). When an inner block redeclares a name, the compiler adds a numeric suffix (`%total.2`). A field name never starts with a digit, so `%total.2.price` is the field `price` of `%total.2`.
 
 ## 3. Functions
 
@@ -76,7 +76,7 @@ small:
 - Every path must end in `ret`, `tailcall`, `trap` or a jump. A `Nothing` function uses `ret` with no operand.
 - `.func memo @name(...)` marks a memoized function (section 7).
 
-Top-level statements become `@main`. If the script returns a value, or ends with an expression that has one, `@main` returns it and the runtime prints its text form. An early `return` ends the script and gives its result in the same way.
+Top-level statements become `@main`. If the script returns a value, or ends with an expression that has one, `@main` returns it and the runtime prints its text form. An early `return` ends the script and gives its result in the same way. `@main` may also end with a plain `ret` on some paths: the script then has no result and nothing is printed. If the values it returns have different types, its result is `Any`. No function may call `@main`.
 
 ## 4. Types
 
@@ -89,8 +89,8 @@ Top-level statements become `@main`. If the script returns a value, or ends with
 | `Instant`, `Duration` | Nanosecond point in time, nanosecond span |
 | `Script` | Validated JavaScript; accepted wherever `String` is |
 | `[T]` | Array |
-| `map[K]V` | Map; `K` is `String` or `Number` |
-| `T?` | `T` or `nil`; `T??` is the same as `T?` |
+| `map[K]V` | Map; `K` is `String`, `Number`, or `Any` for a key checked at runtime |
+| `T?` | `T` or `nil`; `T??` is the same as `T?`. A nullable map is `(map[K]V)?`, since `map[K]V?` has nullable values |
 | `fn(A, B) -> R` | Function value |
 | `Task<T>` | Result of `async` |
 | `Cell<T>` | Shared variable, section 8. Never visible in Caja source |
@@ -131,12 +131,12 @@ How Caja types map to these:
 
 Caja has value semantics: after `let b = a`, changing `b` never changes `a`. The runtime gets this from **reference counting with copy-on-write**, without a tracing garbage collector.
 
-- `copy` shares a value and increments its count.
-- `move` transfers a value. The source register is dead until it is assigned again; the verifier rejects reads of it.
+- `copy`, and every instruction that stores a value or passes it on, shares it and increments its count.
+- If that is the register's **last read**, the value is moved out of it instead. The verifier works this out, so nothing in the file says so.
 - A write to a value with a count above 1 clones that level first.
 - A value is freed as soon as its count reaches zero. Freeing must not recurse on the native stack, or a long linked structure would crash the runtime.
 
-`move`, and the compiler's use of it for temporaries, affects speed only. Replacing every valid `move` with `copy` must not change a program's result.
+Moving affects speed only: it lets a value with one owner be changed in place. Caja's `move x` therefore needs no instruction. The analyzer makes sure that it is the last use of `x`, and `move a.b` is an ordinary read, which leaves `a` as it was.
 
 **Cycles.** Structs, arrays and maps cannot form cycles, because writes copy. Closures can:
 
@@ -153,7 +153,6 @@ Caja has value semantics: after `let b = a`, changing `b` never changes `a`. The
 |---|---|
 | `const %d, LITERAL` | Number (`-` allowed), `"string"`, `true`, `false`, `nil` or `date"2026-12-28"` |
 | `copy %d, %a` | Share |
-| `move %d, %a` | Transfer; `%a` is dead afterwards |
 | `gload %d, @g` / `gstore @g, %a` | Read or write a global. Reading one before it is written traps |
 
 String literals support `\"`, `\\`, `\n`, `\r`, `\t` and `\u{HEX}`.
@@ -211,13 +210,14 @@ The compiler uses `tailcall` only when a function calls itself, because a replac
 | `struct %d, T { name: %a, age: %b }` | Every field is required |
 | `array %d, [%a, %b]` | May be empty |
 | `map %d, { %k: %v, ... }` | A later duplicate key wins |
-| `get %d, %a.name` / `get %d, %a[%i]` | Read one level |
+| `get %d, %a.inner.items[%i]` | Read through a path |
 | `set %a.inner.items[%i], %v` | Write through a path |
 
-`set` takes a whole path so that each level is unshared in place. Loading the inner value into a register first would raise its count and force a copy on every write.
+Both take a whole path. For `set`, that way each level is unshared in place. Loading the inner value into a register first would raise its count and force a copy on every write.
 
 - An array index outside `0 .. len-1`, or a fractional one, traps for both `get` and `set`.
-- `get` on a **missing map key** traps, for every `V`. See decision D1 in section 13.
+- A **missing map key** traps, for every `V`, except as the last step of `set`, which adds it. See decision D1 in section 13.
+- A path may go through a `T?`; it traps if there is a `nil`. For `a?.b`, the compiler tests with `brnil` first.
 - `map.keys` and `map.values`, and map printing, use **sorted key order**: numbers by value, strings by code point.
 
 ### Types at runtime
@@ -227,7 +227,9 @@ The compiler uses `tailcall` only when a function calls itself, because a replac
 | `is %d, %a, T` | Boolean: is the value a `T`? |
 | `check %d, %a, T` | Same value typed as `T`; traps on a mismatch |
 
-`check` tests the outer type only. `[Number]` is checked to be an array; its elements are checked when they are read. Caja's `animal is Cat`, which yields `Cat?`, compiles to `is`, a branch and `check`.
+The verifier rejects both if no value of `%a`'s type can be a `T`.
+
+`check` looks inside: every element of an `[Any]` is tested before it becomes a `[Number]`. A register's type is therefore always true, and reading needs no test. Whatever the type of `%a` already guarantees isn't tested again, so going from `[Number]?` to `[Number]` only looks for `nil`. Caja's `animal is Cat`, which yields `Cat?`, compiles to `is`, a branch and `check`.
 
 ## 8. Closures
 
@@ -334,7 +336,7 @@ error: division by zero
 
 A stack of more than 21 calls shows the 10 innermost and the 10 outermost. Exit code 2 means that the program never ran: wrong usage, or a missing or invalid file.
 
-The conformance suite fixes the wording of each message: `division by zero`, `number too large`, `result is undefined`, `too many nested calls`, `index out of range`, `index must be a whole number`, `key not found`, `invalid date pattern`.
+The conformance suite fixes the wording of each message: `division by zero`, `number too large`, `result is undefined`, `too many nested calls`, `index out of range`, `index must be a whole number`, `key not found`, `value is nil`, `expected T, found ...`, `invalid date pattern`.
 
 The verifier reports the IL line instead, because its errors mean a compiler bug or a hand-edited file.
 
@@ -365,7 +367,11 @@ Each difference below was checked by running the current backend, except the thr
 | `1 / 0` | `+Inf` | Trap |
 | `(-8) ^ 0.5` | `NaN` | Trap |
 | `return "x"` inside a top-level `if` | Stops and prints nothing | Stops and prints `x` |
+| Order in which struct fields and map pairs are evaluated | Changes from build to build | As written |
 | `arr[i]` with `i = 1.9` | Element 1 | Trap |
+| `p?.x = 5` when `p` is `nil` | Crashes | Does nothing, and doesn't evaluate the value |
+| `array.push(move box.items, 2)` | Also changes `box` | Leaves `box` as it was |
+| Giving an `Adult?` parameter, result, field or element a plain `Customer` | Doesn't build | Checks the constraint |
 | Two equal structs or arrays, `==` | `false`; `true` only while they share storage | `true` |
 | `m["zzz"]`, key missing, on `map[String]Number` | `0` | Trap |
 | `map.keys` of keys 1, 2, 10 | `[1, 10, 2]` | `[1, 2, 10]` |
@@ -384,8 +390,8 @@ Each difference below was checked by running the current backend, except the thr
 Before anything runs:
 
 1. The version is supported, and every name, label and type resolves.
-2. Every operand has the type its instruction needs. `T` is accepted where `T?`, `Any` or a union containing `T` is expected; the reverse needs `check`.
-3. Every register is assigned before it is read on every path, and not read after `move`.
+2. Every operand has the type its instruction needs. `T` is accepted where `T?`, `Any` or a union containing `T` is expected, also inside arrays and maps; the reverse needs `check`.
+3. Every register is assigned before it is read, on every path.
 4. Calls match the target's parameters, captures and return type.
 5. No path runs off the end of a function.
 6. Every `native` and `sys` name exists, is used with the right instruction, and is covered by `.needs`.

@@ -4,9 +4,14 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::program::{self, Arithmetic, Comparison, Location, Op, Program, Register, SystemCall};
-use crate::syntax::{self, IlError, Item, Module, Operand, Result, Type, error};
-use crate::value::Value;
+use std::rc::Rc;
+
+use crate::program::{
+    self, Arithmetic, Check, Comparison, Location, Native, Op, Program, Register, Source, Step,
+    SystemCall,
+};
+use crate::syntax::{self, Definition, IlError, Item, Module, Operand, Result, Type, error};
+use crate::value::{StructType, Value};
 
 /// Reads and checks an IL file.
 pub fn load(text: &str) -> Result<Program> {
@@ -16,6 +21,11 @@ pub fn load(text: &str) -> Result<Program> {
 struct Signature {
     parameters: Vec<Type>,
     result: Type,
+}
+
+struct StructInfo<'a> {
+    ty: Rc<StructType>,
+    fields: &'a [syntax::Variable],
 }
 
 struct SystemSignature {
@@ -44,8 +54,146 @@ const EFFECTS: [&str; 5] = ["log", "time", "rand", "fs", "http"];
 struct Names<'a> {
     functions: HashMap<&'a str, (usize, Signature)>,
     globals: HashMap<&'a str, (usize, Type)>,
+    structs: HashMap<&'a str, StructInfo<'a>>,
+    unions: HashMap<&'a str, &'a [String]>,
+    entry: usize,
     needs: HashSet<&'a str>,
     files: usize,
+}
+
+impl<'a> Names<'a> {
+    fn add_types(&mut self, module: &'a Module) -> Result<()> {
+        for declaration in &module.types {
+            let name = declaration.name.as_str();
+            if self.structs.contains_key(name) || self.unions.contains_key(name) {
+                return error(declaration.line, format!("{name} is declared twice"));
+            }
+            match &declaration.definition {
+                Definition::Union(variants) => {
+                    self.unions.insert(name, variants);
+                }
+                Definition::Struct(fields) => {
+                    let mut seen = HashSet::new();
+                    if let Some(field) = fields.iter().find(|f| !seen.insert(&f.name)) {
+                        let message = format!("field '{}' is declared twice", field.name);
+                        return error(declaration.line, message);
+                    }
+                    let ty = Rc::new(StructType {
+                        name: name.rsplit('.').next().unwrap_or(name).to_string(),
+                        fields: fields.iter().map(|f| f.name.clone()).collect(),
+                    });
+                    self.structs.insert(name, StructInfo { ty, fields });
+                }
+            }
+        }
+        for declaration in &module.types {
+            match &declaration.definition {
+                Definition::Struct(fields) => self.all_known(fields)?,
+                Definition::Union(variants) => {
+                    let unknown = |v: &&String| !self.structs.contains_key(v.as_str());
+                    if let Some(variant) = variants.iter().find(unknown) {
+                        return error(declaration.line, format!("unknown struct '{variant}'"));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn all_known(&self, variables: &[syntax::Variable]) -> Result<()> {
+        variables.iter().try_for_each(|v| self.known(&v.ty, v.line))
+    }
+
+    /// Checks that every name in a type is declared.
+    fn known(&self, ty: &Type, line: usize) -> Result<()> {
+        match ty {
+            Type::Named(name) => {
+                if self.structs.contains_key(&**name) || self.unions.contains_key(&**name) {
+                    Ok(())
+                } else {
+                    error(line, format!("unknown type '{name}'"))
+                }
+            }
+            Type::Array(inner) | Type::Nullable(inner) => self.known(inner, line),
+            Type::Map(key, value) => match **key {
+                Type::String | Type::Number | Type::Any => self.known(value, line),
+                _ => error(line, format!("{key} can't be a map key")),
+            },
+            _ => Ok(()),
+        }
+    }
+
+    /// Every value of type `given` is also one of type `wanted`. A write
+    /// copies what it shares, so an array of cats can stand in for an array of
+    /// animals.
+    fn assignable(&self, given: &Type, wanted: &Type) -> bool {
+        given == wanted
+            || match (given, wanted) {
+                (Type::Nothing, _) => false,
+                (_, Type::Any) => true,
+                (Type::Nullable(given), Type::Nullable(wanted)) => self.assignable(given, wanted),
+                (_, Type::Nullable(wanted)) => self.assignable(given, wanted),
+                (Type::Array(given), Type::Array(wanted)) => self.assignable(given, wanted),
+                (Type::Map(given_key, given), Type::Map(wanted_key, wanted)) => {
+                    self.assignable(given_key, wanted_key) && self.assignable(given, wanted)
+                }
+                (Type::Named(given), Type::Named(wanted)) => self
+                    .unions
+                    .get(&**wanted)
+                    .is_some_and(|variants| variants.iter().any(|v| **v == **given)),
+                _ => false,
+            }
+    }
+
+    /// What to look at to tell whether a `given` is a `wanted`. `None` if it
+    /// never is.
+    fn check(&self, given: &Type, wanted: &Type) -> Option<Check> {
+        let inner = |given, wanted| self.check(given, wanted).map(Box::new);
+        if self.assignable(given, wanted) {
+            return Some(Check::Always);
+        }
+        Some(match (given, wanted) {
+            (Type::Nullable(given), Type::Nullable(wanted)) => Check::OrNil(inner(given, wanted)?),
+            (_, Type::Nullable(wanted)) => Check::OrNil(inner(given, wanted)?),
+            (Type::Nullable(given), _) => Check::NotNil(inner(given, wanted)?),
+            (Type::Any, Type::Number) => Check::Number,
+            (Type::Any, Type::String) => Check::String,
+            (Type::Any, Type::Boolean) => Check::Boolean,
+            (Type::Any, Type::Array(item)) => Check::Array(inner(&Type::Any, item)?),
+            (Type::Any, Type::Map(key, value)) => {
+                Check::Map(inner(&Type::Any, key)?, inner(&Type::Any, value)?)
+            }
+            (Type::Array(given), Type::Array(wanted)) => Check::Array(inner(given, wanted)?),
+            (Type::Map(given_key, given), Type::Map(wanted_key, wanted)) => {
+                Check::Map(inner(given_key, wanted_key)?, inner(given, wanted)?)
+            }
+            (Type::Any, Type::Named(wanted)) => Check::Struct(self.members(wanted).into()),
+            (Type::Named(given), Type::Named(wanted)) => {
+                let possible = self.members(given);
+                let shared: Box<[_]> = self
+                    .members(wanted)
+                    .into_iter()
+                    .filter(|ty| possible.iter().any(|p| Rc::ptr_eq(p, ty)))
+                    .collect();
+                if shared.is_empty() {
+                    return None;
+                }
+                Check::Struct(shared)
+            }
+            _ => return None,
+        })
+    }
+
+    /// The structs a named type stands for.
+    fn members(&self, name: &str) -> Vec<Rc<StructType>> {
+        match self.unions.get(name) {
+            Some(variants) => variants
+                .iter()
+                .map(|variant| self.structs[variant.as_str()].ty.clone())
+                .collect(),
+            None => vec![self.structs[name].ty.clone()],
+        }
+    }
 }
 
 fn verify(module: Module) -> Result<Program> {
@@ -57,19 +205,27 @@ fn verify(module: Module) -> Result<Program> {
     let mut names = Names {
         functions: HashMap::new(),
         globals: HashMap::new(),
+        structs: HashMap::new(),
+        unions: HashMap::new(),
+        entry: 0,
         needs: module.needs.iter().map(String::as_str).collect(),
         files: module.files.len(),
     };
+    names.add_types(&module)?;
+    names.all_known(&module.globals)?;
     for (index, global) in module.globals.iter().enumerate() {
-        let entry = (index, global.ty);
+        let entry = (index, global.ty.clone());
         if names.globals.insert(&global.name, entry).is_some() {
             return error(global.line, format!("@{} is declared twice", global.name));
         }
     }
     for (index, function) in module.functions.iter().enumerate() {
+        names.all_known(&function.parameters)?;
+        names.all_known(&function.registers)?;
+        names.known(&function.result, function.line)?;
         let signature = Signature {
-            parameters: function.parameters.iter().map(|p| p.ty).collect(),
-            result: function.result,
+            parameters: function.parameters.iter().map(|p| p.ty.clone()).collect(),
+            result: function.result.clone(),
         };
         let taken = names.globals.contains_key(function.name.as_str());
         if names
@@ -87,7 +243,7 @@ fn verify(module: Module) -> Result<Program> {
     let Some((line, entry)) = &module.entry else {
         return error(1, "the file has no '.entry'");
     };
-    let entry = match names.functions.get(entry.as_str()) {
+    names.entry = match names.functions.get(entry.as_str()) {
         Some((index, signature)) if signature.parameters.is_empty() => *index,
         Some(_) => return error(*line, format!("the entry @{entry} can't have parameters")),
         None => return error(*line, format!("unknown function @{entry}")),
@@ -95,10 +251,11 @@ fn verify(module: Module) -> Result<Program> {
     let functions = module
         .functions
         .iter()
-        .map(|function| Body::new(&names, function)?.lower(function))
+        .enumerate()
+        .map(|(index, function)| Body::new(&names, function, index == names.entry)?.lower(function))
         .collect::<Result<_>>()?;
     Ok(Program {
-        entry,
+        entry: names.entry,
         functions,
         globals: module.globals.iter().map(|g| g.name.clone()).collect(),
         files: module.files,
@@ -111,16 +268,21 @@ struct Body<'a> {
     registers: HashMap<&'a str, (Register, Type)>,
     /// The code position each label stands for.
     labels: HashMap<&'a str, usize>,
-    parameters: Vec<Type>,
+    parameter_count: usize,
+    is_entry: bool,
     result: Type,
     line: usize,
 }
 
 impl<'a> Body<'a> {
-    fn new(names: &'a Names<'a>, function: &'a syntax::Function) -> Result<Body<'a>> {
+    fn new(
+        names: &'a Names<'a>,
+        function: &'a syntax::Function,
+        is_entry: bool,
+    ) -> Result<Body<'a>> {
         let mut registers = HashMap::new();
         for variable in function.parameters.iter().chain(&function.registers) {
-            let entry = (registers.len() as Register, variable.ty);
+            let entry = (registers.len() as Register, variable.ty.clone());
             if registers.insert(variable.name.as_str(), entry).is_some() {
                 return error(
                     variable.line,
@@ -145,8 +307,9 @@ impl<'a> Body<'a> {
             names,
             registers,
             labels,
-            parameters: function.parameters.iter().map(|p| p.ty).collect(),
-            result: function.result,
+            parameter_count: function.parameters.len(),
+            is_entry,
+            result: function.result.clone(),
             line: function.line,
         })
     }
@@ -183,7 +346,8 @@ impl<'a> Body<'a> {
                 format!("@{} can run past its end", function.name),
             );
         }
-        self.check_assigned(function, &code, &lines)?;
+        self.check_assigned(function, &mut code, &lines)?;
+        self.mark_last_reads(&mut code);
         Ok(program::Function {
             name: function.name.clone(),
             register_count: self.registers.len(),
@@ -196,48 +360,59 @@ impl<'a> Body<'a> {
         error(self.line, message)
     }
 
-    fn register(&self, operand: &Operand) -> Result<(Register, Type)> {
+    fn register(&self, operand: &Operand) -> Result<(Register, &Type)> {
         match operand {
             Operand::Register(name) => self.named_register(name),
             _ => self.fail("expected a register"),
         }
     }
 
-    fn named_register(&self, name: &str) -> Result<(Register, Type)> {
+    fn named_register(&self, name: &str) -> Result<(Register, &Type)> {
         match self.registers.get(name) {
-            Some(&found) => Ok(found),
+            Some((register, ty)) => Ok((*register, ty)),
             None => self.fail(format!("unknown register %{name}")),
         }
     }
 
     /// A register that holds a value usable where `wanted` is needed.
-    fn read(&self, operand: &Operand, wanted: Type) -> Result<Register> {
+    fn read(&self, operand: &Operand, wanted: &Type) -> Result<Register> {
         let (register, ty) = self.register(operand)?;
         self.accept(ty, wanted)?;
         Ok(register)
     }
 
     /// A register that can take a value of type `given`.
-    fn write(&self, operand: &Operand, given: Type) -> Result<Register> {
+    fn write(&self, operand: &Operand, given: &Type) -> Result<Register> {
         let (register, ty) = self.register(operand)?;
         self.accept(given, ty)?;
         Ok(register)
     }
 
-    fn accept(&self, given: Type, wanted: Type) -> Result<()> {
-        if given == wanted || (wanted == Type::Any && given != Type::Nothing) {
+    /// Like `read`, for a value that is stored or passed on.
+    fn source(&self, operand: &Operand, wanted: &Type) -> Result<Source> {
+        self.read(operand, wanted).map(source)
+    }
+
+    fn named_source(&self, name: &str, wanted: &Type) -> Result<Source> {
+        let (register, ty) = self.named_register(name)?;
+        self.accept(ty, wanted)?;
+        Ok(source(register))
+    }
+
+    fn accept(&self, given: &Type, wanted: &Type) -> Result<()> {
+        if self.names.assignable(given, wanted) {
             Ok(())
         } else {
             self.fail(format!("expected {wanted}, found {given}"))
         }
     }
 
-    fn global(&self, operand: &Operand) -> Result<(usize, Type)> {
+    fn global(&self, operand: &Operand) -> Result<(usize, &Type)> {
         let Operand::Global(name) = operand else {
             return self.fail("expected a global");
         };
         match self.names.globals.get(name.as_str()) {
-            Some(&found) => Ok(found),
+            Some((index, ty)) => Ok((*index, ty)),
             None => self.fail(format!("unknown global @{name}")),
         }
     }
@@ -252,7 +427,7 @@ impl<'a> Body<'a> {
         }
     }
 
-    fn arguments(&self, names: &[String], wanted: &[Type]) -> Result<Box<[Register]>> {
+    fn arguments(&self, names: &[String], wanted: &[Type]) -> Result<Box<[Source]>> {
         if names.len() != wanted.len() {
             return self.fail(format!(
                 "expected {} arguments, found {}",
@@ -263,15 +438,11 @@ impl<'a> Body<'a> {
         names
             .iter()
             .zip(wanted)
-            .map(|(name, &wanted)| {
-                let (register, ty) = self.named_register(name)?;
-                self.accept(ty, wanted)?;
-                Ok(register)
-            })
+            .map(|(name, wanted)| self.named_source(name, wanted))
             .collect()
     }
 
-    fn function_call(&self, target: &Operand) -> Result<(usize, Box<[Register]>, Type)> {
+    fn function_call(&self, target: &Operand) -> Result<(usize, Box<[Source]>, &Type)> {
         let Operand::Call { target, arguments } = target else {
             return self.fail("expected a call");
         };
@@ -281,12 +452,15 @@ impl<'a> Body<'a> {
         let Some((index, signature)) = found else {
             return self.fail(format!("unknown function {target}"));
         };
+        if *index == self.names.entry {
+            return self.fail("the entry function can't be called");
+        }
         let arguments = self.arguments(arguments, &signature.parameters)?;
-        Ok((*index, arguments, signature.result))
+        Ok((*index, arguments, &signature.result))
     }
 
     /// Where a call puts its result: `_` if and only if there is none.
-    fn call_destination(&self, operand: &Operand, result: Type) -> Result<Option<Register>> {
+    fn call_destination(&self, operand: &Operand, result: &Type) -> Result<Option<Register>> {
         match (operand, result) {
             (Operand::Discard, Type::Nothing) => Ok(None),
             (Operand::Discard, _) => self.fail(format!("the {result} result needs a register")),
@@ -295,38 +469,156 @@ impl<'a> Body<'a> {
         }
     }
 
+    /// The steps of a path, and the type it leads to.
+    fn path(&self, operand: &Operand) -> Result<(Register, Box<[Step]>, Type)> {
+        let Operand::Path { root, steps } = operand else {
+            return self.fail("expected a field or an element");
+        };
+        let (root, ty) = self.named_register(root)?;
+        let mut ty = ty.clone();
+        let mut lowered = Vec::new();
+        for step in steps {
+            // Going through a nil traps.
+            if let Type::Nullable(inner) = &ty {
+                ty = (**inner).clone();
+            }
+            let (step, next) = match (step, &ty) {
+                (syntax::Step::Field(name), Type::Named(owner)) => {
+                    let Some(info) = self.names.structs.get(&**owner) else {
+                        return self.fail(format!("the union {owner} has no fields"));
+                    };
+                    let Some(index) = info.fields.iter().position(|f| f.name == *name) else {
+                        return self.fail(format!("{owner} has no field '{name}'"));
+                    };
+                    (Step::Field(index), info.fields[index].ty.clone())
+                }
+                (syntax::Step::Item(index), Type::Array(item)) => {
+                    let index = self.named_source(index, &Type::Number)?;
+                    (Step::Item(index.register), (**item).clone())
+                }
+                (syntax::Step::Item(key), Type::Map(key_type, value)) => {
+                    let key = self.named_source(key, key_type)?;
+                    (Step::Item(key.register), (**value).clone())
+                }
+                (syntax::Step::Field(name), _) => {
+                    return self.fail(format!("{ty} has no field '{name}'"));
+                }
+                (syntax::Step::Item(_), _) => {
+                    return self.fail(format!("{ty} has no elements"));
+                }
+            };
+            lowered.push(step);
+            ty = next;
+        }
+        Ok((root, lowered.into(), ty))
+    }
+
+    /// The type of a register that receives a new container.
+    fn container(&self, operand: &Operand) -> Result<(Register, &Type)> {
+        let (register, ty) = self.register(operand)?;
+        Ok(match ty {
+            Type::Nullable(inner) => (register, inner),
+            _ => (register, ty),
+        })
+    }
+
+    fn structure(&self, d: &Operand, name: &str, values: &[(String, String)]) -> Result<Op> {
+        let Some(info) = self.names.structs.get(name) else {
+            return self.fail(format!("unknown struct '{name}'"));
+        };
+        let destination = self.write(d, &Type::Named(name.into()))?;
+        let given: HashMap<&str, &str> = values
+            .iter()
+            .map(|(field, register)| (field.as_str(), register.as_str()))
+            .collect();
+        if given.len() != values.len() || values.len() != info.fields.len() {
+            return self.fail(format!("{name} needs each of its fields once"));
+        }
+        let fields = info
+            .fields
+            .iter()
+            .map(|field| match given.get(field.name.as_str()) {
+                Some(register) => self.named_source(register, &field.ty),
+                None => self.fail(format!("{name} needs the field '{}'", field.name)),
+            })
+            .collect::<Result<_>>()?;
+        Ok(Op::Struct(destination, info.ty.clone(), fields))
+    }
+
+    fn native(&self, d: &Operand, name: &str, names: &[String]) -> Result<Op> {
+        let types = names
+            .iter()
+            .map(|name| self.named_register(name).map(|(_, ty)| ty))
+            .collect::<Result<Vec<_>>>()?;
+        let fits = |given: &Type, wanted: &Type| self.names.assignable(given, wanted);
+        let (native, result) = match (name, types.as_slice()) {
+            ("array.len", [Type::Array(_)]) => (Native::ArrayLen, Type::Number),
+            ("array.push", [ty @ Type::Array(item), value]) if fits(value, item) => {
+                (Native::ArrayPush, (*ty).clone())
+            }
+            ("map.containsKey", [Type::Map(key, _), k]) if fits(k, key) => {
+                (Native::MapContainsKey, Type::Boolean)
+            }
+            ("map.delete", [ty @ Type::Map(key, _), k]) if fits(k, key) => {
+                (Native::MapDelete, (*ty).clone())
+            }
+            ("map.keys", [Type::Map(key, _)]) => (Native::MapKeys, Type::Array(key.clone())),
+            ("map.values", [Type::Map(_, value)]) => {
+                (Native::MapValues, Type::Array(value.clone()))
+            }
+            (
+                "array.len" | "array.push" | "map.containsKey" | "map.delete" | "map.keys"
+                | "map.values",
+                _,
+            ) => return self.fail(format!("wrong arguments for '{name}'")),
+            _ => return self.fail(format!("unknown built-in '{name}'")),
+        };
+        let arguments = names
+            .iter()
+            .map(|name| self.named_source(name, &Type::Any))
+            .collect::<Result<_>>()?;
+        Ok(Op::Native(self.write(d, &result)?, native, arguments))
+    }
+
     fn instruction(&self, name: &str, operands: &[Operand]) -> Result<Op> {
         use Type::{Any, Boolean, Number, String};
 
         let arithmetic = |operation, d, a, b| {
             Ok(Op::Arithmetic(
                 operation,
-                self.write(d, Number)?,
-                self.read(a, Number)?,
-                self.read(b, Number)?,
+                self.write(d, &Number)?,
+                self.read(a, &Number)?,
+                self.read(b, &Number)?,
             ))
         };
         let compare = |comparison, d, a, b| {
             Ok(Op::Compare(
                 comparison,
-                self.write(d, Boolean)?,
-                self.read(a, Number)?,
-                self.read(b, Number)?,
+                self.write(d, &Boolean)?,
+                self.read(a, &Number)?,
+                self.read(b, &Number)?,
             ))
         };
         match (name, operands) {
+            ("const", [d, Operand::Literal(Value::Nil)]) => {
+                let (register, ty) = self.register(d)?;
+                match ty {
+                    Any | Type::Nullable(_) => Ok(Op::Const(register, Value::Nil)),
+                    _ => self.fail(format!("expected {ty}, found nil")),
+                }
+            }
             ("const", [d, Operand::Literal(value)]) => {
                 let ty = match value {
                     Value::Number(_) => Number,
                     Value::Boolean(_) => Boolean,
                     Value::String(_) => String,
-                    Value::Unset => return self.fail("expected a literal"),
+                    _ => return self.fail("expected a literal"),
                 };
-                Ok(Op::Const(self.write(d, ty)?, value.clone()))
+                Ok(Op::Const(self.write(d, &ty)?, value.clone()))
             }
             ("copy", [d, a]) => {
-                let (source, ty) = self.register(a)?;
-                Ok(Op::Copy(self.write(d, ty)?, source))
+                let (register, ty) = self.register(a)?;
+                Ok(Op::Copy(self.write(d, ty)?, source(register)))
             }
             ("gload", [d, g]) => {
                 let (global, ty) = self.global(g)?;
@@ -334,7 +626,7 @@ impl<'a> Body<'a> {
             }
             ("gstore", [g, a]) => {
                 let (global, ty) = self.global(g)?;
-                Ok(Op::StoreGlobal(global, self.read(a, ty)?))
+                Ok(Op::StoreGlobal(global, self.source(a, ty)?))
             }
             ("add", [d, a, b]) => arithmetic(Arithmetic::Add, d, a, b),
             ("sub", [d, a, b]) => arithmetic(Arithmetic::Sub, d, a, b),
@@ -346,39 +638,88 @@ impl<'a> Body<'a> {
             ("le", [d, a, b]) => compare(Comparison::Le, d, a, b),
             ("gt", [d, a, b]) => compare(Comparison::Gt, d, a, b),
             ("ge", [d, a, b]) => compare(Comparison::Ge, d, a, b),
-            ("neg", [d, a]) => Ok(Op::Negate(self.write(d, Number)?, self.read(a, Number)?)),
+            ("neg", [d, a]) => Ok(Op::Negate(self.write(d, &Number)?, self.read(a, &Number)?)),
             ("eq", [d, a, b]) => Ok(Op::Equal(
-                self.write(d, Boolean)?,
-                self.read(a, Any)?,
-                self.read(b, Any)?,
+                self.write(d, &Boolean)?,
+                self.read(a, &Any)?,
+                self.read(b, &Any)?,
             )),
             ("ne", [d, a, b]) => Ok(Op::NotEqual(
-                self.write(d, Boolean)?,
-                self.read(a, Any)?,
-                self.read(b, Any)?,
+                self.write(d, &Boolean)?,
+                self.read(a, &Any)?,
+                self.read(b, &Any)?,
             )),
-            ("not", [d, a]) => Ok(Op::Not(self.write(d, Boolean)?, self.read(a, Boolean)?)),
+            ("not", [d, a]) => Ok(Op::Not(self.write(d, &Boolean)?, self.read(a, &Boolean)?)),
             ("xor", [d, a, b]) => Ok(Op::Xor(
-                self.write(d, Boolean)?,
-                self.read(a, Boolean)?,
-                self.read(b, Boolean)?,
+                self.write(d, &Boolean)?,
+                self.read(a, &Boolean)?,
+                self.read(b, &Boolean)?,
             )),
-            ("text", [d, a]) => Ok(Op::Text(self.write(d, String)?, self.read(a, Any)?)),
+            ("text", [d, a]) => Ok(Op::Text(self.write(d, &String)?, self.read(a, &Any)?)),
             ("concat", [d, parts @ ..]) if parts.len() >= 2 => Ok(Op::Concat(
-                self.write(d, String)?,
+                self.write(d, &String)?,
                 parts
                     .iter()
-                    .map(|part| self.read(part, String))
+                    .map(|part| self.read(part, &String))
                     .collect::<Result<_>>()?,
             )),
             ("jmp", [label]) => Ok(Op::Jump(self.label(label)?)),
             ("brtrue" | "brfalse", [c, label]) => Ok(Op::JumpIf(
                 name == "brtrue",
-                self.read(c, Boolean)?,
+                self.read(c, &Boolean)?,
                 self.label(label)?,
             )),
+            ("brnil", [a, label]) => Ok(Op::JumpIfNil(self.read(a, &Any)?, self.label(label)?)),
+            ("array", [d, Operand::Registers(items)]) => {
+                let (destination, ty) = self.container(d)?;
+                let wanted = match ty {
+                    Type::Array(item) => item,
+                    Any => &Any,
+                    _ => return self.fail(format!("expected {ty}, found an array")),
+                };
+                let items = items.iter().map(|item| self.named_source(item, wanted));
+                Ok(Op::Array(destination, items.collect::<Result<_>>()?))
+            }
+            ("map", [d, Operand::Pairs(pairs)]) => {
+                let (destination, ty) = self.container(d)?;
+                let (key, value) = match ty {
+                    Type::Map(key, value) => (&**key, &**value),
+                    Any => (&Any, &Any),
+                    _ => return self.fail(format!("expected {ty}, found a map")),
+                };
+                let pairs = pairs
+                    .iter()
+                    .map(|(k, v)| Ok((self.named_source(k, key)?, self.named_source(v, value)?)));
+                Ok(Op::Map(destination, pairs.collect::<Result<_>>()?))
+            }
+            ("struct", [d, Operand::Fields { ty, values }]) => self.structure(d, ty, values),
+            ("get", [d, path]) => {
+                let (root, steps, ty) = self.path(path)?;
+                Ok(Op::Get(self.write(d, &ty)?, root, steps))
+            }
+            ("set", [path, a]) => {
+                let (root, steps, ty) = self.path(path)?;
+                Ok(Op::Set(root, steps, self.source(a, &ty)?))
+            }
+            ("is" | "check", [d, a, Operand::Type(wanted)]) => {
+                self.names.known(wanted, self.line)?;
+                let (register, given) = self.register(a)?;
+                let Some(check) = self.names.check(given, wanted) else {
+                    return self.fail(format!("{given} is never {wanted}"));
+                };
+                if name == "is" {
+                    return Ok(Op::Is(self.write(d, &Boolean)?, register, check));
+                }
+                let destination = self.write(d, wanted)?;
+                let check = Box::new((check, wanted.to_string()));
+                Ok(Op::Check(destination, source(register), check))
+            }
+            ("native", [d, Operand::Call { target, arguments }]) => {
+                self.native(d, target, arguments)
+            }
             ("ret", []) => {
-                if self.result != Type::Nothing {
+                // A script may end without a result, whatever other paths give.
+                if self.result != Type::Nothing && !self.is_entry {
                     return self.fail(format!("this function must return {}", self.result));
                 }
                 Ok(Op::Return(None))
@@ -387,7 +728,7 @@ impl<'a> Body<'a> {
                 if self.result == Type::Nothing {
                     return self.fail("this function returns nothing");
                 }
-                Ok(Op::Return(Some(self.read(a, self.result)?)))
+                Ok(Op::Return(Some(self.source(a, &self.result)?)))
             }
             ("trap", [Operand::Literal(Value::String(message))]) => {
                 Ok(Op::Trap(message.as_ref().into()))
@@ -400,8 +741,8 @@ impl<'a> Body<'a> {
             ("tailcall", [target]) => {
                 let (function, arguments, result) = self.function_call(target)?;
                 // The callee's result goes straight to this function's caller.
-                if result != self.result {
-                    self.accept(result, self.result)?;
+                if *result != self.result {
+                    self.accept(result, &self.result)?;
                 }
                 Ok(Op::TailCall(function, arguments))
             }
@@ -412,8 +753,9 @@ impl<'a> Body<'a> {
                 if !self.names.needs.contains(signature.effect) {
                     return self.fail(format!("'{target}' needs '.needs {}'", signature.effect));
                 }
-                self.call_destination(d, Type::Nothing)?;
+                self.call_destination(d, &Type::Nothing)?;
                 let arguments = self.arguments(arguments, signature.parameters)?;
+                let arguments = arguments.iter().map(|a| a.register).collect();
                 Ok(Op::System(signature.call, arguments))
             }
             _ => self.fail(format!("unknown instruction '{name}' or wrong operands")),
@@ -428,14 +770,14 @@ impl<'a> Body<'a> {
     fn check_assigned(
         &self,
         function: &syntax::Function,
-        code: &[Op],
+        code: &mut [Op],
         lines: &[usize],
     ) -> Result<()> {
         let is_label: HashSet<usize> = self.labels.values().copied().collect();
-        let mut known: HashMap<usize, Assigned> = HashMap::new();
+        let mut known: HashMap<usize, Registers> = HashMap::new();
         let mut pending = vec![(
             0,
-            Assigned::first(self.registers.len(), self.parameters.len()),
+            Registers::first(self.registers.len(), self.parameter_count),
         )];
         while let Some((start, mut assigned)) = pending.pop() {
             let mut position = start;
@@ -453,9 +795,11 @@ impl<'a> Body<'a> {
                         }
                     }
                 }
-                let op = &code[position];
-                let (reads, write) = accesses(op);
-                if let Some(&unset) = reads.iter().find(|&&r| !assigned.contains(r)) {
+                let op = &mut code[position];
+                let accesses = accesses(op);
+                let sources = accesses.sources.iter().map(|s| s.register);
+                let mut reads = accesses.borrowed.iter().copied().chain(sources);
+                if let Some(unset) = reads.find(|&r| !assigned.contains(r)) {
                     let mut all = function.parameters.iter().chain(&function.registers);
                     let name = all.nth(unset as usize).map_or("", |v| v.name.as_str());
                     return Err(IlError {
@@ -463,11 +807,12 @@ impl<'a> Body<'a> {
                         message: format!("%{name} may be read before it is assigned"),
                     });
                 }
+                let write = accesses.write;
                 if let Some(register) = write {
                     assigned.insert(register);
                 }
-                if let Op::Jump(target) | Op::JumpIf(_, _, target) = op {
-                    pending.push((*target, assigned.clone()));
+                if let Some(target) = jump_target(op) {
+                    pending.push((target, assigned.clone()));
                 }
                 if is_terminator(op) {
                     break;
@@ -476,6 +821,60 @@ impl<'a> Body<'a> {
             }
         }
         Ok(())
+    }
+
+    /// Finds the reads after which a register's value is never used again.
+    ///
+    /// Goes through the code backwards, keeping the registers that are still
+    /// read further on. Only a jump backwards needs more than one round.
+    fn mark_last_reads(&self, code: &mut [Op]) {
+        let none = Registers::first(self.registers.len(), 0);
+        let mut at_label: HashMap<usize, Registers> = self
+            .labels
+            .values()
+            .map(|&position| (position, none.clone()))
+            .collect();
+        let mut changed = true;
+        while changed {
+            changed = false;
+            let mut live = none.clone();
+            for (position, op) in code.iter_mut().enumerate().rev() {
+                if is_terminator(op) {
+                    live.0.fill(0);
+                }
+                if let Some(target) = jump_target(op) {
+                    live.add(&at_label[&target]);
+                }
+                let accesses = accesses(op);
+                if let Some(register) = accesses.write {
+                    live.remove(register);
+                }
+                for register in accesses.borrowed {
+                    live.insert(register);
+                }
+                for source in accesses.sources.into_iter().rev() {
+                    source.last = !live.contains(source.register);
+                    live.insert(source.register);
+                }
+                if let Some(before) = at_label.get_mut(&position) {
+                    changed |= before.add(&live);
+                }
+            }
+        }
+    }
+}
+
+fn source(register: Register) -> Source {
+    Source {
+        register,
+        last: false,
+    }
+}
+
+fn jump_target(op: &Op) -> Option<usize> {
+    match op {
+        Op::Jump(target) | Op::JumpIf(_, _, target) | Op::JumpIfNil(_, target) => Some(*target),
+        _ => None,
     }
 }
 
@@ -487,32 +886,70 @@ fn is_terminator(op: &Op) -> bool {
     )
 }
 
-/// The registers an instruction reads, and the one it writes.
-fn accesses(op: &Op) -> (Vec<Register>, Option<Register>) {
-    match op {
-        Op::Const(d, _) | Op::LoadGlobal(d, _) => (vec![], Some(*d)),
-        Op::Copy(d, a) | Op::Negate(d, a) | Op::Not(d, a) | Op::Text(d, a) => (vec![*a], Some(*d)),
+/// The registers an instruction uses.
+struct Accesses<'a> {
+    write: Option<Register>,
+    /// Reads that leave the value where it is.
+    borrowed: Vec<Register>,
+    /// Reads that pass the value on, in the order they happen.
+    sources: Vec<&'a mut Source>,
+}
+
+fn accesses(op: &mut Op) -> Accesses<'_> {
+    let index = |step: &Step| match step {
+        Step::Field(_) => None,
+        Step::Item(register) => Some(*register),
+    };
+    let (write, borrowed, sources) = match op {
+        Op::Const(d, _) | Op::LoadGlobal(d, _) => (Some(*d), vec![], vec![]),
+        Op::Copy(d, a) | Op::Check(d, a, _) => (Some(*d), vec![], vec![a]),
+        Op::Negate(d, a) | Op::Not(d, a) | Op::Text(d, a) | Op::Is(d, a, _) => {
+            (Some(*d), vec![*a], vec![])
+        }
         Op::Arithmetic(_, d, a, b)
         | Op::Compare(_, d, a, b)
         | Op::Equal(d, a, b)
         | Op::NotEqual(d, a, b)
-        | Op::Xor(d, a, b) => (vec![*a, *b], Some(*d)),
-        Op::Concat(d, parts) => (parts.to_vec(), Some(*d)),
-        Op::StoreGlobal(_, a) | Op::JumpIf(_, a, _) | Op::Return(Some(a)) => (vec![*a], None),
-        Op::Call(d, _, arguments) => (arguments.to_vec(), *d),
-        Op::TailCall(_, arguments) | Op::System(_, arguments) => (arguments.to_vec(), None),
-        Op::Jump(_) | Op::Return(None) | Op::Trap(_) => (vec![], None),
+        | Op::Xor(d, a, b) => (Some(*d), vec![*a, *b], vec![]),
+        Op::Concat(d, parts) => (Some(*d), parts.to_vec(), vec![]),
+        Op::JumpIf(_, a, _) | Op::JumpIfNil(a, _) => (None, vec![*a], vec![]),
+        Op::StoreGlobal(_, a) | Op::Return(Some(a)) => (None, vec![], vec![a]),
+        Op::Call(d, _, arguments) => (*d, vec![], arguments.iter_mut().collect()),
+        Op::Native(d, _, arguments) | Op::Array(d, arguments) | Op::Struct(d, _, arguments) => {
+            (Some(*d), vec![], arguments.iter_mut().collect())
+        }
+        Op::Map(d, pairs) => {
+            let sources = pairs.iter_mut().flat_map(|(key, value)| [key, value]);
+            (Some(*d), vec![], sources.collect())
+        }
+        Op::Get(d, root, steps) => {
+            let reads = std::iter::once(*root).chain(steps.iter().filter_map(index));
+            (Some(*d), reads.collect(), vec![])
+        }
+        // The root is changed, not replaced.
+        Op::Set(root, steps, a) => {
+            let reads = std::iter::once(*root).chain(steps.iter().filter_map(index));
+            (None, reads.collect(), vec![a])
+        }
+        Op::TailCall(_, arguments) => (None, vec![], arguments.iter_mut().collect()),
+        Op::System(_, arguments) => (None, arguments.to_vec(), vec![]),
+        Op::Jump(_) | Op::Return(None) | Op::Trap(_) => (None, vec![], vec![]),
+    };
+    Accesses {
+        write,
+        borrowed,
+        sources,
     }
 }
 
 /// A set of registers.
 #[derive(Clone)]
-struct Assigned(Vec<u64>);
+struct Registers(Vec<u64>);
 
-impl Assigned {
+impl Registers {
     /// The first `count` of `total` registers.
-    fn first(total: usize, count: usize) -> Assigned {
-        let mut set = Assigned(vec![0; total.div_ceil(64)]);
+    fn first(total: usize, count: usize) -> Registers {
+        let mut set = Registers(vec![0; total.div_ceil(64)]);
         (0..count).for_each(|register| set.insert(register as Register));
         set
     }
@@ -521,12 +958,26 @@ impl Assigned {
         self.0[register as usize / 64] |= 1 << (register % 64);
     }
 
+    fn remove(&mut self, register: Register) {
+        self.0[register as usize / 64] &= !(1 << (register % 64));
+    }
+
+    /// Adds the registers in `other`; tells if any was new.
+    fn add(&mut self, other: &Registers) -> bool {
+        let mut changed = false;
+        for (mine, theirs) in self.0.iter_mut().zip(&other.0) {
+            changed |= theirs & !*mine != 0;
+            *mine |= theirs;
+        }
+        changed
+    }
+
     fn contains(&self, register: Register) -> bool {
         self.0[register as usize / 64] & (1 << (register % 64)) != 0
     }
 
     /// Drops the registers missing from `other`; tells if there were any.
-    fn keep_common(&mut self, other: &Assigned) -> bool {
+    fn keep_common(&mut self, other: &Registers) -> bool {
         let mut changed = false;
         for (mine, theirs) in self.0.iter_mut().zip(&other.0) {
             changed |= *mine & !theirs != 0;

@@ -57,16 +57,19 @@ The goal is to replace the Go backend with [Caja IL](IL.md) and a Rust runtime, 
 
 This is the most important checkpoint: every layer exists, and changing the design is still cheap.
 
-## Phase 2: Data
+## Phase 2: Data (done)
 
 - Structs, arrays, maps, nested `set`, indexing, equality by content, text forms.
 - Reference counting, copy-on-write, `move`.
 - Nullables and `?.`, unions and `is`, constraints, enums.
-- Decide what a script does when it returns a value on only some paths. Phase 1 rejects it.
+- A script that returns a value on only some paths prints nothing on the others.
+- The `array` and `map` built-ins that the data programs need: `len`, `push`, `containsKey`, `delete`, `keys`, `values`.
+
+Generic structs, fields that hold a function, and structs as map keys need phase 3.
 
 Watch for: the AST keeps struct fields and map pairs in Go maps, whose order is random. The generator must emit them in source order.
 
-**Done when** the data programs pass, freeing a list a million items long doesn't overflow the stack, a program run with every `move` replaced by `copy` gives the same output, and a leak check reports nothing.
+**Done when** the data programs pass, freeing a list a million items long doesn't overflow the stack, random programs give the same result as a model that never shares anything, and a leak check reports nothing.
 
 ## Phase 3: Full language
 

@@ -1,11 +1,15 @@
 //! Runs a verified program.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::io::Write;
+use std::rc::Rc;
 
 use crate::number::Number;
-use crate::program::{Arithmetic, Comparison, Function, Op, Program, Register, SystemCall};
-use crate::value::Value;
+use crate::program::{
+    Arithmetic, Comparison, Function, Native, Op, Program, Register, Source, Step, SystemCall,
+};
+use crate::value::{Key, Value};
 
 /// How much a program may use before it traps.
 #[derive(Clone, Copy, Debug)]
@@ -100,6 +104,20 @@ impl<'a> Machine<'a> {
         self.registers[self.frame.base + register as usize] = value;
     }
 
+    /// The value of an operand that is stored or passed on.
+    fn take(&mut self, source: Source) -> Value {
+        let value = &mut self.registers[self.frame.base + source.register as usize];
+        if source.last {
+            std::mem::replace(value, Value::Unset)
+        } else {
+            value.clone()
+        }
+    }
+
+    fn take_all(&mut self, sources: &[Source]) -> Vec<Value> {
+        sources.iter().map(|&source| self.take(source)).collect()
+    }
+
     /// The verifier has already checked the type of every operand, so the
     /// other cases of these three can't happen.
     fn number(&self, register: Register) -> Number {
@@ -130,7 +148,10 @@ impl<'a> Machine<'a> {
             self.frame.position += 1;
             match op {
                 Op::Const(d, value) => self.set(*d, value.clone()),
-                Op::Copy(d, a) => self.set(*d, self.get(*a).clone()),
+                Op::Copy(d, a) => {
+                    let value = self.take(*a);
+                    self.set(*d, value);
+                }
                 Op::LoadGlobal(d, global) => match &self.globals[*global] {
                     Value::Unset => {
                         let name = &self.program.globals[*global];
@@ -138,7 +159,7 @@ impl<'a> Machine<'a> {
                     }
                     value => self.set(*d, value.clone()),
                 },
-                Op::StoreGlobal(global, a) => self.globals[*global] = self.get(*a).clone(),
+                Op::StoreGlobal(global, a) => self.globals[*global] = self.take(*a),
                 Op::Arithmetic(operation, d, a, b) => {
                     let (a, b) = (self.number(*a), self.number(*b));
                     let result = match operation {
@@ -199,8 +220,14 @@ impl<'a> Machine<'a> {
                         self.frame.position = *target;
                     }
                 }
+                Op::JumpIfNil(a, target) => {
+                    if matches!(self.get(*a), Value::Nil) {
+                        self.count_transfer()?;
+                        self.frame.position = *target;
+                    }
+                }
                 Op::Return(result) => {
-                    let result = result.map(|register| self.get(register).clone());
+                    let result = result.map(|source| self.take(source));
                     self.registers.truncate(self.frame.base);
                     let Some(caller) = self.callers.pop() else {
                         return Ok(result);
@@ -220,6 +247,57 @@ impl<'a> Machine<'a> {
                     self.tail_call(&self.program.functions[*function], arguments);
                 }
                 Op::System(call, arguments) => self.system(*call, arguments)?,
+                Op::Native(d, native, arguments) => {
+                    let arguments = self.take_all(arguments);
+                    self.set(*d, run_native(*native, arguments)?);
+                }
+                Op::Array(d, items) => {
+                    let items = self.take_all(items);
+                    self.set(*d, Value::array(items));
+                }
+                Op::Map(d, pairs) => {
+                    let mut entries = BTreeMap::new();
+                    for (key, value) in pairs {
+                        let key = map_key(&self.take(*key))?;
+                        entries.insert(key, self.take(*value));
+                    }
+                    self.set(*d, Value::map(entries));
+                }
+                Op::Struct(d, ty, fields) => {
+                    let fields = self.take_all(fields).into();
+                    self.set(*d, Value::structure(ty.clone(), fields));
+                }
+                Op::Get(d, root, steps) => {
+                    let mut value = self.get(*root);
+                    for step in steps {
+                        value = self.read_step(value, *step)?;
+                    }
+                    let value = value.clone();
+                    self.set(*d, value);
+                }
+                Op::Set(root, steps, a) => {
+                    let value = self.take(*a);
+                    // Out of its register, so that the steps can read others.
+                    let position = self.frame.base + *root as usize;
+                    let mut root = std::mem::replace(&mut self.registers[position], Value::Unset);
+                    self.write_path(&mut root, steps, value)?;
+                    self.registers[position] = root;
+                }
+                Op::Is(d, a, check) => {
+                    let result = check.accepts(self.get(*a));
+                    self.set(*d, Value::Boolean(result));
+                }
+                Op::Check(d, a, check) => {
+                    let (check, wanted) = &**check;
+                    let value = self.take(*a);
+                    if !check.accepts(&value) {
+                        return Err(match value {
+                            Value::Nil => NIL.to_string(),
+                            _ => format!("expected {wanted}, found {}", value.kind()),
+                        });
+                    }
+                    self.set(*d, value);
+                }
             }
         }
     }
@@ -236,7 +314,7 @@ impl<'a> Machine<'a> {
         &mut self,
         destination: Option<Register>,
         function: &'a Function,
-        arguments: &[Register],
+        arguments: &[Source],
     ) -> Result<(), String> {
         let base = self.registers.len();
         // The running call counts too, besides its callers.
@@ -246,7 +324,8 @@ impl<'a> Machine<'a> {
             return Err("too many nested calls".to_string());
         }
         for argument in arguments {
-            self.registers.push(self.get(*argument).clone());
+            let value = self.take(*argument);
+            self.registers.push(value);
         }
         self.registers
             .resize(base + function.register_count, Value::Unset);
@@ -262,11 +341,12 @@ impl<'a> Machine<'a> {
     }
 
     /// Reuses the running call's frame, so it needs no limit.
-    fn tail_call(&mut self, function: &'a Function, arguments: &[Register]) {
+    fn tail_call(&mut self, function: &'a Function, arguments: &[Source]) {
         // Copy every argument before replacing any: one may be another's source.
         let copies = self.registers.len();
         for argument in arguments {
-            self.registers.push(self.get(*argument).clone());
+            let value = self.take(*argument);
+            self.registers.push(value);
         }
         let base = self.frame.base;
         self.registers.drain(base..copies);
@@ -274,6 +354,52 @@ impl<'a> Machine<'a> {
             .resize(base + function.register_count, Value::Unset);
         self.frame.function = function;
         self.frame.position = 0;
+    }
+
+    fn read_step<'v>(&self, value: &'v Value, step: Step) -> Result<&'v Value, String> {
+        match (value, step) {
+            (Value::Struct(value), Step::Field(index)) => Ok(&value.fields[index]),
+            (Value::Array(array), Step::Item(index)) => {
+                let index = array_index(self.number(index), array.items.len())?;
+                Ok(&array.items[index])
+            }
+            (Value::Map(map), Step::Item(key)) => {
+                let key = map_key(self.get(key))?;
+                map.entries.get(&key).ok_or_else(|| MISSING_KEY.to_string())
+            }
+            (Value::Nil, _) => Err(NIL.to_string()),
+            _ => unreachable!("the verifier checks the type of every level"),
+        }
+    }
+
+    /// Replaces the value at the end of a path. `make_mut` copies each level
+    /// that is shared, and only that level.
+    fn write_path(&self, root: &mut Value, steps: &[Step], value: Value) -> Result<(), String> {
+        let mut target = root;
+        for (position, step) in steps.iter().enumerate() {
+            target = match (target, *step) {
+                (Value::Struct(value), Step::Field(index)) => {
+                    &mut Rc::make_mut(value).fields[index]
+                }
+                (Value::Array(array), Step::Item(index)) => {
+                    let index = array_index(self.number(index), array.items.len())?;
+                    &mut Rc::make_mut(array).items[index]
+                }
+                (Value::Map(map), Step::Item(key)) => {
+                    let key = map_key(self.get(key))?;
+                    if position + 1 == steps.len() {
+                        Rc::make_mut(map).entries.insert(key, value);
+                        return Ok(());
+                    }
+                    let entry = Rc::make_mut(map).entries.get_mut(&key);
+                    entry.ok_or_else(|| MISSING_KEY.to_string())?
+                }
+                (Value::Nil, _) => return Err(NIL.to_string()),
+                _ => unreachable!("the verifier checks the type of every level"),
+            };
+        }
+        *target = value;
+        Ok(())
     }
 
     fn system(&mut self, call: SystemCall, arguments: &[Register]) -> Result<(), String> {
@@ -319,4 +445,54 @@ impl<'a> Machine<'a> {
             .chain(frames().skip(total - SHOWN_AT_EACH_END).map(describe))
             .collect()
     }
+}
+
+const NIL: &str = "value is nil";
+const MISSING_KEY: &str = "key not found";
+
+fn array_index(index: Number, length: usize) -> Result<usize, String> {
+    match index.to_index() {
+        None => Err("index must be a whole number".to_string()),
+        Some(index) if index >= length => Err("index out of range".to_string()),
+        Some(index) => Ok(index),
+    }
+}
+
+fn map_key(value: &Value) -> Result<Key, String> {
+    Key::new(value).ok_or_else(|| {
+        let kind = value.kind();
+        format!("a map key must be a Number or a String, found {kind}")
+    })
+}
+
+fn run_native(native: Native, arguments: Vec<Value>) -> Result<Value, String> {
+    let mut arguments = arguments.into_iter();
+    let first = arguments.next();
+    let second = arguments.next();
+    Ok(match (native, first, second) {
+        (Native::ArrayLen, Some(Value::Array(array)), None) => {
+            Value::Number(Number::from(array.items.len()))
+        }
+        (Native::ArrayPush, Some(Value::Array(mut array)), Some(item)) => {
+            Rc::make_mut(&mut array).items.push(item);
+            Value::Array(array)
+        }
+        (Native::MapContainsKey, Some(Value::Map(map)), Some(key)) => {
+            Value::Boolean(map.entries.contains_key(&map_key(&key)?))
+        }
+        (Native::MapDelete, Some(Value::Map(mut map)), Some(key)) => {
+            let key = map_key(&key)?;
+            if map.entries.contains_key(&key) {
+                Rc::make_mut(&mut map).entries.remove(&key);
+            }
+            Value::Map(map)
+        }
+        (Native::MapKeys, Some(Value::Map(map)), None) => {
+            Value::array(map.entries.keys().map(Key::value).collect())
+        }
+        (Native::MapValues, Some(Value::Map(map)), None) => {
+            Value::array(map.entries.values().cloned().collect())
+        }
+        _ => unreachable!("the verifier checks the arguments of every built-in"),
+    })
 }

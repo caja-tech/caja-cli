@@ -1,0 +1,3 @@
+[INFO] cart Cart { items: [Item { price: 5, tags: [a, c] }], totals: {x: [1, 9], y: [3]} }
+[INFO] before Cart { items: [Item { price: 1, tags: [a, b] }], totals: {x: [1, 2]} }
+[INFO] first Item { price: 1, tags: [a, b] }

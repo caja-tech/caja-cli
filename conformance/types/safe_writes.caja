@@ -1,0 +1,10 @@
+import "log"
+type Node struct {
+	value Number
+	next Node?
+}
+let node: Node? = Node { value: 1, next: Node { value: 2, next: nil } }
+node?.value = 7
+node?.next?.value = 8
+log.info("value", node?.value)
+log.info("next", node?.next?.value)

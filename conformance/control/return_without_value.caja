@@ -1,0 +1,7 @@
+import "log"
+let a = 1
+if (a == 1) {
+	log.info("stopping", a)
+	return
+}
+return 5

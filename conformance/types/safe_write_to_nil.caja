@@ -1,0 +1,11 @@
+import "log"
+type Node struct {
+	value Number
+}
+let show = fn(n: Number) -> Number {
+	log.info("evaluated", n)
+	return n
+}
+let node: Node? = nil
+node?.value = show(5)
+log.info("still nil", node == nil)

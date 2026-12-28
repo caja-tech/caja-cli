@@ -1,6 +1,8 @@
 //! A verified program, in the compact form the interpreter runs.
 
-use crate::value::Value;
+use std::rc::Rc;
+
+use crate::value::{Key, StructType, Value};
 
 /// A register's position in its function's frame.
 pub type Register = u32;
@@ -62,13 +64,88 @@ pub enum SystemCall {
     LogError,
 }
 
+/// An operand whose value ends up somewhere else.
+#[derive(Clone, Copy, Debug)]
+pub struct Source {
+    pub register: Register,
+    /// Nothing reads the register after this, so its value can be moved out
+    /// instead of shared. A value with one owner is written to in place.
+    pub last: bool,
+}
+
+/// One level of the path `get` and `set` follow.
+#[derive(Clone, Copy, Debug)]
+pub enum Step {
+    /// A struct field, by its position.
+    Field(usize),
+    /// An array index or a map key.
+    Item(Register),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Native {
+    ArrayLen,
+    ArrayPush,
+    MapContainsKey,
+    MapDelete,
+    MapKeys,
+    MapValues,
+}
+
+/// Tells whether a value has a type. It only looks at what the static type
+/// leaves open, and never deeper than the type is.
+#[derive(Debug)]
+pub enum Check {
+    Always,
+    OrNil(Box<Check>),
+    NotNil(Box<Check>),
+    Number,
+    String,
+    Boolean,
+    Struct(Box<[Rc<StructType>]>),
+    Array(Box<Check>),
+    /// For the keys and the values.
+    Map(Box<Check>, Box<Check>),
+}
+
+impl Check {
+    pub fn accepts(&self, value: &Value) -> bool {
+        match (self, value) {
+            (Check::Always, _) | (Check::OrNil(_), Value::Nil) => true,
+            (Check::OrNil(inner), _) => inner.accepts(value),
+            (Check::NotNil(inner), _) => *value != Value::Nil && inner.accepts(value),
+            (Check::Number, Value::Number(_))
+            | (Check::String, Value::String(_))
+            | (Check::Boolean, Value::Boolean(_)) => true,
+            (Check::Struct(types), Value::Struct(value)) => {
+                types.iter().any(|ty| Rc::ptr_eq(ty, &value.ty))
+            }
+            (Check::Array(items), Value::Array(array)) => {
+                matches!(**items, Check::Always) || array.items.iter().all(|v| items.accepts(v))
+            }
+            (Check::Map(keys, values), Value::Map(map)) => map
+                .entries
+                .iter()
+                .all(|(key, value)| keys.accepts_key(key) && values.accepts(value)),
+            _ => false,
+        }
+    }
+
+    fn accepts_key(&self, key: &Key) -> bool {
+        matches!(
+            (self, key),
+            (Check::Always, _) | (Check::Number, Key::Number(_)) | (Check::String, Key::String(_))
+        )
+    }
+}
+
 /// The destination comes first. Jump targets are positions in `code`.
 #[derive(Debug)]
 pub enum Op {
     Const(Register, Value),
-    Copy(Register, Register),
+    Copy(Register, Source),
     LoadGlobal(Register, usize),
-    StoreGlobal(usize, Register),
+    StoreGlobal(usize, Source),
     Arithmetic(Arithmetic, Register, Register, Register),
     Compare(Comparison, Register, Register, Register),
     Negate(Register, Register),
@@ -81,9 +158,20 @@ pub enum Op {
     Jump(usize),
     /// Jumps when the register holds the given Boolean.
     JumpIf(bool, Register, usize),
-    Return(Option<Register>),
+    JumpIfNil(Register, usize),
+    Return(Option<Source>),
     Trap(Box<str>),
-    Call(Option<Register>, usize, Box<[Register]>),
-    TailCall(usize, Box<[Register]>),
+    Call(Option<Register>, usize, Box<[Source]>),
+    TailCall(usize, Box<[Source]>),
     System(SystemCall, Box<[Register]>),
+    Native(Register, Native, Box<[Source]>),
+    Array(Register, Box<[Source]>),
+    Map(Register, Box<[(Source, Source)]>),
+    /// The fields are in declared order.
+    Struct(Register, Rc<StructType>, Box<[Source]>),
+    Get(Register, Register, Box<[Step]>),
+    Set(Register, Box<[Step]>, Source),
+    Is(Register, Register, Check),
+    /// The text names the type, for the error.
+    Check(Register, Source, Box<(Check, String)>),
 }

@@ -1,0 +1,23 @@
+import "log"
+type Item struct {
+	price Number
+	tags [String]
+}
+type Cart struct {
+	items [Item]
+	totals map[String][Number]
+}
+let cart = Cart {
+	items: [Item { price: 1, tags: ["a", "b"] }],
+	totals: {"x": [1, 2]},
+}
+let before = cart
+let first = cart.items[0]
+let i = 0
+cart.items[i].price = cart.items[i].price + 4
+cart.items[i].tags[i + 1] = "c"
+cart.totals["x"][1] = 9
+cart.totals["y"] = [3]
+log.info("cart", cart)
+log.info("before", before)
+log.info("first", first)

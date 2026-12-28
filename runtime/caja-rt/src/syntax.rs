@@ -32,7 +32,10 @@ pub fn error<T>(line: usize, message: impl Into<String>) -> Result<T> {
     })
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// How deep a type may nest. Reading and comparing types is recursive.
+const MAX_TYPE_DEPTH: usize = 50;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Type {
     Number,
     String,
@@ -41,11 +44,29 @@ pub enum Type {
     Any,
     /// No value. Only valid as a return type.
     Nothing,
+    Array(Rc<Type>),
+    /// Keys and values.
+    Map(Rc<Type>, Rc<Type>),
+    /// Never holds another `Nullable`, or `Any`.
+    Nullable(Rc<Type>),
+    /// A struct or a union.
+    Named(Rc<str>),
 }
 
 impl fmt::Display for Type {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Debug::fmt(self, f)
+        match self {
+            Type::Number => f.write_str("Number"),
+            Type::String => f.write_str("String"),
+            Type::Boolean => f.write_str("Boolean"),
+            Type::Any => f.write_str("Any"),
+            Type::Nothing => f.write_str("Nothing"),
+            Type::Array(item) => write!(f, "[{item}]"),
+            Type::Map(key, value) => write!(f, "map[{key}]{value}"),
+            Type::Nullable(inner) if matches!(**inner, Type::Map(..)) => write!(f, "({inner})?"),
+            Type::Nullable(inner) => write!(f, "{inner}?"),
+            Type::Named(name) => f.write_str(name),
+        }
     }
 }
 
@@ -55,8 +76,23 @@ pub struct Module {
     pub needs: Vec<String>,
     /// The entry function's name and the line that names it.
     pub entry: Option<(usize, String)>,
+    pub types: Vec<TypeDeclaration>,
     pub globals: Vec<Variable>,
     pub functions: Vec<Function>,
+}
+
+#[derive(Debug)]
+pub struct TypeDeclaration {
+    pub line: usize,
+    pub name: String,
+    pub definition: Definition,
+}
+
+#[derive(Debug)]
+pub enum Definition {
+    Struct(Vec<Variable>),
+    /// The names of its structs.
+    Union(Vec<String>),
 }
 
 #[derive(Debug)]
@@ -111,6 +147,28 @@ pub enum Operand {
         target: String,
         arguments: Vec<String>,
     },
+    /// `%a.items[%i]`
+    Path {
+        root: String,
+        steps: Vec<Step>,
+    },
+    Type(Type),
+    /// `[%a, %b]`
+    Registers(Vec<String>),
+    /// `{ %k: %v }`
+    Pairs(Vec<(String, String)>),
+    /// `T { name: %a }`
+    Fields {
+        ty: String,
+        values: Vec<(String, String)>,
+    },
+}
+
+#[derive(Debug)]
+pub enum Step {
+    Field(String),
+    /// The register that holds an index or a key.
+    Item(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -190,13 +248,24 @@ fn tokenize(line: usize, text: &str) -> Result<Vec<Token>> {
                 tokens.push(Token::Word(rest[..length].to_string()));
                 rest = &rest[length..];
             }
-            ',' | ':' | '(' | ')' => {
+            ',' | ':' | '(' | ')' | '[' | ']' | '{' | '}' | '?' | '|' | '=' => {
                 tokens.push(Token::Symbol(first));
                 rest = &rest[1..];
             }
             _ => return error(line, format!("unexpected character {first:?}")),
         }
     }
+}
+
+/// Splits `total.2.name` into the register `total.2` and the fields `.name`.
+/// A register's own suffixes are numbers, which no field name starts with.
+fn split_register(name: &str) -> (&str, &str) {
+    let mut end = name.find('.').unwrap_or(name.len());
+    while name[end..].starts_with('.') && name[end + 1..].starts_with(|c: char| c.is_ascii_digit())
+    {
+        end += 1 + name[end + 1..].find('.').unwrap_or(name.len() - end - 1);
+    }
+    name.split_at(end)
 }
 
 /// Reads the quoted string at the start of `text`. Returns its value and its
@@ -300,21 +369,63 @@ impl Cursor {
         }
     }
 
-    fn ty(&mut self) -> Result<Type> {
+    fn word(&mut self, wanted: &str) -> Result<String> {
         match self.tokens.next() {
-            Some(Token::Word(word)) => match word.as_str() {
-                "Number" => Ok(Type::Number),
-                "String" => Ok(Type::String),
-                "Boolean" => Ok(Type::Boolean),
-                "Any" => Ok(Type::Any),
-                "Nothing" => Ok(Type::Nothing),
-                _ => error(self.line, format!("unknown type '{word}'")),
-            },
-            found => self.unexpected(found, "a type"),
+            Some(Token::Word(word)) => Ok(word),
+            found => self.unexpected(found, wanted),
         }
     }
 
-    /// `%name: Type` or `@name: Type`, after its name.
+    fn ty(&mut self) -> Result<Type> {
+        self.nested_type(0)
+    }
+
+    fn nested_type(&mut self, depth: usize) -> Result<Type> {
+        if depth > MAX_TYPE_DEPTH {
+            return error(self.line, "the type is nested too deeply");
+        }
+        let inner = |cursor: &mut Cursor| match cursor.nested_type(depth + 1)? {
+            Type::Nothing => error(cursor.line, "Nothing is only valid as a return type"),
+            ty => Ok(Rc::new(ty)),
+        };
+        let mut ty = match self.tokens.next() {
+            Some(Token::Word(word)) => match word.as_str() {
+                "Number" => Type::Number,
+                "String" => Type::String,
+                "Boolean" => Type::Boolean,
+                "Any" => Type::Any,
+                "Nothing" => Type::Nothing,
+                "map" => {
+                    self.symbol('[')?;
+                    let key = inner(self)?;
+                    self.symbol(']')?;
+                    Type::Map(key, inner(self)?)
+                }
+                _ => Type::Named(word.into()),
+            },
+            Some(Token::Symbol('[')) => {
+                let item = inner(self)?;
+                self.symbol(']')?;
+                Type::Array(item)
+            }
+            Some(Token::Symbol('(')) => {
+                let ty = inner(self)?;
+                self.symbol(')')?;
+                (*ty).clone()
+            }
+            found => return self.unexpected(found, "a type"),
+        };
+        while self.eat(&Token::Symbol('?')) {
+            ty = match ty {
+                Type::Nothing => return error(self.line, "Nothing is only valid as a return type"),
+                Type::Any | Type::Nullable(_) => ty,
+                ty => Type::Nullable(Rc::new(ty)),
+            };
+        }
+        Ok(ty)
+    }
+
+    /// `name: Type`, after its name.
     fn typed(&mut self, name: String) -> Result<Variable> {
         self.symbol(':')?;
         let line = self.line;
@@ -324,18 +435,95 @@ impl Cursor {
         }
     }
 
-    /// Comma-separated items up to a closing parenthesis.
-    fn list<T>(&mut self, mut item: impl FnMut(&mut Cursor) -> Result<T>) -> Result<Vec<T>> {
-        self.symbol('(')?;
+    /// `%name: Type`
+    fn typed_register(&mut self) -> Result<Variable> {
+        let name = self.register()?;
+        let (root, fields) = split_register(&name);
+        if root.is_empty() || !fields.is_empty() {
+            return error(self.line, format!("invalid register name %{name}"));
+        }
+        self.typed(name)
+    }
+
+    /// Comma-separated items between two symbols.
+    fn list<T>(
+        &mut self,
+        [open, close]: [char; 2],
+        mut item: impl FnMut(&mut Cursor) -> Result<T>,
+    ) -> Result<Vec<T>> {
+        self.symbol(open)?;
         let mut items = Vec::new();
-        if !self.at(&Token::Symbol(')')) {
+        if !self.at(&Token::Symbol(close)) {
             items.push(item(self)?);
             while self.eat(&Token::Symbol(',')) {
                 items.push(item(self)?);
             }
         }
-        self.symbol(')')?;
+        self.symbol(close)?;
         Ok(items)
+    }
+
+    fn path(&mut self) -> Result<Operand> {
+        let register = self.register()?;
+        let (root, fields) = split_register(&register);
+        let mut steps = Vec::new();
+        let line = self.line;
+        let add_fields = |steps: &mut Vec<Step>, fields: &str| {
+            for field in fields.split('.').skip(1) {
+                if field.is_empty() {
+                    return error(line, "expected a field name after '.'");
+                }
+                steps.push(Step::Field(field.to_string()));
+            }
+            Ok(())
+        };
+        add_fields(&mut steps, fields)?;
+        loop {
+            if self.eat(&Token::Symbol('[')) {
+                steps.push(Step::Item(self.register()?));
+                self.symbol(']')?;
+            } else if let Some(Token::Word(fields)) = self
+                .tokens
+                .next_if(|t| matches!(t, Token::Word(word) if word.starts_with('.')))
+            {
+                add_fields(&mut steps, &fields)?;
+            } else {
+                break;
+            }
+        }
+        if steps.is_empty() {
+            return error(line, format!("expected a field or an index after %{root}"));
+        }
+        Ok(Operand::Path {
+            root: root.to_string(),
+            steps,
+        })
+    }
+
+    /// The operand at a position. A few instructions have their own forms.
+    fn operand_of(&mut self, instruction: &str, position: usize) -> Result<Operand> {
+        match (instruction, position) {
+            ("get", 1) | ("set", 0) => self.path(),
+            ("is" | "check", 2) => match self.ty()? {
+                Type::Nothing => error(self.line, "Nothing is only valid as a return type"),
+                ty => Ok(Operand::Type(ty)),
+            },
+            ("array", 1) => Ok(Operand::Registers(self.list(['[', ']'], Cursor::register)?)),
+            ("map", 1) => Ok(Operand::Pairs(self.list(['{', '}'], |cursor| {
+                let key = cursor.register()?;
+                cursor.symbol(':')?;
+                Ok((key, cursor.register()?))
+            })?)),
+            ("struct", 1) => Ok(Operand::Fields {
+                ty: self.word("a struct")?,
+                values: self.list(['{', '}'], |cursor| {
+                    let name = cursor.word("a field name")?;
+                    cursor.symbol(':')?;
+                    Ok((name, cursor.register()?))
+                })?,
+            }),
+            _ => self.operand(),
+        }
     }
 
     fn operand(&mut self) -> Result<Operand> {
@@ -351,6 +539,7 @@ impl Cursor {
                 return Ok(match word.as_str() {
                     "true" => Operand::Literal(Value::Boolean(true)),
                     "false" => Operand::Literal(Value::Boolean(false)),
+                    "nil" => Operand::Literal(Value::Nil),
                     "_" => Operand::Discard,
                     _ => Operand::Name(word),
                 });
@@ -358,7 +547,7 @@ impl Cursor {
             Some(Token::Word(word)) => word,
             found => return self.unexpected(found, "an operand"),
         };
-        let arguments = self.list(Cursor::register)?;
+        let arguments = self.list(['(', ')'], Cursor::register)?;
         Ok(Operand::Call { target, arguments })
     }
 
@@ -455,16 +644,45 @@ fn read_directive(
                 return error(line, "the entry function is already set");
             }
         }
+        ".type" => {
+            let kind = cursor.word("'struct' or 'union'")?;
+            let name = cursor.word("a type name")?;
+            let definition = match kind.as_str() {
+                "struct" => Definition::Struct(cursor.list(['{', '}'], |cursor| {
+                    let name = cursor.word("a field name")?;
+                    if name.contains('.') {
+                        return error(line, format!("invalid field name '{name}'"));
+                    }
+                    cursor.typed(name)
+                })?),
+                "union" => {
+                    cursor.symbol('=')?;
+                    let mut variants = vec![cursor.word("a struct")?];
+                    while cursor.eat(&Token::Symbol('|')) {
+                        variants.push(cursor.word("a struct")?);
+                    }
+                    Definition::Union(variants)
+                }
+                _ => {
+                    return error(
+                        line,
+                        format!("expected 'struct' or 'union', found '{kind}'"),
+                    );
+                }
+            };
+            module.types.push(TypeDeclaration {
+                line,
+                name,
+                definition,
+            });
+        }
         ".global" => {
             let name = cursor.global()?;
             module.globals.push(cursor.typed(name)?);
         }
         ".func" => {
             let name = cursor.global()?;
-            let parameters = cursor.list(|cursor| {
-                let name = cursor.register()?;
-                cursor.typed(name)
-            })?;
+            let parameters = cursor.list(['(', ')'], Cursor::typed_register)?;
             if !cursor.eat(&Token::Arrow) {
                 let found = cursor.tokens.next();
                 return cursor.unexpected(found, "'->'");
@@ -487,8 +705,7 @@ fn read_directive(
 fn read_function_line(function: &mut Function, word: String, cursor: &mut Cursor) -> Result<()> {
     let line = cursor.line;
     let item = if word == ".reg" {
-        let name = cursor.register()?;
-        function.registers.push(cursor.typed(name)?);
+        function.registers.push(cursor.typed_register()?);
         return Ok(());
     } else if word == ".loc" {
         Item::Location {
@@ -502,9 +719,9 @@ fn read_function_line(function: &mut Function, word: String, cursor: &mut Cursor
     } else {
         let mut operands = Vec::new();
         if cursor.tokens.peek().is_some() {
-            operands.push(cursor.operand()?);
+            operands.push(cursor.operand_of(&word, 0)?);
             while cursor.eat(&Token::Symbol(',')) {
-                operands.push(cursor.operand()?);
+                operands.push(cursor.operand_of(&word, operands.len())?);
             }
         }
         Item::Instruction {

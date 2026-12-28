@@ -1,0 +1,9 @@
+[INFO] argument true
+[INFO] argument false
+[INFO] result 20
+[INFO] result nil
+[INFO] field nil
+[INFO] write Person { age: 20 }
+[INFO] elements [Person { age: 20 }, nil]
+[INFO] assigned nil
+[INFO] numbers [5, nil]

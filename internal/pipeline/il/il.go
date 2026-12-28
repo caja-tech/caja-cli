@@ -6,27 +6,71 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
+
+	"caja-cli/internal/pipeline/analyzer/symbol"
 )
 
 // Version is the IL version this package writes.
 const Version = 1
 
-// Type is an IL type as written in the file.
-type Type string
+// Type is an IL type. Two types are the same if == says so.
+type Type interface{ String() string }
+
+type Basic string
 
 const (
-	Number  Type = "Number"
-	String  Type = "String"
-	Boolean Type = "Boolean"
-	Any     Type = "Any"
-	Nothing Type = "Nothing"
+	Number  Basic = "Number"
+	String  Basic = "String"
+	Boolean Basic = "Boolean"
+	Any     Basic = "Any"
+	Nothing Basic = "Nothing"
 )
+
+type Array struct{ Item Type }
+
+type Map struct{ Key, Value Type }
+
+// Nullable is made by OrNil, so that it never holds Any or another Nullable.
+type Nullable struct{ Value Type }
+
+// Named is a struct or a union.
+type Named string
+
+func (t Basic) String() string { return string(t) }
+func (t Named) String() string { return string(t) }
+func (t Array) String() string { return "[" + t.Item.String() + "]" }
+func (t Map) String() string   { return "map[" + t.Key.String() + "]" + t.Value.String() }
+
+func (t Nullable) String() string {
+	if _, ok := t.Value.(Map); ok {
+		// Otherwise the ? would belong to the map's values.
+		return "(" + t.Value.String() + ")?"
+	}
+	return t.Value.String() + "?"
+}
+
+// OrNil returns the type that also allows nil.
+func OrNil(t Type) Type {
+	if _, ok := t.(Nullable); ok || t == Any {
+		return t
+	}
+	return Nullable{t}
+}
+
+// NotNil returns the type without nil.
+func NotNil(t Type) Type {
+	if nullable, ok := t.(Nullable); ok {
+		return nullable.Value
+	}
+	return t
+}
 
 // Module is a whole program.
 type Module struct {
 	Files     []string
 	Needs     []string
 	Entry     string
+	Types     []TypeDeclaration
 	Globals   []Variable
 	Functions []*Function
 }
@@ -37,12 +81,21 @@ type Variable struct {
 	Type Type
 }
 
+// TypeDeclaration is a struct, or a union if it has variants.
+type TypeDeclaration struct {
+	Name     Named
+	Fields   []Variable
+	Variants []Named
+}
+
 type Function struct {
 	Name       string
 	Parameters []Variable
 	Result     Type
 	Registers  []Variable
 	Body       []Line
+	// source is the Caja function this one comes from, if any.
+	source *symbol.FunctionSymbol
 }
 
 // Line is a Label, a Location or an Instruction.
@@ -56,6 +109,8 @@ type Location struct{ File, Line int }
 type Instruction struct {
 	Name     string
 	Operands []Operand
+	// Comment is for the reader only.
+	Comment string
 }
 
 // Operand is one operand, already in its written form.
@@ -98,11 +153,40 @@ func Text(value string) Operand {
 // Call is a call operand. A function's name starts with "@"; a built-in's
 // doesn't. Arguments are register names.
 func Call(target string, arguments []string) Operand {
-	registers := make([]string, len(arguments))
-	for i, argument := range arguments {
-		registers[i] = "%" + argument
+	return Operand(target) + "(" + registerList(arguments) + ")"
+}
+
+func registerList(names []string) Operand {
+	registers := make([]string, len(names))
+	for i, name := range names {
+		registers[i] = "%" + name
 	}
-	return Operand(target + "(" + strings.Join(registers, ", ") + ")")
+	return Operand(strings.Join(registers, ", "))
+}
+
+// Path is the place get reads and set writes. A step is ".field" or "[%index]".
+func Path(root string, steps []string) Operand {
+	return Register(root) + Operand(strings.Join(steps, ""))
+}
+
+// List is the items of a new array.
+func List(registers []string) Operand {
+	return "[" + registerList(registers) + "]"
+}
+
+// Pairs is the content of a new map or struct: keys and values in turn.
+func Pairs(keysAndValues []string) Operand {
+	if len(keysAndValues) == 0 {
+		return "{}"
+	}
+	var b strings.Builder
+	for i := 0; i < len(keysAndValues); i += 2 {
+		if i > 0 {
+			b.WriteString(",")
+		}
+		b.WriteString(" " + keysAndValues[i] + ": %" + keysAndValues[i+1])
+	}
+	return Operand("{" + b.String() + " }")
 }
 
 // String returns the module as the text of a .cajail file.
@@ -116,6 +200,12 @@ func (m *Module) String() string {
 		fmt.Fprintf(&b, ".needs %s\n", strings.Join(m.Needs, ", "))
 	}
 	fmt.Fprintf(&b, ".entry @%s\n", m.Entry)
+	if len(m.Types) > 0 {
+		b.WriteByte('\n')
+	}
+	for _, declaration := range m.Types {
+		declaration.write(&b)
+	}
 	if len(m.Globals) > 0 {
 		b.WriteByte('\n')
 	}
@@ -127,6 +217,22 @@ func (m *Module) String() string {
 		function.write(&b)
 	}
 	return b.String()
+}
+
+func (d TypeDeclaration) write(b *strings.Builder) {
+	if len(d.Variants) > 0 {
+		variants := make([]string, len(d.Variants))
+		for i, variant := range d.Variants {
+			variants[i] = string(variant)
+		}
+		fmt.Fprintf(b, ".type union %s = %s\n", d.Name, strings.Join(variants, " | "))
+		return
+	}
+	fields := make([]string, len(d.Fields))
+	for i, field := range d.Fields {
+		fields[i] = fmt.Sprintf("%s: %s", field.Name, field.Type)
+	}
+	fmt.Fprintf(b, ".type struct %s { %s }\n", d.Name, strings.Join(fields, ", "))
 }
 
 func (f *Function) write(b *strings.Builder) {
@@ -155,6 +261,9 @@ func (i Instruction) write(b *strings.Builder) {
 			b.WriteByte(',')
 		}
 		b.WriteString(" " + string(operand))
+	}
+	if i.Comment != "" {
+		b.WriteString(" ; " + i.Comment)
 	}
 	b.WriteByte('\n')
 }

@@ -144,6 +144,20 @@ impl Number {
         i32::from(self.exponent) + digit_count(self.coefficient) as i32 - 1
     }
 
+    /// The number as a position in an array. `None` if it isn't whole; past
+    /// any array if it is negative or too big.
+    pub fn to_index(self) -> Option<usize> {
+        if !self.is_whole() {
+            return None;
+        }
+        let index = 10_u128
+            .checked_pow(self.exponent as u32)
+            .and_then(|scale| self.coefficient.checked_mul(scale))
+            .filter(|_| !self.negative)
+            .and_then(|index| usize::try_from(index).ok());
+        Some(index.unwrap_or(usize::MAX))
+    }
+
     pub fn is_zero(self) -> bool {
         self.coefficient == 0
     }
@@ -428,6 +442,16 @@ impl Number {
         let dropped = (significant.len() - trimmed.len()) as i32;
         let exponent = exponent - fraction.len() as i32 + dropped;
         Number::from_exact(negative, trimmed.parse().ok()?, exponent).ok()
+    }
+}
+
+impl From<usize> for Number {
+    fn from(count: usize) -> Number {
+        // Any count has fewer than 34 digits, so this is canonical.
+        Number {
+            coefficient: count as u128,
+            ..Number::ZERO
+        }
     }
 }
 

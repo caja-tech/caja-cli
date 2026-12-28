@@ -10,3 +10,7 @@ publish = false
 
 [workspace.lints.rust]
 unsafe_code = "deny"
+
+# Tests run a lot of IL. This keeps every check of a debug build.
+[profile.dev]
+opt-level = 1

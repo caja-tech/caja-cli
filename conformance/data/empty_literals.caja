@@ -1,0 +1,11 @@
+import "log"
+import "array"
+import "map"
+let numbers: [Number] = []
+let grown = array.push(numbers, 1)
+log.info("grown", grown)
+log.info("first", grown[0] + 1)
+let ages: map[String]Number = {}
+ages["ana"] = 20
+log.info("ages", ages)
+log.info("missing", map.delete(ages, "zed"))
