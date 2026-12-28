@@ -1173,7 +1173,7 @@ var comparableGoTypes = map[string]bool{
 
 // transpileMemoBinding emits a memoized function bound via `let`/`const` as
 // two predeclared local closures: `name` is the caching wrapper (checks and
-// populates a package-level sync.Map keyed on the arguments), and
+// populates a sync.Map keyed on the arguments), and
 // `name_impl` holds the original function body. Both are predeclared before
 // either is assigned so they can safely reference each other and anything
 // else in scope — needed for recursive memoized functions (e.g. Fibonacci)
@@ -1273,12 +1273,17 @@ func transpileMemoBinding(name string, fnLit *ast.FunctionLiteral, ctx *transpil
 		keyExpr = fmt.Sprintf("struct{ %s }{ %s }", strings.Join(fields, "; "), strings.Join(keyParts, ", "))
 	}
 
-	if ctx.packageLevelCode != nil {
-		ctx.packageLevelCode.WriteString(fmt.Sprintf("var %s sync.Map\n", cacheVar))
-	}
 	ctx.usedModules["sync"] = true
 
 	var out bytes.Buffer
+	if ctx.inFunction {
+		// Each call of the enclosing function makes a new closure, whose
+		// results may depend on what that call captured, so the closure gets
+		// a cache of its own.
+		out.WriteString(fmt.Sprintf("var %s sync.Map\n", cacheVar))
+	} else {
+		ctx.packageLevelCode.WriteString(fmt.Sprintf("var %s sync.Map\n", cacheVar))
+	}
 	out.WriteString(fmt.Sprintf("var %s %s\n", wrapperName, sig))
 	out.WriteString(fmt.Sprintf("var %s %s\n", implName, sig))
 	out.WriteString(fmt.Sprintf("%s = %s {\n", wrapperName, sig))

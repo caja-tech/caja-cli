@@ -264,3 +264,28 @@ other.first = 2
 log.info("plain", plain.first)
 `, "[INFO] one 3\n[INFO] two 27\n[INFO] plain 1\n")
 }
+
+// BUG-6.
+func TestMemoInsideAFunction(t *testing.T) {
+	expectOutput(t, `import "log"
+let make = fn(k: Number) -> Number {
+	let slow = memo fn(n: Number) -> Number {
+		log.info("computing", n)
+		if (n == 0) {
+			return k
+		}
+		return slow(n - 1) + 0
+	}
+	const double = memo fn(n: Number) -> Number { return n * 2 }
+	return slow(1) + slow(1) + double(slow(0))
+}
+log.info("total", make(3))
+log.info("other capture", make(4))
+`, `[INFO] computing 1
+[INFO] computing 0
+[INFO] total 12
+[INFO] computing 1
+[INFO] computing 0
+[INFO] other capture 16
+`)
+}
