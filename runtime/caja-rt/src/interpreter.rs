@@ -1,6 +1,7 @@
 //! Runs a verified program.
 
-use std::collections::BTreeMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::io::Write;
 use std::rc::Rc;
@@ -9,7 +10,7 @@ use crate::number::Number;
 use crate::program::{
     Arithmetic, Comparison, Function, Native, Op, Program, Register, Source, Step, SystemCall,
 };
-use crate::value::{Key, Value};
+use crate::value::{Active, Closure, Key, Value};
 
 /// How much a program may use before it traps.
 #[derive(Clone, Copy, Debug)]
@@ -54,8 +55,39 @@ struct Frame<'a> {
     position: usize,
     /// Where this call's registers start.
     base: usize,
-    /// The caller's register for the result.
-    destination: Option<Register>,
+    destination: Destination,
+    /// For a memo function, what to keep its result under.
+    memo: Option<Box<MemoKey>>,
+}
+
+/// What happens to the result of a call.
+enum Destination {
+    Nowhere,
+    /// A register of the caller.
+    Register(Register),
+    /// It becomes a new derived variable.
+    React(Box<Reaction>),
+    Update(Box<Update>),
+}
+
+struct Reaction {
+    register: Register,
+    function: Rc<Closure>,
+    sources: Vec<Rc<Active>>,
+}
+
+/// The variables that still have to be updated after a write, oldest first.
+/// That way each is computed once, after everything it depends on.
+struct Update {
+    current: Rc<Active>,
+    waiting: BTreeMap<u64, Rc<Active>>,
+}
+
+/// A memo function and its arguments, compared by content.
+#[derive(PartialEq, Eq, Hash)]
+struct MemoKey {
+    function: usize,
+    arguments: Vec<Value>,
 }
 
 /// Runs the program and returns the value of its entry function, if any.
@@ -76,8 +108,11 @@ pub fn run(
             function: entry,
             position: 0,
             base: 0,
-            destination: None,
+            destination: Destination::Nowhere,
+            memo: None,
         },
+        results: HashMap::new(),
+        actives: 0,
     };
     machine.run().map_err(|message| Trap {
         calls: machine.describe_calls(),
@@ -93,6 +128,10 @@ struct Machine<'a> {
     registers: Vec<Value>,
     callers: Vec<Frame<'a>>,
     frame: Frame<'a>,
+    /// What memo functions returned.
+    results: HashMap<MemoKey, Value>,
+    /// How many reactive variables were created.
+    actives: u64,
 }
 
 impl<'a> Machine<'a> {
@@ -138,6 +177,20 @@ impl<'a> Machine<'a> {
         match self.get(register) {
             Value::String(string) => string,
             other => unreachable!("expected a String, found {other:?}"),
+        }
+    }
+
+    fn closure(&self, register: Register) -> Rc<Closure> {
+        match self.get(register) {
+            Value::Closure(closure) => closure.clone(),
+            other => unreachable!("expected a function, found {other:?}"),
+        }
+    }
+
+    fn active(&self, register: Register) -> &Rc<Active> {
+        match self.get(register) {
+            Value::Active(active) => active,
+            other => unreachable!("expected a reactive variable, found {other:?}"),
         }
     }
 
@@ -233,18 +286,92 @@ impl<'a> Machine<'a> {
                         return Ok(result);
                     };
                     let finished = std::mem::replace(&mut self.frame, caller);
-                    if let (Some(register), Some(value)) = (finished.destination, result) {
-                        self.set(register, value);
+                    if let (Some(key), Some(value)) = (finished.memo, &result) {
+                        self.results.insert(*key, value.clone());
                     }
+                    self.deliver(finished.destination, result)?;
                 }
                 Op::Trap(message) => return Err(message.to_string()),
                 Op::Call(destination, function, arguments) => {
-                    self.count_transfer()?;
-                    self.call(*destination, &self.program.functions[*function], arguments)?;
+                    let base = self.registers.len();
+                    self.push_all(arguments);
+                    let destination =
+                        destination.map_or(Destination::Nowhere, Destination::Register);
+                    self.call(destination, *function, base)?;
+                }
+                Op::CallValue(destination, function, arguments) => {
+                    let closure = self.closure(*function);
+                    let base = self.registers.len();
+                    self.push_all(arguments);
+                    self.push_captures(&closure);
+                    let destination =
+                        destination.map_or(Destination::Nowhere, Destination::Register);
+                    self.call(destination, closure.function, base)?;
                 }
                 Op::TailCall(function, arguments) => {
                     self.count_transfer()?;
                     self.tail_call(&self.program.functions[*function], arguments);
+                }
+                Op::Closure(d, function, captures) => {
+                    let captures = captures
+                        .iter()
+                        .map(|capture| capture.map_or(Value::Unset, |source| self.take(source)))
+                        .collect();
+                    let name = self.program.functions[*function].name.clone();
+                    self.set(*d, Value::closure(*function, name, captures));
+                }
+                Op::Cell(d, a) => {
+                    let value = a.map_or(Value::Unset, |source| self.take(source));
+                    self.set(*d, Value::cell(value));
+                }
+                Op::CellGet(d, cell) => {
+                    let Value::Cell(cell) = self.get(*cell) else {
+                        unreachable!("the verifier checks the type of every operand");
+                    };
+                    let value = cell.value.borrow().clone();
+                    if matches!(value, Value::Unset) {
+                        return Err(NO_VALUE_YET.to_string());
+                    }
+                    self.set(*d, value);
+                }
+                Op::CellSet(cell, a) => {
+                    let value = self.take(*a);
+                    let Value::Cell(cell) = self.get(*cell) else {
+                        unreachable!("the verifier checks the type of every operand");
+                    };
+                    // The old value may own much, so drop it after the borrow.
+                    drop(cell.value.replace(value));
+                }
+                Op::Active(d, a) => {
+                    let value = self.take(*a);
+                    let active = self.new_active(value, None);
+                    self.set(*d, Value::Active(active));
+                }
+                Op::React(d, function, sources) => {
+                    let function = self.closure(*function);
+                    let sources: Vec<_> = sources.iter().map(|s| self.active(*s).clone()).collect();
+                    let arguments: Vec<_> =
+                        sources.iter().map(|s| s.value.borrow().clone()).collect();
+                    let reaction = Destination::React(Box::new(Reaction {
+                        register: *d,
+                        function: function.clone(),
+                        sources,
+                    }));
+                    let base = self.push_reaction(&function, arguments);
+                    self.call(reaction, function.function, base)?;
+                }
+                Op::ActiveGet(d, active) => {
+                    let value = self.active(*active).value.borrow().clone();
+                    self.set(*d, value);
+                }
+                Op::ActiveSet(active, a) => {
+                    let value = self.take(*a);
+                    let current = self.active(*active).clone();
+                    let update = Update {
+                        current,
+                        waiting: BTreeMap::new(),
+                    };
+                    self.deliver(Destination::Update(Box::new(update)), Some(value))?;
                 }
                 Op::System(call, arguments) => self.system(*call, arguments)?,
                 Op::Native(d, native, arguments) => {
@@ -268,11 +395,17 @@ impl<'a> Machine<'a> {
                     self.set(*d, Value::structure(ty.clone(), fields));
                 }
                 Op::Get(d, root, steps) => {
-                    let mut value = self.get(*root);
+                    let root = self.get(*root);
+                    let cell = match root {
+                        Value::Cell(cell) => Some(cell.value.borrow()),
+                        _ => None,
+                    };
+                    let mut value = cell.as_deref().unwrap_or(root);
                     for step in steps {
                         value = self.read_step(value, *step)?;
                     }
                     let value = value.clone();
+                    drop(cell);
                     self.set(*d, value);
                 }
                 Op::Set(root, steps, a) => {
@@ -280,7 +413,14 @@ impl<'a> Machine<'a> {
                     // Out of its register, so that the steps can read others.
                     let position = self.frame.base + *root as usize;
                     let mut root = std::mem::replace(&mut self.registers[position], Value::Unset);
-                    self.write_path(&mut root, steps, value)?;
+                    match &root {
+                        Value::Cell(cell) => {
+                            let mut inner = cell.value.replace(Value::Unset);
+                            self.write_path(&mut inner, steps, value)?;
+                            cell.value.replace(inner);
+                        }
+                        _ => self.write_path(&mut root, steps, value)?,
+                    }
                     self.registers[position] = root;
                 }
                 Op::Is(d, a, check) => {
@@ -310,22 +450,73 @@ impl<'a> Machine<'a> {
         Ok(())
     }
 
+    fn push_all(&mut self, sources: &[Source]) {
+        for source in sources {
+            let value = self.take(*source);
+            self.registers.push(value);
+        }
+    }
+
+    /// Puts what a closure holds after the arguments of its call.
+    fn push_captures(&mut self, closure: &Rc<Closure>) {
+        self.registers
+            .extend(closure.captures.iter().map(|value| match value {
+                Value::Unset => Value::Closure(closure.clone()),
+                value => value.clone(),
+            }));
+    }
+
+    /// Prepares the call that computes a derived variable, and returns where
+    /// its registers start.
+    fn push_reaction(&mut self, function: &Rc<Closure>, arguments: Vec<Value>) -> usize {
+        let base = self.registers.len();
+        self.registers.extend(arguments);
+        self.push_captures(function);
+        base
+    }
+
+    /// Calls a function whose arguments and captures are the registers from
+    /// `base` on.
     fn call(
         &mut self,
-        destination: Option<Register>,
-        function: &'a Function,
-        arguments: &[Source],
+        destination: Destination,
+        function: usize,
+        base: usize,
     ) -> Result<(), String> {
-        let base = self.registers.len();
+        match self.enter(destination, function, base)? {
+            Some((destination, result)) => self.deliver(destination, Some(result)),
+            None => Ok(()),
+        }
+    }
+
+    /// Starts a call. If its result is already known, nothing runs, and this
+    /// returns the result and where it goes.
+    fn enter(
+        &mut self,
+        destination: Destination,
+        index: usize,
+        base: usize,
+    ) -> Result<Option<(Destination, Value)>, String> {
+        self.count_transfer()?;
+        let function = &self.program.functions[index];
+        let mut memo = None;
+        if function.is_memo {
+            let key = MemoKey {
+                function: index,
+                arguments: self.registers[base..].iter().map(current_value).collect(),
+            };
+            if let Some(result) = self.results.get(&key) {
+                let result = result.clone();
+                self.registers.truncate(base);
+                return Ok(Some((destination, result)));
+            }
+            memo = Some(Box::new(key));
+        }
         // The running call counts too, besides its callers.
         if self.callers.len() + 1 >= self.limits.frames
             || base + function.register_count > self.limits.registers
         {
             return Err("too many nested calls".to_string());
-        }
-        for argument in arguments {
-            let value = self.take(*argument);
-            self.registers.push(value);
         }
         self.registers
             .resize(base + function.register_count, Value::Unset);
@@ -334,20 +525,87 @@ impl<'a> Machine<'a> {
             position: 0,
             base,
             destination,
+            memo,
         };
         self.callers
             .push(std::mem::replace(&mut self.frame, callee));
-        Ok(())
+        Ok(None)
+    }
+
+    /// Puts the result of a call where it belongs. An update may need another
+    /// call for that, which this starts.
+    fn deliver(
+        &mut self,
+        mut destination: Destination,
+        mut result: Option<Value>,
+    ) -> Result<(), String> {
+        loop {
+            let Some(value) = result else { return Ok(()) };
+            let mut update = match destination {
+                Destination::Nowhere => return Ok(()),
+                Destination::Register(register) => {
+                    self.set(register, value);
+                    return Ok(());
+                }
+                Destination::React(reaction) => {
+                    self.finish_reaction(*reaction, value);
+                    return Ok(());
+                }
+                Destination::Update(update) => update,
+            };
+            for (dependent, argument) in update.current.dependents.borrow().iter() {
+                if let Some((_, arguments)) = &dependent.derived {
+                    arguments.borrow_mut()[*argument] = value.clone();
+                }
+                update.waiting.insert(dependent.order, dependent.clone());
+            }
+            drop(update.current.value.replace(value));
+            let Some((_, next)) = update.waiting.pop_first() else {
+                return Ok(());
+            };
+            let Some((function, arguments)) = &next.derived else {
+                unreachable!("only a derived variable depends on others");
+            };
+            let function = function.clone();
+            let arguments = arguments.borrow().clone();
+            update.current = next;
+            let base = self.push_reaction(&function, arguments);
+            match self.enter(Destination::Update(update), function.function, base)? {
+                Some((again, known)) => (destination, result) = (again, Some(known)),
+                None => return Ok(()),
+            }
+        }
+    }
+
+    fn new_active(
+        &mut self,
+        value: Value,
+        derived: Option<(Rc<Closure>, RefCell<Vec<Value>>)>,
+    ) -> Rc<Active> {
+        self.actives += 1;
+        Active::new(self.actives, value, derived)
+    }
+
+    fn finish_reaction(&mut self, reaction: Reaction, value: Value) {
+        let Reaction {
+            register,
+            function,
+            sources,
+        } = reaction;
+        let arguments = sources.iter().map(|s| s.value.borrow().clone()).collect();
+        let active = self.new_active(value, Some((function, RefCell::new(arguments))));
+        for (argument, source) in sources.iter().enumerate() {
+            let mut dependents = source.dependents.borrow_mut();
+            dependents.push((active.clone(), argument));
+        }
+        self.set(register, Value::Active(active));
     }
 
     /// Reuses the running call's frame, so it needs no limit.
     fn tail_call(&mut self, function: &'a Function, arguments: &[Source]) {
         // Copy every argument before replacing any: one may be another's source.
         let copies = self.registers.len();
-        for argument in arguments {
-            let value = self.take(*argument);
-            self.registers.push(value);
-        }
+        self.push_all(arguments);
         let base = self.frame.base;
         self.registers.drain(base..copies);
         self.registers
@@ -432,8 +690,14 @@ impl<'a> Machine<'a> {
                 None => format!("at {}", function.name),
             }
         };
-        let total = self.callers.len() + 1;
-        let frames = || std::iter::once(&self.frame).chain(self.callers.iter().rev());
+        // A function that says nothing about where it comes from was made by
+        // the compiler, and would mean nothing to the reader.
+        let frames = || {
+            std::iter::once(&self.frame).chain(
+                (self.callers.iter().rev()).filter(|frame| !frame.function.locations.is_empty()),
+            )
+        };
+        let total = frames().count();
         if total <= 2 * SHOWN_AT_EACH_END + 1 {
             return frames().map(describe).collect();
         }
@@ -447,7 +711,18 @@ impl<'a> Machine<'a> {
     }
 }
 
+/// What a memo function's result depends on: for a shared variable, what it
+/// holds now.
+fn current_value(value: &Value) -> Value {
+    match value {
+        Value::Cell(cell) => cell.value.borrow().clone(),
+        Value::Active(active) => active.value.borrow().clone(),
+        value => value.clone(),
+    }
+}
+
 const NIL: &str = "value is nil";
+const NO_VALUE_YET: &str = "a variable is read before it has a value";
 const MISSING_KEY: &str = "key not found";
 
 fn array_index(index: Number, length: usize) -> Result<usize, String> {

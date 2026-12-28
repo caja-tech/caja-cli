@@ -2,6 +2,8 @@ package il_test
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -270,17 +272,193 @@ func TestGenerateKeepsEveryDigit(t *testing.T) {
 
 func TestGenerateRejectsWhatItCannotCompile(t *testing.T) {
 	for source, want := range map[string]string{
-		"let f = memo fn(x: Number) -> Number { return x }\n":                                          "memo functions (pricing.caja:1)",
-		"import \"math\"\nlet a = math.abs(1)\n":                                                       "math.abs (pricing.caja:2)",
-		"type Box<T> struct {\n\titem T\n}\n":                                                          "generic structs (pricing.caja:1)",
-		"type Dog struct {\n\tbark fn() -> String\n}\n":                                                "functions as values (pricing.caja:2)",
-		"let f = fn(x: Number) -> Number { return x }\nf = fn(x: Number) -> Number { return x + 1 }\n": "the function variable 'f', which is reassigned (pricing.caja:1)",
+		"import \"math\"\nlet a = math.abs(1)\n":                   "math.abs (pricing.caja:2)",
+		"import { abs } from \"math\"\nlet a = abs(1)\n":           "math.abs (pricing.caja:2)",
+		"let f = fn() -> Number { return 1 }\nlet a = async f()\n": "async (pricing.caja:2)",
 	} {
 		_, err := generate(t, source)
 		var unsupported *il.UnsupportedError
 		if !errors.As(err, &unsupported) || !strings.HasSuffix(err.Error(), want) {
 			t.Errorf("%q: got %v, want %q", source, err, want)
 		}
+	}
+	for source, want := range map[string]string{
+		"let add = fn<T>(a: T, b: T) -> T { return a + b }\n": "can't add these values: whether they are numbers or text isn't known here (pricing.caja:1)",
+		"import \"map\"\ntype K struct {\n\tkey fn() -> String\n}\nlet k = K { key: fn() -> String { return \"\" } }\nlet a = map.keys({k: 1})\n": "map.keys can't return the keys of this map: it only keeps the text that each pricing.K gives as its key (pricing.caja:6)",
+	} {
+		_, err := generate(t, source)
+		var problem *il.SourceError
+		if !errors.As(err, &problem) || err.Error() != want {
+			t.Errorf("%q: got %v, want %q", source, err, want)
+		}
+	}
+}
+
+// functions returns the text of a program's functions, without the entry and
+// without source locations.
+func functions(t *testing.T, source string) string {
+	t.Helper()
+	text, err := generate(t, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text = regexp.MustCompile(`(?m)^  \.(loc|reg) .*\n`).ReplaceAllString(text, "")
+	_, text, _ = strings.Cut(text, ".func @main")
+	_, text, _ = strings.Cut(text, ".end\n\n")
+	return text
+}
+
+func TestClosuresOnlyCaptureWhatTheyNeed(t *testing.T) {
+	got := functions(t, `const rate = 2
+let twice = fn(n: Number) -> Number { return n * rate }
+let run = fn(k: Number) -> Number {
+	let changing = 1
+	let plain = fn(n: Number) -> Number { return twice(n) }
+	let count = fn(n: Number) -> Number {
+		let again = fn() -> Number { return count(plain(n)) }
+		if (n > k) { return changing }
+		return count(n + 1)
+	}
+	changing = 5
+	return count(1)
+}
+`)
+	want := `.func @pricing.twice(%n: Number) -> Number
+  gload %1, @pricing.rate
+  mul %2, %n, %1
+  ret %2
+.end
+
+.func @pricing.run(%k: Number) -> Number
+  const %1, 1
+  cell %changing, %1
+  closure %count, @pricing.run.count [self, %k, %changing]
+  const %2, 5
+  cellset %changing, %2
+  const %3, 1
+  callv %4, %count(%3)
+  ret %4
+.end
+
+.func @pricing.run.plain(%n: Number) -> Number
+  call %1, @pricing.twice(%n)
+  ret %1
+.end
+
+.func @pricing.run.count [%count: fn(Number) -> Number, %k: Number, %changing: Cell<Number>] (%n: Number) -> Number
+  closure %again, @pricing.run.count.again [%count, %n]
+  gt %1, %n, %k
+  brfalse %1, end1
+  cellget %2, %changing
+  ret %2
+end1:
+  const %3, 1
+  add %4, %n, %3
+  tailcall @pricing.run.count(%4)
+.end
+
+.func @pricing.run.count.again [%count: fn(Number) -> Number, %n: Number] () -> Number
+  call %1, @pricing.run.plain(%n)
+  callv %2, %count(%1)
+  ret %2
+.end
+`
+	if got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+}
+
+// A function that goes into something generic is wrapped, because it can't
+// take any value; one whose type already fits isn't.
+func TestFunctionsAreAdaptedToGenericOnes(t *testing.T) {
+	got := functions(t, `let apply = fn<T, U>(x: T, f: fn(T) -> U) -> U { return f(x) }
+let next = fn(n: Number) -> Number { return n + 1 }
+let same = fn<T>(n: T) -> T { return n }
+let a = apply(1, next)
+let b = apply(1, same)
+`)
+	const adapted = `.func @pricing.adapted [%f: fn(Number) -> Number] (%a1: Any) -> Any
+  check %1, %a1, Number
+  callv %2, %f(%1)
+  ret %2
+.end
+`
+	if !strings.Contains(got, adapted) || strings.Count(got, "@pricing.adapted") != 1 {
+		t.Errorf("got\n%s\nwant once\n%s", got, adapted)
+	}
+}
+
+func TestReactiveCalls(t *testing.T) {
+	got, err := generate(t, `let sum = fn(a: Number, b: Number) -> Number { return a + b }
+let extra = 1
+let active x = 1
+let active y = sum(react x, react x)
+let active z = sum(react y, extra)
+x = 2
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"react %y, %2 [%x, %x]\n",
+		"react %z, %3 [%y]\n",
+		"aset %x, ",
+		".func @pricing.z(%y: Number) -> Number\n",
+		"gload %1, @pricing.extra\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("%q is missing:\n%s", want, got)
+		}
+	}
+}
+
+func TestModulesAreLinked(t *testing.T) {
+	folder := t.TempDir()
+	write := func(name, text string) {
+		path := filepath.Join(folder, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := func(source string) (string, error) {
+		program, _, analyzed, err := script.ParseWithDir(source, folder, filepath.Join(folder, "tool.caja"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		module, err := il.Generate(program, analyzed)
+		if err != nil {
+			return "", err
+		}
+		return module.String(), nil
+	}
+	write("lib/tool.caja", "type T struct {\n\tn Number\n}\nlet f = fn() -> T { return T { n: 1 } }\n")
+
+	got, err := link("import \"./lib/tool\" as other\ntype T struct {\n\tn Number\n}\nlet f = fn() -> Number { return other.f().n }\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		".file 0 \"tool.caja\"\n.file 1 \"lib/tool.caja\"\n",
+		".type struct tool.T {", ".type struct tool.2.T {",
+		".func @tool.f() -> Number\n", ".func @tool.2.f() -> tool.2.T\n  .reg %1: Number\n  .reg %2: tool.2.T\n  .loc 1 4\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("%q is missing:\n%s", want, got)
+		}
+	}
+
+	// The analyzer mixes these two up, so nothing can be generated.
+	write("a/main.caja", "import \"./helper\" as h\n")
+	write("b/main.caja", "import \"./helper\" as h\n")
+	write("a/helper.caja", "const n = 1\n")
+	write("b/helper.caja", "const n = 2\n")
+	_, err = link("import \"./a/main\" as a\nimport \"./b/main\" as b\n")
+	const want = "two different files are imported as './helper'; rename one of them (a/main.caja:1)"
+	if err == nil || err.Error() != want {
+		t.Errorf("got %v, want %q", err, want)
 	}
 }
 

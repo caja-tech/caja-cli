@@ -124,6 +124,7 @@ func substituteTypesWithVisited(target symbol.Symbol, inferred map[string]symbol
 			TypeParameters:    nil, // fully instantiated
 			InstantiatedTypes: instantiated,
 			Fields:            make(map[string]symbol.StructFieldSymbol),
+			Generic:           structDef,
 		}
 		visited[target] = newStruct
 

@@ -1530,6 +1530,9 @@ func (a *Analyzer) analyzeTypeConstraintStatement(n *ast.TypeConstraintStatement
 	}
 
 	constraint := symbol.NewConstraintSymbol(n.Name.Value, baseType, n.Predicate)
+	if a.globalEnv != nil {
+		constraint.FilePath = a.globalEnv.FileName
+	}
 	a.declareType(n.Name.Value, constraint)
 	a.recordTypeDeclaration(n.Name)
 	a.nodeSymbols[n.BaseType] = baseType

@@ -1,0 +1,13 @@
+import "log"
+let make = fn(k: Number) -> Number {
+	let slow = memo fn(n: Number) -> Number {
+		log.info("computing", n)
+		if (n == 0) {
+			return k
+		}
+		return slow(n - 1)
+	}
+	return slow(1) + slow(1) + slow(0)
+}
+log.info("total", make(3))
+log.info("other capture", make(4))

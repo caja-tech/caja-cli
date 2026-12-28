@@ -1,0 +1,10 @@
+import "log"
+import "array"
+import "../modules/lib/shapes" as shapes
+let first = fn<T>(items: [T]) -> T { return items[0] }
+let add = fn(a: Number, b: Number) -> Number { return a + b }
+let items = [3, 4]
+log.info("generic", items.first().add(2))
+log.info("built-in", items.push(9).len())
+log.info("module", 4.double())
+log.info("struct", shapes.Square { side: 3 }.area())

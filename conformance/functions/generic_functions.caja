@@ -1,0 +1,22 @@
+import "log"
+type Point struct {
+	x Number
+}
+type Pair<A, B> struct {
+	left A
+	right B
+}
+let apply = fn<T, U>(value: T, f: fn(T) -> U) -> U { return f(value) }
+let twice = fn<T>(f: fn(T) -> T) -> fn(T) -> T {
+	return fn(value: T) -> T { return f(f(value)) }
+}
+let both = fn<A, B>(items: [A], f: fn(A) -> B) -> [B] { return [f(items[0]), f(items[1])] }
+let next = fn(x: Number) -> Number { return x + 1 }
+log.info("apply", apply(4, fn(x: Number) -> String { return "<${x + 1}>" }))
+log.info("twice", twice(next)(4) + 1)
+let texts: [String] = both([1, 2], fn(x: Number) -> String { return "n${x}" })
+log.info("both", texts[0] + texts[1])
+let pair = Pair::<Point, String> { left: Point { x: 1 }, right: "r" }
+pair.left.x = 5
+pair.right = pair.right + "!"
+log.info("written", "${pair.left.x + 1} ${pair.right}")

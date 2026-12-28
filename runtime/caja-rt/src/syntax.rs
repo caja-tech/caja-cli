@@ -51,6 +51,20 @@ pub enum Type {
     Nullable(Rc<Type>),
     /// A struct or a union.
     Named(Rc<str>),
+    /// Parameters and result.
+    Function(Rc<[Type]>, Rc<Type>),
+    /// A variable shared with closures. Only a register can have this type or
+    /// the next, never a part of another type.
+    Cell(Rc<Type>),
+    /// A reactive variable.
+    Active(Rc<Type>),
+}
+
+impl Type {
+    /// Whether this is the type of a Caja value, and not of a variable.
+    pub fn is_value(&self) -> bool {
+        !matches!(self, Type::Nothing | Type::Cell(_) | Type::Active(_))
+    }
 }
 
 impl fmt::Display for Type {
@@ -63,9 +77,21 @@ impl fmt::Display for Type {
             Type::Nothing => f.write_str("Nothing"),
             Type::Array(item) => write!(f, "[{item}]"),
             Type::Map(key, value) => write!(f, "map[{key}]{value}"),
-            Type::Nullable(inner) if matches!(**inner, Type::Map(..)) => write!(f, "({inner})?"),
+            Type::Nullable(inner) if matches!(**inner, Type::Map(..) | Type::Function(..)) => {
+                write!(f, "({inner})?")
+            }
             Type::Nullable(inner) => write!(f, "{inner}?"),
             Type::Named(name) => f.write_str(name),
+            Type::Function(parameters, result) => {
+                f.write_str("fn(")?;
+                for (index, parameter) in parameters.iter().enumerate() {
+                    let separator = if index > 0 { ", " } else { "" };
+                    write!(f, "{separator}{parameter}")?;
+                }
+                write!(f, ") -> {result}")
+            }
+            Type::Cell(inner) => write!(f, "Cell<{inner}>"),
+            Type::Active(inner) => write!(f, "Active<{inner}>"),
         }
     }
 }
@@ -106,6 +132,9 @@ pub struct Variable {
 pub struct Function {
     pub line: usize,
     pub name: String,
+    pub is_memo: bool,
+    /// What a closure of this function holds.
+    pub captures: Vec<Variable>,
     pub parameters: Vec<Variable>,
     pub result: Type,
     pub registers: Vec<Variable>,
@@ -146,6 +175,21 @@ pub enum Operand {
     Call {
         target: String,
         arguments: Vec<String>,
+    },
+    /// `%f(%a, %b)`
+    CallValue {
+        target: String,
+        arguments: Vec<String>,
+    },
+    /// `%f [%x, %y]`
+    Reaction {
+        function: String,
+        sources: Vec<String>,
+    },
+    /// `@f [%a, self]`; `self` is `None`.
+    Closure {
+        function: String,
+        captures: Vec<Option<String>>,
     },
     /// `%a.items[%i]`
     Path {
@@ -248,7 +292,7 @@ fn tokenize(line: usize, text: &str) -> Result<Vec<Token>> {
                 tokens.push(Token::Word(rest[..length].to_string()));
                 rest = &rest[length..];
             }
-            ',' | ':' | '(' | ')' | '[' | ']' | '{' | '}' | '?' | '|' | '=' => {
+            ',' | ':' | '(' | ')' | '[' | ']' | '{' | '}' | '?' | '|' | '=' | '<' | '>' => {
                 tokens.push(Token::Symbol(first));
                 rest = &rest[1..];
             }
@@ -386,6 +430,9 @@ impl Cursor {
         }
         let inner = |cursor: &mut Cursor| match cursor.nested_type(depth + 1)? {
             Type::Nothing => error(cursor.line, "Nothing is only valid as a return type"),
+            ty @ (Type::Cell(_) | Type::Active(_)) => {
+                error(cursor.line, format!("{ty} can't be part of another type"))
+            }
             ty => Ok(Rc::new(ty)),
         };
         let mut ty = match self.tokens.next() {
@@ -395,6 +442,27 @@ impl Cursor {
                 "Boolean" => Type::Boolean,
                 "Any" => Type::Any,
                 "Nothing" => Type::Nothing,
+                "fn" => {
+                    let parameters = self.list(['(', ')'], |cursor| inner(cursor))?;
+                    if !self.eat(&Token::Arrow) {
+                        let found = self.tokens.next();
+                        return self.unexpected(found, "'->'");
+                    }
+                    let result = match self.nested_type(depth + 1)? {
+                        ty if ty.is_value() || ty == Type::Nothing => ty,
+                        ty => return error(self.line, format!("a function can't return {ty}")),
+                    };
+                    let parameters = parameters.iter().map(|ty| (**ty).clone()).collect();
+                    Type::Function(parameters, Rc::new(result))
+                }
+                "Cell" | "Active" if self.eat(&Token::Symbol('<')) => {
+                    let value = inner(self)?;
+                    self.symbol('>')?;
+                    match word.as_str() {
+                        "Cell" => Type::Cell(value),
+                        _ => Type::Active(value),
+                    }
+                }
                 "map" => {
                     self.symbol('[')?;
                     let key = inner(self)?;
@@ -419,6 +487,9 @@ impl Cursor {
             ty = match ty {
                 Type::Nothing => return error(self.line, "Nothing is only valid as a return type"),
                 Type::Any | Type::Nullable(_) => ty,
+                Type::Cell(_) | Type::Active(_) => {
+                    return error(self.line, format!("{ty} can't be nullable"));
+                }
                 ty => Type::Nullable(Rc::new(ty)),
             };
         }
@@ -509,11 +580,26 @@ impl Cursor {
                 ty => Ok(Operand::Type(ty)),
             },
             ("array", 1) => Ok(Operand::Registers(self.list(['[', ']'], Cursor::register)?)),
+            ("react", 1) => Ok(Operand::Reaction {
+                function: self.register()?,
+                sources: self.list(['[', ']'], Cursor::register)?,
+            }),
             ("map", 1) => Ok(Operand::Pairs(self.list(['{', '}'], |cursor| {
                 let key = cursor.register()?;
                 cursor.symbol(':')?;
                 Ok((key, cursor.register()?))
             })?)),
+            ("closure", 1) => Ok(Operand::Closure {
+                function: self.global()?,
+                captures: self.list(['[', ']'], |cursor| {
+                    let is_self = cursor.eat(&Token::Word("self".to_string()));
+                    Ok(if is_self {
+                        None
+                    } else {
+                        Some(cursor.register()?)
+                    })
+                })?,
+            }),
             ("struct", 1) => Ok(Operand::Fields {
                 ty: self.word("a struct")?,
                 values: self.list(['{', '}'], |cursor| {
@@ -528,6 +614,10 @@ impl Cursor {
 
     fn operand(&mut self) -> Result<Operand> {
         let target = match self.tokens.next() {
+            Some(Token::Register(target)) if self.at(&Token::Symbol('(')) => {
+                let arguments = self.list(['(', ')'], Cursor::register)?;
+                return Ok(Operand::CallValue { target, arguments });
+            }
             Some(Token::Register(name)) => return Ok(Operand::Register(name)),
             Some(Token::Number(number)) => return Ok(Operand::Literal(Value::Number(number))),
             Some(Token::Text(text)) => return Ok(Operand::Literal(Value::String(text))),
@@ -681,7 +771,13 @@ fn read_directive(
             module.globals.push(cursor.typed(name)?);
         }
         ".func" => {
+            let is_memo = cursor.eat(&Token::Word("memo".to_string()));
             let name = cursor.global()?;
+            let captures = if cursor.at(&Token::Symbol('[')) {
+                cursor.list(['[', ']'], Cursor::typed_register)?
+            } else {
+                Vec::new()
+            };
             let parameters = cursor.list(['(', ')'], Cursor::typed_register)?;
             if !cursor.eat(&Token::Arrow) {
                 let found = cursor.tokens.next();
@@ -690,6 +786,8 @@ fn read_directive(
             return Ok(Some(Function {
                 line,
                 name,
+                is_memo,
+                captures,
                 parameters,
                 result: cursor.ty()?,
                 registers: Vec::new(),

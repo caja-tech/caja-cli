@@ -1,0 +1,6 @@
+import "log"
+import "./nested/tool" as tool
+log.info("loaded", "counter")
+let start = tool.scale(2)
+const step = 5
+let next = fn(n: Number) -> Number { return n + step }

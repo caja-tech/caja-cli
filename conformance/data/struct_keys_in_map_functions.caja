@@ -1,0 +1,10 @@
+import "log"
+import "map"
+type User struct {
+	id Number
+	key fn() -> String
+}
+let ana = User { id: 1, key: fn() -> String { return "a" } }
+let scores = {ana: 10}
+log.info("before", map.containsKey(scores, ana))
+log.info("after", map.containsKey(map.delete(scores, ana), ana))

@@ -71,12 +71,14 @@ Watch for: the AST keeps struct fields and map pairs in Go maps, whose order is 
 
 **Done when** the data programs pass, freeing a list a million items long doesn't overflow the stack, random programs give the same result as a model that never shares anything, and a leak check reports nothing.
 
-## Phase 3: Full language
+## Phase 3: Full language (done)
 
 - Closures, cells, recursive closures, function values.
 - Generics, memo, named arguments, `|>` and `?>`, trailing blocks, UFCS.
 - Imports: linking every module into one file with unique names.
 - `active` and `react`.
+
+Structs as map keys and fields that hold a function came with function values. Concurrency is the only part of the language that is left.
 
 **Done when** all non-concurrent language programs pass and the only remaining "not supported" errors are for built-ins and concurrency.
 

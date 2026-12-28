@@ -1,0 +1,6 @@
+import "log"
+let head = fn(xs: [Number]) -> Number { return xs[0] }
+let active xs = [1, 2]
+let active h = head(react xs)
+xs[0] = 9
+log.info("element write", h)

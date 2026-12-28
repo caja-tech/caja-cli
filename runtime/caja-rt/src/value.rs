@@ -6,8 +6,10 @@
 //! may recurse on them: dropping, comparing and printing keep their own lists
 //! of what is left to do.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fmt;
+use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
 use crate::number::Number;
@@ -24,11 +26,15 @@ pub enum Value {
     Array(Rc<Array>),
     Map(Rc<Map>),
     Struct(Rc<Struct>),
+    Closure(Rc<Closure>),
+    /// These two are variables. Only a register or a closure can hold one.
+    Cell(Rc<Cell>),
+    Active(Rc<Active>),
 }
 
 /// Ordered as maps are read and printed: numbers by value, then strings by
 /// code point.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Key {
     Number(Number),
     String(Rc<str>),
@@ -51,6 +57,39 @@ pub struct Struct {
     pub ty: Rc<StructType>,
     /// In declared order.
     pub fields: Box<[Value]>,
+    _live: Live,
+}
+
+/// A function together with the variables it uses from around it.
+#[derive(Debug)]
+pub struct Closure {
+    /// Its position in the program.
+    pub function: usize,
+    pub name: Rc<str>,
+    /// `Unset` stands for the closure itself.
+    pub captures: Box<[Value]>,
+    _live: Live,
+}
+
+/// A variable that a closure shares with the function that declared it.
+#[derive(Debug)]
+pub struct Cell {
+    pub value: RefCell<Value>,
+    _live: Live,
+}
+
+/// A reactive variable. It knows what depends on it, but not what it depends
+/// on, so that these never form a cycle.
+#[derive(Debug)]
+pub struct Active {
+    /// Its place in the order of creation. Everything it depends on is older.
+    pub order: u64,
+    pub value: RefCell<Value>,
+    /// For a derived variable, the function that gives its value and the last
+    /// arguments.
+    pub derived: Option<(Rc<Closure>, RefCell<Vec<Value>>)>,
+    /// The variables to update, and which of their arguments this one is.
+    pub dependents: RefCell<Vec<(Rc<Active>, usize)>>,
     _live: Live,
 }
 
@@ -84,6 +123,22 @@ impl Value {
         }))
     }
 
+    pub fn closure(function: usize, name: Rc<str>, captures: Box<[Value]>) -> Value {
+        Value::Closure(Rc::new(Closure {
+            function,
+            name,
+            captures,
+            _live: Live::new(),
+        }))
+    }
+
+    pub fn cell(value: Value) -> Value {
+        Value::Cell(Rc::new(Cell {
+            value: RefCell::new(value),
+            _live: Live::new(),
+        }))
+    }
+
     /// What an error message calls this value.
     pub fn kind(&self) -> &str {
         match self {
@@ -95,11 +150,48 @@ impl Value {
             Value::Array(_) => "an array",
             Value::Map(_) => "a map",
             Value::Struct(value) => &value.ty.name,
+            Value::Closure(_) => "a function",
+            Value::Cell(_) | Value::Active(_) => "a variable",
         }
+    }
+
+    /// Whether dropping it can drop other values.
+    fn owns_values(&self) -> bool {
+        self.is_container() || matches!(self, Value::Closure(_) | Value::Cell(_) | Value::Active(_))
     }
 
     fn is_container(&self) -> bool {
         matches!(self, Value::Array(_) | Value::Map(_) | Value::Struct(_))
+    }
+}
+
+impl Active {
+    pub fn new(
+        order: u64,
+        value: Value,
+        derived: Option<(Rc<Closure>, RefCell<Vec<Value>>)>,
+    ) -> Rc<Active> {
+        Rc::new(Active {
+            order,
+            value: RefCell::new(value),
+            derived,
+            dependents: RefCell::default(),
+            _live: Live::new(),
+        })
+    }
+
+    /// Empties it, giving everything it held.
+    fn take(&mut self) -> impl Iterator<Item = Value> + use<> {
+        let value = self.value.replace(Value::Unset);
+        let (closure, arguments) = match self.derived.take() {
+            Some((closure, arguments)) => (Some(closure), arguments.take()),
+            None => (None, Vec::new()),
+        };
+        let dependents = self.dependents.take();
+        std::iter::once(value)
+            .chain(closure.map(Value::Closure))
+            .chain(arguments)
+            .chain(dependents.into_iter().map(|(d, _)| Value::Active(d)))
     }
 }
 
@@ -138,6 +230,24 @@ impl Drop for Struct {
     }
 }
 
+impl Drop for Closure {
+    fn drop(&mut self) {
+        release(std::mem::take(&mut self.captures).into_iter());
+    }
+}
+
+impl Drop for Cell {
+    fn drop(&mut self) {
+        release(std::iter::once(self.value.replace(Value::Unset)));
+    }
+}
+
+impl Drop for Active {
+    fn drop(&mut self) {
+        release(self.take());
+    }
+}
+
 /// Drops values without recursing: whatever a container that is about to go
 /// holds is moved out of it first.
 fn release(values: impl Iterator<Item = Value>) {
@@ -150,7 +260,7 @@ fn release(values: impl Iterator<Item = Value>) {
 
 fn empty(mut value: Value, pending: &mut Vec<Value>) {
     let mut keep = |inner: &mut dyn Iterator<Item = Value>| {
-        pending.extend(inner.filter(Value::is_container));
+        pending.extend(inner.filter(Value::owns_values));
     };
     match &mut value {
         Value::Array(array) => {
@@ -166,6 +276,21 @@ fn empty(mut value: Value, pending: &mut Vec<Value>) {
         Value::Struct(value) => {
             if let Some(value) = Rc::get_mut(value) {
                 keep(&mut std::mem::take(&mut value.fields).into_iter());
+            }
+        }
+        Value::Closure(closure) => {
+            if let Some(closure) = Rc::get_mut(closure) {
+                keep(&mut std::mem::take(&mut closure.captures).into_iter());
+            }
+        }
+        Value::Cell(cell) => {
+            if let Some(cell) = Rc::get_mut(cell) {
+                keep(&mut std::iter::once(cell.value.replace(Value::Unset)));
+            }
+        }
+        Value::Active(active) => {
+            if let Some(active) = Rc::get_mut(active) {
+                keep(&mut active.take());
             }
         }
         _ => {}
@@ -188,6 +313,36 @@ impl PartialEq for Value {
 }
 
 impl Eq for Value {}
+
+/// Equal values have equal hashes. Like the rest, it doesn't recurse.
+impl Hash for Value {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        let mut pending = vec![self];
+        while let Some(value) = pending.pop() {
+            std::mem::discriminant(value).hash(state);
+            match value {
+                Value::Unset | Value::Nil | Value::Cell(_) | Value::Active(_) => {}
+                Value::Number(number) => number.hash(state),
+                Value::Boolean(boolean) => boolean.hash(state),
+                Value::String(string) => string.hash(state),
+                Value::Array(array) => {
+                    array.items.len().hash(state);
+                    pending.extend(&array.items);
+                }
+                Value::Map(map) => {
+                    map.entries.len().hash(state);
+                    map.entries.keys().for_each(|key| key.hash(state));
+                    pending.extend(map.entries.values());
+                }
+                Value::Struct(value) => {
+                    value.ty.name.hash(state);
+                    pending.extend(&value.fields);
+                }
+                Value::Closure(closure) => closure.function.hash(state),
+            }
+        }
+    }
+}
 
 /// Compares two values, leaving the containers inside them in `pending`.
 fn same_level<'a>(a: &'a Value, b: &'a Value, pending: &mut Vec<(&'a Value, &'a Value)>) -> bool {
@@ -219,6 +374,13 @@ fn same_level<'a>(a: &'a Value, b: &'a Value, pending: &mut Vec<(&'a Value, &'a 
             Rc::ptr_eq(a, b)
                 || Rc::ptr_eq(&a.ty, &b.ty) && same_items(&mut a.fields.iter().zip(&b.fields))
         }
+        // Without captures there is nothing to tell two of them apart.
+        (Value::Closure(a), Value::Closure(b)) => {
+            Rc::ptr_eq(a, b)
+                || a.function == b.function && a.captures.is_empty() && b.captures.is_empty()
+        }
+        (Value::Cell(a), Value::Cell(b)) => Rc::ptr_eq(a, b),
+        (Value::Active(a), Value::Active(b)) => Rc::ptr_eq(a, b),
         _ => false,
     }
 }
@@ -256,6 +418,8 @@ impl fmt::Display for Value {
                 Value::Number(number) => number.fmt(f)?,
                 Value::Boolean(boolean) => boolean.fmt(f)?,
                 Value::String(string) => f.write_str(string)?,
+                Value::Closure(closure) => write!(f, "fn {}", closure.name)?,
+                Value::Cell(_) | Value::Active(_) => f.write_str("<variable>")?,
                 Value::Array(array) => {
                     f.write_str("[")?;
                     for (index, item) in array.items.iter().enumerate() {
@@ -308,7 +472,7 @@ thread_local! {
     static LIVE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// The number of arrays, maps and structs this thread is using.
+/// The number of values with content of their own this thread is using.
 #[cfg(debug_assertions)]
 pub fn live_containers() -> usize {
     LIVE.get()

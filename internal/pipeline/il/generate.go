@@ -45,23 +45,17 @@ func (e *SourceError) Error() string {
 
 // Generate compiles an analyzed program.
 func Generate(program *ast.Program, a *analyzer.Analyzer) (module *Module, err error) {
-	file := "main.caja"
-	if env := a.GlobalEnv(); env != nil && env.FileName != "" {
-		file = filepath.Base(env.FileName)
-	}
 	g := &generator{
-		analyzer:   a,
-		file:       file,
-		moduleName: moduleName(file),
-		module:     &Module{Files: []string{file}, Entry: entryName},
-		reassigned: map[string]bool{},
-		needs:      map[string]bool{},
-		names:      map[string]int{},
-		globals:    map[string]*global{},
-		structs:    map[Named]map[string]Type{},
-		unions:     map[Named][]Named{},
-		predicates: map[string]*Function{},
-		replaced:   map[ast.Expression]string{},
+		module:      &Module{Entry: entryName},
+		units:       map[string]*unit{},
+		moduleNames: map[string]int{},
+		needs:       map[string]bool{},
+		names:       map[string]int{},
+		globals:     map[string]*global{},
+		structs:     map[Named]map[string]Type{},
+		unions:      map[Named][]Named{},
+		predicates:  map[string]*Function{},
+		replaced:    map[ast.Expression]string{},
 	}
 	// Generation is deeply recursive and stops at the first problem, so fail
 	// unwinds with a panic. Anything else keeps panicking.
@@ -76,7 +70,7 @@ func Generate(program *ast.Program, a *analyzer.Analyzer) (module *Module, err e
 			panic(problem)
 		}
 	}()
-	g.program(program)
+	g.program(program, a)
 	return g.module, nil
 }
 
@@ -95,17 +89,18 @@ func moduleName(file string) string {
 }
 
 type generator struct {
-	analyzer   *analyzer.Analyzer
-	module     *Module
-	moduleName string
-	file       string
-	// reassigned holds every name some statement assigns to. A function bound
-	// to one of them isn't known at compile time.
-	reassigned map[string]bool
-	needs      map[string]bool
+	// The source file being compiled.
+	*unit
+	module *Module
+	// units holds every source file by the path the analyzer knows it by. An
+	// imported file has one for each way it is imported.
+	units map[string]*unit
+	// moduleNames counts the files that asked for each name.
+	moduleNames map[string]int
+	needs       map[string]bool
 	// names counts the functions that asked for each name.
 	names map[string]int
-	// globals holds the top-level constants by register name.
+	// globals holds the top-level variables by register name.
 	globals map[string]*global
 	// structs holds the type of every field, and unions the structs in each.
 	structs map[Named]map[string]Type
@@ -117,7 +112,7 @@ type generator struct {
 	current  *body
 }
 
-// global is a top-level constant. It lives in a register of the entry
+// global is a top-level variable. It lives in a register of the entry
 // function, and is also stored for other functions if one of them reads it.
 type global struct {
 	Variable
@@ -130,6 +125,12 @@ type binding struct {
 	register string
 	symbol   symbol.Symbol
 	function *Function
+	// captures is set for a function with captures, inside of itself. There
+	// it can be called by name; as a value, it is in register once needed.
+	captures bool
+	// global is set if the register belongs to the entry function and the
+	// name was looked up from another one.
+	global *global
 }
 
 // body is a function being generated.
@@ -141,13 +142,17 @@ type body struct {
 	outer  *body
 	scopes []map[string]binding
 	types  map[string]Type
+	// captured is what fills the function's captures, in terms of outer.
+	captured []Operand
 	// registerNames counts the registers that asked for each name.
 	registerNames map[string]int
 	temporaries   int
 	labels        int
-	// line is the source line being compiled, and written the one the last
-	// Location says.
-	line, written int
+	// line is the source line being compiled, and written the last Location.
+	line    int
+	written Location
+	// hidden is set for a function that isn't in the source.
+	hidden bool
 	// jumps holds the labels something jumps to.
 	jumps map[Label]bool
 	// unreachable is set after an instruction that never continues.
@@ -162,12 +167,15 @@ func (g *generator) fail(format string, args ...any) {
 	panic(&SourceError{Message: fmt.Sprintf(format, args...), File: g.file, Line: g.current.line})
 }
 
-func (g *generator) program(program *ast.Program) {
-	g.findReassigned(program)
+func (g *generator) program(program *ast.Program, a *analyzer.Analyzer) {
 	entry := &Function{Name: entryName, Result: Nothing}
 	g.module.Functions = append(g.module.Functions, entry)
 	g.enter(entry, nil)
-	g.declareTypes(program)
+	files := g.load(program, a)
+	g.declareTypes(files)
+	g.unit = files[len(files)-1]
+	g.current.scopes[0] = g.scope
+	g.importAll(program)
 
 	statements := program.Statements
 	var result ast.Expression
@@ -190,15 +198,6 @@ func (g *generator) program(program *ast.Program) {
 		g.module.Needs = append(g.module.Needs, need)
 	}
 	sort.Strings(g.module.Needs)
-}
-
-func (g *generator) findReassigned(node ast.Node) {
-	if assign, ok := node.(*ast.AssignStatement); ok {
-		g.reassigned[assign.Name.Value] = true
-	}
-	for _, child := range ast.Children(node) {
-		g.findReassigned(child)
-	}
 }
 
 // finalValue returns the expression a script ends with, if it has a value.
@@ -322,9 +321,9 @@ func (g *generator) emitWith(comment, name string, operands ...Operand) {
 	if b.unreachable {
 		return
 	}
-	if b.line != b.written {
-		b.function.Body = append(b.function.Body, Location{Line: b.line})
-		b.written = b.line
+	if location := (Location{File: g.index, Line: b.line}); location != b.written && !b.hidden {
+		b.function.Body = append(b.function.Body, location)
+		b.written = location
 	}
 	b.function.Body = append(b.function.Body, Instruction{Name: name, Operands: operands, Comment: comment})
 	switch name {
@@ -389,33 +388,134 @@ func (b *body) find(name string) (binding, bool) {
 
 // lookup resolves a name to a function, or to a register of this function.
 func (g *generator) lookup(name string) binding {
-	if found, ok := g.current.find(name); ok {
+	found, ok := g.findFrom(g.current, name)
+	if !ok {
+		g.unsupported(fmt.Sprintf("the name '%s'", name))
+	}
+	return g.local(found)
+}
+
+// local gives a binding that this function can use.
+func (g *generator) local(found binding) binding {
+	if found.global == nil {
 		return found
 	}
-	for outer := g.current.outer; outer != nil; outer = outer.outer {
-		found, ok := outer.find(name)
-		if !ok {
-			continue
-		}
-		if found.function != nil {
-			return found
-		}
-		if constant, ok := g.globals[found.register]; ok && outer.outer == nil {
-			constant.used = true
-			register := g.newRegister("", constant.Type)
-			g.emit("gload", Register(register), Global(constant.Name))
-			return binding{register: register, symbol: found.symbol}
-		}
-		g.unsupported(fmt.Sprintf("a function that uses the outer variable '%s'", name))
-	}
-	g.unsupported(fmt.Sprintf("the name '%s'", name))
-	return binding{}
+	found.global.used = true
+	register := g.newRegister("", found.global.Type)
+	g.emit("gload", Register(register), Global(found.global.Name))
+	return binding{register: register, symbol: found.symbol}
 }
+
+// findFrom resolves a name as seen from a function. If that is a variable of
+// another function, every function on the way captures it.
+func (g *generator) findFrom(b *body, name string) (binding, bool) {
+	if found, ok := b.find(name); ok {
+		return found, true
+	}
+	if b.outer == nil {
+		return binding{}, false
+	}
+	found, ok := g.findFrom(b.outer, name)
+	if !ok || found.global != nil || found.function != nil && !found.captures {
+		return found, ok
+	}
+	if b.outer.outer == nil {
+		if found.global = g.globals[found.register]; found.global != nil {
+			return found, true
+		}
+	}
+	if found.captures {
+		found = b.outer.itself(name, found)
+	}
+	register := b.capture(name, b.outer.types[found.register], Register(found.register))
+	found = binding{register: register, symbol: found.symbol}
+	b.scopes[0][name] = found
+	return found, true
+}
+
+// capture adds a capture to the function and returns its register.
+func (b *body) capture(name string, typ Type, value Operand) string {
+	register := unique(b.registerNames, name)
+	b.function.Captures = append(b.function.Captures, Variable{Name: register, Type: typ})
+	b.types[register] = typ
+	b.captured = append(b.captured, value)
+	return register
+}
+
+// itself makes sure that a function with captures has its own value in a
+// register.
+func (b *body) itself(name string, found binding) binding {
+	if found.register == "" {
+		found.register = b.capture(name, found.function.Type(), "self")
+		b.scopes[0][name] = found
+	}
+	return found
+}
+
+// direct returns the function a name stands for, if a call can name it.
+func (g *generator) direct(name string) *Function {
+	for b := g.current; b != nil; b = b.outer {
+		if found, ok := b.find(name); ok {
+			if found.captures && b != g.current {
+				return nil
+			}
+			return found.function
+		}
+	}
+	return nil
+}
+
+// variable reads what a name stands for.
+func (g *generator) variable(name string, target func(Type) string) string {
+	found := g.lookup(name)
+	if found.captures {
+		return g.current.itself(name, found).register
+	}
+	return g.contents(found, target)
+}
+
+// contents reads a binding that isn't a function with captures.
+func (g *generator) contents(found binding, target func(Type) string) string {
+	if found.function != nil {
+		return g.closure(found.function, nil, target)
+	}
+	switch typ := g.typeIn(found.register).(type) {
+	case Cell:
+		register := target(typ.Value)
+		g.emit("cellget", Register(register), Register(found.register))
+		return register
+	case Active:
+		register := target(typ.Value)
+		g.emit("aget", Register(register), Register(found.register))
+		return register
+	}
+	return found.register
+}
+
+// closure creates a function value.
+func (g *generator) closure(function *Function, captured []Operand, target func(Type) string) string {
+	register := target(function.Type())
+	g.emit("closure", Register(register), Capturing(Global(function.Name), captured))
+	return register
+}
+
+// temporary is a target that is always a new register.
+func (g *generator) temporary(typ Type) string { return g.newRegister("", typ) }
 
 // --- types ---
 
-func (g *generator) typeOf(node ast.Node) Type {
+// symbolOf returns what the analyzer says about a node. A reactive variable
+// counts as its value.
+func (g *generator) symbolOf(node ast.Node) (symbol.Symbol, bool) {
 	found, ok := g.analyzer.GetSymbol(node)
+	if active, isActive := found.(*symbol.ActiveSymbol); isActive {
+		return active.Underlying, ok
+	}
+	return found, ok
+}
+
+func (g *generator) typeOf(node ast.Node) Type {
+	found, ok := g.symbolOf(node)
 	if !ok {
 		g.unsupported(fmt.Sprintf("the expression '%s'", node.String()))
 	}
@@ -426,16 +526,21 @@ func (g *generator) typeFor(s symbol.Symbol) Type {
 	switch s := s.(type) {
 	case nil:
 		return Nothing
-	case *symbol.NullSymbol:
+	case *symbol.NullSymbol, *symbol.GenericSymbol:
+		// Generic functions and structs work with values of any type. What
+		// comes out of them is checked where its type is known.
 		return Any
+	case *symbol.ActiveSymbol:
+		return g.typeFor(s.Underlying)
 	case *symbol.NullableSymbol:
 		return OrNil(g.typeFor(s.Underlying))
 	case *symbol.ArraySymbol:
 		return Array{g.typeFor(s.ElementSymbol())}
 	case *symbol.MapSymbol:
 		key := g.typeFor(s.Key)
-		if key != Number && key != String && key != Any {
-			g.unsupported("structs as map keys")
+		if _, ok := key.(Named); ok {
+			// The struct's key function gives the actual key.
+			key = String
 		}
 		return Map{key, g.typeFor(s.Value)}
 	case *symbol.EnumSymbol:
@@ -443,18 +548,25 @@ func (g *generator) typeFor(s symbol.Symbol) Type {
 	case *symbol.ConstraintSymbol:
 		return g.typeFor(s.BaseType)
 	case *symbol.StructInstanceSymbol:
-		return g.named(s.Def.Name, s)
+		return g.typeFor(s.Def)
 	case *symbol.StructDefSymbol:
 		if s.Name == "Nothing" {
 			return Nothing
 		}
-		return g.named(s.Name, s)
+		for s.Generic != nil {
+			s = s.Generic
+		}
+		return g.named(s.Name, s.FilePath, s)
 	case *symbol.UnionSymbol:
-		return g.named(s.Name, s)
+		return g.named(s.Name, s.FilePath, s)
 	case *symbol.BasicSymbol:
 		return g.basicType(s.Type(), s)
 	case *symbol.FunctionSymbol:
-		g.unsupported("functions as values")
+		parameters := make([]Type, len(s.ParamTypes()))
+		for i, parameter := range s.ParamTypes() {
+			parameters[i] = g.typeFor(parameter)
+		}
+		return NewCallable(parameters, g.typeFor(s.ReturnType()))
 	case *symbol.AsyncSymbol:
 		g.unsupported("async")
 	}
@@ -481,69 +593,73 @@ func (g *generator) basicType(typ environment.ObjectType, s symbol.Symbol) Type 
 	return nil
 }
 
-// named returns a struct or a union this program declares.
-func (g *generator) named(name string, s symbol.Symbol) Type {
-	typ := Named(g.moduleName + "." + name)
-	_, isStruct := g.structs[typ]
-	_, isUnion := g.unions[typ]
-	if !isStruct && !isUnion {
-		g.unsupported(fmt.Sprintf("values of type %s", s.String()))
+// named returns a struct or a union that this program declares.
+func (g *generator) named(name, path string, s symbol.Symbol) Type {
+	if u, ok := g.units[path]; ok {
+		typ := Named(u.moduleName + "." + name)
+		_, isStruct := g.structs[typ]
+		_, isUnion := g.unions[typ]
+		if isStruct || isUnion {
+			return typ
+		}
 	}
-	return typ
+	g.unsupported(fmt.Sprintf("values of type %s", s.String()))
+	return nil
 }
 
 // declareTypes declares every struct and union, before anything refers to one.
-func (g *generator) declareTypes(program *ast.Program) {
-	name := func(identifier *ast.Identifier) Named {
-		return Named(g.moduleName + "." + identifier.Value)
-	}
-	for _, statement := range program.Statements {
-		switch s := statement.(type) {
-		case *ast.TypeAliasStatement:
-			if s.StructDefinition != nil {
-				g.structs[name(s.Name)] = map[string]Type{}
-			}
-		case *ast.UnionStatement:
-			for _, variant := range s.Variants {
-				definition, _ := g.analyzer.GetSymbol(variant)
-				g.at(variant.Token.Line)
-				structure, ok := definition.(*symbol.StructDefSymbol)
-				if !ok {
-					g.unsupported(fmt.Sprintf("the variant '%s'", variant.Value))
+func (g *generator) declareTypes(files []*unit) {
+	each := func(declare func(name Named, statement ast.Statement)) {
+		for _, file := range files {
+			g.unit = file
+			for _, statement := range file.program.Statements {
+				switch s := statement.(type) {
+				case *ast.TypeAliasStatement:
+					if s.StructDefinition != nil {
+						g.at(s.Token.Line)
+						declare(Named(g.moduleName+"."+s.Name.Value), s)
+					}
+				case *ast.UnionStatement:
+					g.at(s.Token.Line)
+					declare(Named(g.moduleName+"."+s.Name.Value), s)
 				}
-				// An alias can name a struct too.
-				g.unions[name(s.Name)] = append(g.unions[name(s.Name)], Named(g.moduleName+"."+structure.Name))
 			}
 		}
 	}
-	for _, statement := range program.Statements {
-		switch s := statement.(type) {
-		case *ast.TypeAliasStatement:
-			if s.StructDefinition == nil {
-				continue
-			}
-			g.at(s.Token.Line)
-			if len(s.TypeParameters) > 0 {
-				g.unsupported("generic structs")
-			}
-			found, _ := g.analyzer.GetGlobalType(s.Name.Value)
-			definition, ok := found.(*symbol.StructDefSymbol)
+	each(func(name Named, statement ast.Statement) {
+		if _, ok := statement.(*ast.UnionStatement); ok {
+			g.unions[name] = nil
+		} else {
+			g.structs[name] = map[string]Type{}
+		}
+	})
+	each(func(name Named, statement ast.Statement) {
+		union, ok := statement.(*ast.UnionStatement)
+		if !ok {
+			return
+		}
+		for _, variant := range union.Variants {
+			g.at(variant.Token.Line)
+			// An alias can name a struct too.
+			structure, ok := g.typeOf(variant).(Named)
 			if !ok {
-				g.unsupported(fmt.Sprintf("the struct '%s'", s.Name.Value))
+				g.unsupported(fmt.Sprintf("the variant '%s'", variant.Value))
 			}
-			declaration := TypeDeclaration{Name: name(s.Name)}
+			g.unions[name] = append(g.unions[name], structure)
+		}
+	})
+	each(func(name Named, statement ast.Statement) {
+		declaration := TypeDeclaration{Name: name, Variants: g.unions[name]}
+		if s, ok := statement.(*ast.TypeAliasStatement); ok {
 			for _, field := range s.StructDefinition.Fields {
 				g.at(field.Name.Token.Line)
-				typ := g.typeFor(definition.Fields[field.Name.Value].Type)
-				g.structs[declaration.Name][field.Name.Value] = typ
+				typ := g.typeOf(field.Name)
+				g.structs[name][field.Name.Value] = typ
 				declaration.Fields = append(declaration.Fields, Variable{Name: field.Name.Value, Type: typ})
 			}
-			g.module.Types = append(g.module.Types, declaration)
-		case *ast.UnionStatement:
-			declaration := TypeDeclaration{Name: name(s.Name), Variants: g.unions[name(s.Name)]}
-			g.module.Types = append(g.module.Types, declaration)
 		}
-	}
+		g.module.Types = append(g.module.Types, declaration)
+	})
 }
 
 // assignable tells whether every value of type given also has type wanted. The
@@ -562,6 +678,14 @@ func (g *generator) assignable(given, wanted Type) bool {
 	case Map:
 		to, ok := wanted.(Map)
 		return ok && g.assignable(from.Key, to.Key) && g.assignable(from.Value, to.Value)
+	case Callable:
+		to, ok := wanted.(Callable)
+		if !ok {
+			return false
+		}
+		accepted, given := from.Parameters(), to.Parameters()
+		return slices.EqualFunc(given, accepted, g.assignable) &&
+			(to.Result == Nothing || g.assignable(from.Result, to.Result))
 	case Named:
 		if to, ok := wanted.(Named); ok {
 			return slices.Contains(g.unions[to], from)
@@ -579,18 +703,117 @@ func (g *generator) ensure(register string, wanted Type) string {
 	if g.assignable(g.typeIn(register), wanted) {
 		return register
 	}
-	checked := g.newRegister("", wanted)
-	g.emit("check", Register(checked), Register(register), Operand(wanted.String()))
-	return checked
+	converted := g.newRegister("", wanted)
+	g.store(converted, register)
+	return converted
 }
 
 // store puts a register's value in another.
 func (g *generator) store(destination, source string) {
-	if g.assignable(g.typeIn(source), g.typeIn(destination)) {
+	given, wanted := g.typeIn(source), g.typeIn(destination)
+	if g.assignable(given, wanted) {
 		g.emit("copy", Register(destination), Register(source))
 		return
 	}
-	g.emit("check", Register(destination), Register(source), Operand(g.typeIn(destination).String()))
+	from, isFunction := NotNil(given).(Callable)
+	if to, ok := NotNil(wanted).(Callable); ok && isFunction {
+		if len(from.Parameters()) == len(to.Parameters()) {
+			g.adapt(destination, source, from, to)
+			return
+		}
+	} else if g.holdsOtherFunctions(given, wanted) {
+		g.unsupported(fmt.Sprintf("using a %s as a %s", given, wanted))
+	}
+	g.emit("check", Register(destination), Register(source), Operand(wanted.String()))
+}
+
+// holdsOtherFunctions tells whether the values inside of one type are
+// functions that would have to be adapted to be inside of the other.
+func (g *generator) holdsOtherFunctions(given, wanted Type) bool {
+	switch from := NotNil(given).(type) {
+	case Array:
+		to, ok := NotNil(wanted).(Array)
+		return ok && g.holdsOtherFunctions(from.Item, to.Item)
+	case Map:
+		to, ok := NotNil(wanted).(Map)
+		return ok && g.holdsOtherFunctions(from.Value, to.Value)
+	case Callable:
+		to, ok := NotNil(wanted).(Callable)
+		return ok && !g.assignable(from, to)
+	}
+	return false
+}
+
+// adapt wraps a function whose type mentions Any where the wanted one has the
+// actual type, or the other way around. That happens when it goes into a
+// generic function or struct, or comes out of one.
+func (g *generator) adapt(destination, source string, from, to Callable) {
+	ifNil, end := g.newLabel("nil"), g.newLabel("end")
+	if g.typeIn(source) != from {
+		if g.typeIn(destination) != to {
+			g.emit("brnil", Register(source), Target(string(ifNil)))
+		}
+		source = g.ensure(source, from)
+	}
+	function := &Function{Name: g.functionName("adapted"), Result: to.Result}
+	g.module.Functions = append(g.module.Functions, function)
+	g.enter(function, nil)
+	g.current.hidden = true
+	callee := g.current.capture("f", from, Register(source))
+	arguments := make([]string, len(from.Parameters()))
+	for i, typ := range to.Parameters() {
+		parameter := g.parameter(fmt.Sprintf("a%d", i+1), typ)
+		arguments[i] = g.ensure(parameter, from.Parameters()[i])
+	}
+	operand := Call("%"+callee, arguments)
+	if to.Result == Nothing {
+		result := Discard
+		if from.Result != Nothing {
+			result = Register(g.newRegister("", from.Result))
+		}
+		g.emit("callv", result, operand)
+	} else {
+		result := g.newRegister("", from.Result)
+		g.emit("callv", Register(result), operand)
+		g.emit("ret", Register(g.ensure(result, to.Result)))
+	}
+	captured := g.current.captured
+	g.leave()
+	g.emit("closure", Register(destination), Capturing(Global(function.Name), captured))
+	g.orNil(destination, ifNil, end)
+}
+
+// concrete gives the result of an expression the type the analyzer knows it
+// has, after it came out of something generic.
+func (g *generator) concrete(n ast.Expression, register string) string {
+	if register == "" || !mentionsAny(g.typeIn(register)) {
+		return register
+	}
+	found, ok := g.symbolOf(n)
+	if !ok {
+		return register
+	}
+	typ := g.typeFor(found)
+	if typ == Nothing {
+		return register
+	}
+	return g.ensure(register, typ)
+}
+
+func mentionsAny(typ Type) bool {
+	switch t := typ.(type) {
+	case Basic:
+		return t == Any
+	case Nullable:
+		return mentionsAny(t.Value)
+	case Array:
+		return mentionsAny(t.Item)
+	case Map:
+		return mentionsAny(t.Key) || mentionsAny(t.Value)
+	case Callable:
+		return mentionsAny(t.Result) || slices.ContainsFunc(t.Parameters(), mentionsAny)
+	}
+	return false
 }
 
 // --- statements ---
@@ -610,27 +833,19 @@ func (g *generator) block(block *ast.BlockStatement) {
 
 func (g *generator) statement(statement ast.Statement) {
 	switch s := statement.(type) {
-	case *ast.ImportStatement:
-		g.at(s.Token.Line)
-		if _, _, builtin := symbol.GetStandardModule(s.Path); !builtin {
-			g.unsupported(fmt.Sprintf("importing '%s'", s.Path))
-		}
 	case *ast.LetStatement:
 		g.at(s.Token.Line)
 		if s.IsActive {
-			g.unsupported("active variables")
+			g.declareActive(s.Name, s.Value)
+			return
 		}
-		g.declare(s.Name, s.Value, false)
+		g.declare(s.Name, s.Value)
 	case *ast.ConstStatement:
 		g.at(s.Token.Line)
-		g.declare(s.Name, s.Value, true)
+		g.declare(s.Name, s.Value)
 	case *ast.AssignStatement:
 		g.at(s.Token.Line)
-		variable := g.lookup(s.Name.Value)
-		if variable.function != nil {
-			g.unsupported("functions as values")
-		}
-		g.assign(variable, s.Value)
+		g.assign(g.lookup(s.Name.Value), s.Value)
 	case *ast.ReturnStatement:
 		g.at(s.Token.Line)
 		g.returnValue(s.ReturnValue)
@@ -643,8 +858,8 @@ func (g *generator) statement(statement ast.Statement) {
 			return
 		}
 		g.evaluate(s.Expression, "")
-	case *ast.TypeAliasStatement, *ast.UnionStatement, *ast.EnumStatement:
-		// declareTypes has declared the first two, and enums disappear.
+	case *ast.TypeAliasStatement, *ast.UnionStatement, *ast.EnumStatement, *ast.ImportStatement:
+		// declareTypes and importAll have done their part, and enums disappear.
 	case *ast.TypeConstraintStatement:
 		g.at(s.Token.Line)
 		g.constraint(s)
@@ -663,16 +878,20 @@ func (g *generator) statement(statement ast.Statement) {
 	}
 }
 
-func (g *generator) declare(identifier *ast.Identifier, value ast.Expression, constant bool) {
-	name := identifier.Value
-	if literal, ok := value.(*ast.FunctionLiteral); ok {
-		if g.reassigned[name] {
-			g.unsupported(fmt.Sprintf("the function variable '%s', which is reassigned", name))
+func (g *generator) declare(identifier *ast.Identifier, value ast.Expression) {
+	name, variable := identifier.Value, g.declared[identifier]
+	literal, isLiteral := value.(*ast.FunctionLiteral)
+	if isLiteral && variable.isFunction() {
+		if !variable.literal.hasCaptures() {
+			g.function(name, literal, true)
+			return
 		}
-		g.bind(name, binding{function: g.function(name, literal, true)})
+		function, captured := g.function(name, literal, true)
+		register := g.closure(function, captured, func(typ Type) string { return g.newRegister(name, typ) })
+		g.bind(name, binding{register: register, symbol: function.source})
 		return
 	}
-	declared, ok := g.analyzer.GetSymbol(identifier)
+	declared, ok := g.symbolOf(identifier)
 	if !ok {
 		g.unsupported(fmt.Sprintf("the variable '%s'", name))
 	}
@@ -680,91 +899,264 @@ func (g *generator) declare(identifier *ast.Identifier, value ast.Expression, co
 	if typ == Nothing {
 		g.unsupported("a variable without a value")
 	}
+	if variable.needsCell() {
+		if !isLiteral {
+			initial := g.evaluateAs(value, declared, "")
+			register := g.newRegister(name, Cell{typ})
+			g.emit("cell", Register(register), Register(initial))
+			g.bind(name, binding{register: register, symbol: declared})
+			return
+		}
+		// The function may use the variable, so that comes first.
+		register := g.newRegister(name, Cell{typ})
+		g.emit("cell", Register(register))
+		g.bind(name, binding{register: register, symbol: declared})
+		g.emit("cellset", Register(register), Register(g.evaluateAs(value, declared, "")))
+		return
+	}
 	register := g.newRegister(name, typ)
+	if isLiteral {
+		g.bindGlobal(name, register, declared)
+	}
 	g.evaluateAs(value, declared, register)
+	g.bindGlobal(name, register, declared)
+	g.sync(register)
+}
+
+// bindGlobal binds a variable. At the top level, functions can read it too.
+func (g *generator) bindGlobal(name, register string, declared symbol.Symbol) {
 	g.bind(name, binding{register: register, symbol: declared})
-	if constant && g.current.outer == nil && len(g.current.scopes) == 1 {
-		constant := &global{Variable: Variable{Name: g.moduleName + "." + register, Type: typ}}
-		g.globals[register] = constant
-		g.emit("gstore", Global(constant.Name), Register(register))
+	if g.current.outer == nil && len(g.current.scopes) == 1 && g.globals[register] == nil {
+		g.globals[register] = &global{Variable: Variable{
+			Name: unique(g.names, g.moduleName+"."+name), Type: g.typeIn(register),
+		}}
 	}
 }
 
-// function generates a function. With bound, its body can call it by name.
-func (g *generator) function(name string, literal *ast.FunctionLiteral, bound bool) *Function {
-	if literal.IsMemo {
-		g.unsupported("memo functions")
+// sync stores a top-level variable for the functions that read it, after
+// something changed it.
+func (g *generator) sync(register string) {
+	if g.current.outer != nil {
+		return
 	}
-	if len(literal.TypeParameters) > 0 {
-		g.unsupported("generic functions")
+	if global, ok := g.globals[register]; ok {
+		g.emit("gstore", Global(global.Name), Register(register))
 	}
-	found, _ := g.analyzer.GetSymbol(literal)
-	signature, ok := found.(*symbol.FunctionSymbol)
-	if !ok {
-		g.unsupported(fmt.Sprintf("the function '%s'", name))
+}
+
+func (g *generator) declareActive(identifier *ast.Identifier, value ast.Expression) {
+	declared, _ := g.symbolOf(identifier)
+	typ := g.typeFor(declared)
+	call, sources := reactiveCall(value)
+	var register string
+	if call == nil {
+		initial := g.evaluateAs(value, declared, "")
+		register = g.newRegister(identifier.Value, Active{typ})
+		g.emit("active", Register(register), Register(initial))
+	} else {
+		variables := make([]string, len(sources))
+		operands := make([]Operand, len(sources))
+		for i, source := range sources {
+			variables[i] = g.lookup(source.Right.(*ast.Identifier).Value).register
+			operands[i] = Register(variables[i])
+		}
+		function := g.reaction(identifier.Value, call, sources, variables, declared)
+		register = g.newRegister(identifier.Value, Active{typ})
+		g.emit("react", Register(register), Capturing(Register(function), operands))
 	}
+	g.bindGlobal(identifier.Value, register, declared)
+	g.sync(register)
+}
+
+// reaction returns a register with the function that computes a derived
+// variable from its sources.
+func (g *generator) reaction(name string, call *ast.CallExpression, sources []*ast.PrefixExpression, variables []string, declared symbol.Symbol) string {
+	callee, arguments := g.resolve(call)
+	if callee != nil && len(callee.Captures) == 0 && g.isPlainReaction(callee, arguments, call, declared) {
+		return g.closure(callee, nil, g.temporary)
+	}
+	// Some arguments are computed again each time, or need a conversion.
+	function := &Function{Name: g.functionName(name), Result: g.typeFor(declared)}
+	g.module.Functions = append(g.module.Functions, function)
+	types := make([]Type, len(sources))
+	for i, variable := range variables {
+		types[i] = g.typeIn(variable).(Active).Value
+	}
+	g.enter(function, declared)
+	for i, source := range sources {
+		g.replaced[source] = g.parameter(source.Right.(*ast.Identifier).Value, types[i])
+	}
+	g.returnValue(call)
+	for _, source := range sources {
+		delete(g.replaced, source)
+	}
+	captured := g.current.captured
+	g.leave()
+	return g.closure(function, captured, g.temporary)
+}
+
+// isPlainReaction tells whether the callee can compute the variable on its
+// own: it gets all of its arguments from other variables, as they are.
+func (g *generator) isPlainReaction(callee *Function, arguments []ast.Expression, call *ast.CallExpression, declared symbol.Symbol) bool {
+	for i, argument := range arguments {
+		prefix, ok := argument.(*ast.PrefixExpression)
+		if !ok || prefix.Operator != "react" {
+			return false
+		}
+		given, _ := g.symbolOf(prefix)
+		wanted := callee.source.ParamTypes()[i]
+		if !g.assignable(g.typeFor(given), callee.Parameters[i].Type) || g.unchecked(given, wanted) != nil {
+			return false
+		}
+	}
+	result, _ := g.symbolOf(call)
+	return g.assignable(callee.Result, g.typeFor(declared)) && g.unchecked(result, declared) == nil
+}
+
+// functionName returns a new name for a function made here. Without a name of
+// its own, it gets a number.
+func (g *generator) functionName(name string) string {
 	prefix := g.moduleName
 	if g.current.outer != nil {
 		prefix = g.current.function.Name
 	}
+	if name != "" {
+		return unique(g.names, prefix+"."+name)
+	}
+	for {
+		g.names[prefix+".fn"]++
+		name := fmt.Sprintf("%s.fn%d", prefix, g.names[prefix+".fn"])
+		if g.names[name] == 0 {
+			return unique(g.names, name)
+		}
+	}
+}
+
+// parameter adds a parameter to the current function.
+func (g *generator) parameter(name string, typ Type) string {
+	register := unique(g.current.registerNames, name)
+	g.current.function.Parameters = append(g.current.function.Parameters, Variable{Name: register, Type: typ})
+	g.current.types[register] = typ
+	return register
+}
+
+// function generates a function, and returns what its captures are filled
+// with. With bound, its body can call it by name.
+func (g *generator) function(name string, literal *ast.FunctionLiteral, bound bool) (*Function, []Operand) {
+	found, _ := g.symbolOf(literal)
+	signature, ok := found.(*symbol.FunctionSymbol)
+	if !ok {
+		g.unsupported(fmt.Sprintf("the function '%s'", name))
+	}
 	function := &Function{
-		Name:   unique(g.names, prefix+"."+name),
+		Name:   g.functionName(name),
+		IsMemo: literal.IsMemo,
 		Result: g.typeFor(signature.ReturnType()),
 		source: signature,
 	}
 	g.module.Functions = append(g.module.Functions, function)
-	if bound {
+	hasCaptures := g.functions[literal].hasCaptures()
+	if bound && !hasCaptures {
 		g.bind(name, binding{function: function})
 	}
 	g.enter(function, signature.ReturnType())
+	parameters := map[string]binding{}
 	for i, parameter := range literal.Parameters {
-		typ := g.typeFor(signature.ParamTypes()[i])
-		register := unique(g.current.registerNames, parameter.Name)
-		function.Parameters = append(function.Parameters, Variable{Name: register, Type: typ})
-		g.current.types[register] = typ
-		g.bind(parameter.Name, binding{register: register, symbol: signature.ParamTypes()[i]})
+		wanted := signature.ParamTypes()[i]
+		register := g.parameter(parameter.Name, g.typeFor(wanted))
+		parameters[parameter.Name] = binding{register: register, symbol: wanted}
+	}
+	if bound && hasCaptures {
+		// The parameters are complete, so its type is known.
+		g.bind(name, binding{function: function, captures: true})
+	}
+	for name, parameter := range parameters {
+		g.bind(name, parameter)
 	}
 	g.statements(literal.Body.Statements)
+	captured := g.current.captured
 	g.leave()
-	return function
+	return function, captured
 }
 
-// constraint generates the function that checks a constrained type.
+// constraintKey identifies a constrained type by where its predicate is.
+func (g *generator) constraintKey(file *unit, predicate ast.Expression) string {
+	token := ast.StartToken(predicate)
+	return fmt.Sprintf("%s:%d:%d", file.moduleName, token.Line, token.Column)
+}
+
+// constraint finds or generates the function that checks a constrained type.
 func (g *generator) constraint(s *ast.TypeConstraintStatement) {
+	key := g.constraintKey(g.unit, s.Predicate)
 	switch predicate := s.Predicate.(type) {
 	case *ast.FunctionLiteral:
-		g.predicates[s.Name.Value] = g.function(s.Name.Value, predicate, false)
+		g.predicates[key], _ = g.function(s.Name.Value, predicate, false)
 		return
 	case *ast.Identifier:
-		if function, ok := g.known(predicate.Value); ok {
-			g.predicates[s.Name.Value] = function
+		if function := g.direct(predicate.Value); function != nil {
+			g.predicates[key] = function
 			return
 		}
 	}
-	g.unsupported("a constraint that isn't a function")
+	// The predicate is a value, so a function of its own calls that.
+	name := s.Name.Value
+	register := g.newRegister(name, NewCallable([]Type{g.typeOf(s.BaseType)}, Boolean))
+	g.store(register, g.value(s.Predicate))
+	g.bindGlobal(name, register, nil)
+	g.sync(register)
+	function := &Function{Name: g.functionName(name), Result: Boolean}
+	g.module.Functions = append(g.module.Functions, function)
+	g.enter(function, nil)
+	value := g.parameter("value", g.typeOf(s.BaseType))
+	accepted := g.newRegister("", Boolean)
+	g.emit("callv", Register(accepted), Call("%"+g.lookup(name).register, []string{value}))
+	g.emit("ret", Register(accepted))
+	g.leave()
+	g.predicates[key] = function
 }
 
 func (g *generator) assign(variable binding, value ast.Expression) {
+	switch g.typeIn(variable.register).(type) {
+	case Cell:
+		g.emit("cellset", Register(variable.register), Register(g.evaluateAs(value, variable.symbol, "")))
+		return
+	case Active:
+		g.emit("aset", Register(variable.register), Register(g.evaluateAs(value, variable.symbol, "")))
+		return
+	}
 	// and/or set their destination before they are done reading, and the
 	// value may read the variable.
 	if infix, ok := value.(*ast.InfixExpression); ok && isShortCircuit(infix.Operator) {
 		g.store(variable.register, g.evaluateAs(value, variable.symbol, ""))
-		return
+	} else {
+		g.evaluateAs(value, variable.symbol, variable.register)
 	}
-	g.evaluateAs(value, variable.symbol, variable.register)
+	g.sync(variable.register)
+}
+
+// place is a part of a value: a register, and the steps from there to it.
+type place struct {
+	root  string
+	steps []string
+	typ   Type
+	// after is what a write still has to do, last first.
+	after []func()
 }
 
 // write compiles an assignment to a field or an element. The target is the
 // whole left side, and container what it is a part of.
 func (g *generator) write(target, container ast.Expression, value ast.Expression) {
 	end := g.newLabel("end")
-	root, steps, typ := g.path(target, end)
-	wanted, ok := g.analyzer.GetSymbol(container)
+	p := g.path(target, end, true)
+	wanted, ok := g.symbolOf(container)
 	if !ok {
 		g.unsupported(fmt.Sprintf("writing to '%s'", target.String()))
 	}
-	register := g.ensure(g.evaluateAs(value, partOf(wanted, target), ""), typ)
-	g.emit("set", Path(root, steps), Register(register))
+	register := g.ensure(g.evaluateAs(value, partOf(wanted, target), ""), p.typ)
+	g.emit("set", Path(p.root, p.steps), Register(register))
+	for i := len(p.after) - 1; i >= 0; i-- {
+		p.after[i]()
+	}
 	g.place(end)
 }
 
@@ -789,10 +1181,9 @@ func partOf(container symbol.Symbol, target ast.Expression) symbol.Symbol {
 	return symbol.AnySymbol()
 }
 
-// path compiles everything a read or a write goes through. It returns the
-// register the path starts at, its steps, and the type they lead to. A nil
-// before a ?. jumps to the label.
-func (g *generator) path(target ast.Expression, ifNil Label) (string, []string, Type) {
+// path compiles everything a read or a write goes through. A nil before a ?.
+// jumps to the label.
+func (g *generator) path(target ast.Expression, ifNil Label, writing bool) place {
 	var container ast.Expression
 	switch n := target.(type) {
 	case *ast.IndexExpression:
@@ -800,42 +1191,104 @@ func (g *generator) path(target ast.Expression, ifNil Label) (string, []string, 
 	case *ast.PropertyExpression:
 		container = n.Object
 	}
-	var root string
-	var steps []string
-	var typ Type
+	var p place
 	if _, done := g.replaced[container]; !done && g.isPath(container) {
-		root, steps, typ = g.path(container, ifNil)
+		p = g.path(container, ifNil, writing)
 	} else {
-		root = g.value(container)
-		typ = g.typeIn(root)
+		p = g.root(container, writing)
+	}
+	if NotNil(p.typ) == Any {
+		p = g.inside(p, g.typeOf(container), writing)
 	}
 	if n, ok := target.(*ast.PropertyExpression); ok {
-		if _, nullable := typ.(Nullable); n.Safe && nullable {
-			register := root
-			if len(steps) > 0 {
-				register = g.newRegister("", typ)
-				g.emit("get", Register(register), Path(root, steps))
-			}
-			g.emit("brnil", Register(register), Target(string(ifNil)))
+		if _, nullable := p.typ.(Nullable); n.Safe && nullable {
+			g.emit("brnil", Register(g.get(p)), Target(string(ifNil)))
 		}
-		owner, _ := NotNil(typ).(Named)
+		owner, _ := NotNil(p.typ).(Named)
 		field, ok := g.structs[owner][n.Property.Value]
 		if !ok {
 			g.unsupported(fmt.Sprintf("'%s'", target.String()))
 		}
-		return root, append(steps, "."+n.Property.Value), field
+		p.steps, p.typ = append(p.steps, "."+n.Property.Value), field
+		return p
 	}
 	index := g.value(target.(*ast.IndexExpression).Index)
-	var item, key Type
-	switch container := NotNil(typ).(type) {
+	switch container := NotNil(p.typ).(type) {
 	case Array:
-		key, item = Number, container.Item
+		index, p.typ = g.ensure(index, Number), container.Item
 	case Map:
-		key, item = container.Key, container.Value
+		index, p.typ = g.key(index, container.Key), container.Value
 	default:
-		g.unsupported(fmt.Sprintf("an element of a value of type %s", typ))
+		g.unsupported(fmt.Sprintf("an element of a value of type %s", p.typ))
 	}
-	return root, append(steps, "[%"+g.ensure(index, key)+"]"), item
+	p.steps = append(p.steps, "[%"+index+"]")
+	return p
+}
+
+// root starts a path at a value that isn't a part of another.
+func (g *generator) root(n ast.Expression, writing bool) place {
+	name, ok := n.(*ast.Identifier)
+	if _, done := g.replaced[n]; done || !ok || !writing {
+		register := g.value(n)
+		return place{root: register, typ: g.typeIn(register)}
+	}
+	variable := g.lookup(name.Value).register
+	switch typ := g.typeIn(variable).(type) {
+	case Cell:
+		return place{root: variable, typ: typ.Value}
+	case Active:
+		register := g.newRegister("", typ.Value)
+		g.emit("aget", Register(register), Register(variable))
+		return place{root: register, typ: typ.Value, after: []func(){func() {
+			g.emit("aset", Register(variable), Register(register))
+		}}}
+	}
+	return place{root: variable, typ: g.typeIn(variable), after: []func(){func() { g.sync(variable) }}}
+}
+
+// inside continues a path in a value whose type a generic struct doesn't
+// know. A write changes a copy, and then puts that back.
+func (g *generator) inside(p place, typ Type, writing bool) place {
+	register := g.ensure(g.get(p), typ)
+	next := place{root: register, typ: typ}
+	if writing && len(p.steps) > 0 {
+		next.after = append(p.after, func() {
+			g.emit("set", Path(p.root, p.steps), Register(register))
+		})
+	}
+	return next
+}
+
+// get returns a register with the value of a place.
+func (g *generator) get(p place) string {
+	if len(p.steps) == 0 && g.typeIn(p.root) == p.typ {
+		return p.root
+	}
+	register := g.newRegister("", p.typ)
+	if len(p.steps) == 0 {
+		g.emit("cellget", Register(register), Register(p.root))
+	} else {
+		g.emit("get", Register(register), Path(p.root, p.steps))
+	}
+	return register
+}
+
+// key turns a value into the key a map knows it by. For a struct, that is what
+// its key function returns.
+func (g *generator) key(register string, typ Type) string {
+	structure, ok := g.typeIn(register).(Named)
+	if !ok {
+		return g.ensure(register, typ)
+	}
+	function, ok := g.structs[structure]["key"].(Callable)
+	if !ok {
+		g.unsupported(fmt.Sprintf("a map key of type %s", structure))
+	}
+	callee := g.newRegister("", function)
+	g.emit("get", Register(callee), Path(register, []string{".key"}))
+	key := g.newRegister("", function.Result)
+	g.emit("callv", Register(key), Call("%"+callee, nil))
+	return g.ensure(key, typ)
 }
 
 // isPath tells whether an expression reads a part of another value.
@@ -844,7 +1297,7 @@ func (g *generator) isPath(n ast.Expression) bool {
 	case *ast.IndexExpression:
 		return true
 	case *ast.PropertyExpression:
-		found, _ := g.analyzer.GetSymbol(n.Object)
+		found, _ := g.symbolOf(n.Object)
 		switch found.(type) {
 		case *symbol.EnumSymbol, *symbol.ModuleSymbol:
 			return false
@@ -859,14 +1312,13 @@ func (g *generator) returnValue(value ast.Expression) {
 		g.returnNothing()
 		return
 	}
-	if call, ok := value.(*ast.CallExpression); ok {
-		if name, ok := call.Function.(*ast.Identifier); ok {
-			// Only calls to itself: replacing the frame loses it from the
-			// calls an error lists, which matters less between equal ones.
-			if callee, ok := g.known(name.Value); ok && callee == g.current.function {
-				g.emit("tailcall", Call("@"+callee.Name, g.arguments(call, callee.source.ParamTypes())))
-				return
-			}
+	// Only calls to itself: replacing the frame loses it from the calls an
+	// error lists, which matters less between equal ones. The results of a
+	// memo function have to be kept for each call.
+	if call, ok := value.(*ast.CallExpression); ok && !g.current.function.IsMemo {
+		if callee, arguments := g.resolve(call); callee == g.current.function {
+			g.emit("tailcall", Call("@"+callee.Name, g.arguments(arguments, callee.source, callee.Type())))
+			return
 		}
 	}
 	register := g.evaluateAs(value, g.current.result, "")
@@ -880,16 +1332,6 @@ func (g *generator) returnValue(value ast.Expression) {
 // returnNothing ends the function without a value. A script may do that even
 // if it returns one on other paths; it then has no result.
 func (g *generator) returnNothing() { g.emit("ret") }
-
-// known returns the function a name is bound to, if it is one.
-func (g *generator) known(name string) (*Function, bool) {
-	for b := g.current; b != nil; b = b.outer {
-		if found, ok := b.find(name); ok {
-			return found.function, found.function != nil
-		}
-	}
-	return nil, false
-}
 
 func (g *generator) conditional(n *ast.IfExpression) {
 	condition := g.operand(n.Condition, Boolean)
@@ -956,7 +1398,7 @@ func (g *generator) evaluateAs(n ast.Expression, wanted symbol.Symbol, destinati
 			return destination
 		}
 	}
-	given, _ := g.analyzer.GetSymbol(n)
+	given, _ := g.symbolOf(n)
 	if constraint := g.unchecked(given, wanted); constraint != nil {
 		return g.constrained(n, constraint, destination)
 	}
@@ -986,7 +1428,7 @@ func (g *generator) unchecked(given, wanted symbol.Symbol) *symbol.ConstraintSym
 		if _, isNil := given.(*symbol.NullSymbol); isNil {
 			return nil
 		}
-		if from, ok := withoutNil(given).(*symbol.ConstraintSymbol); ok && from.Name == constraint.Name {
+		if from, ok := withoutNil(given).(*symbol.ConstraintSymbol); ok && from.Name == constraint.Name && from.FilePath == constraint.FilePath {
 			return nil
 		}
 		return constraint
@@ -1004,7 +1446,11 @@ func (g *generator) unchecked(given, wanted symbol.Symbol) *symbol.ConstraintSym
 
 // constrained gives the value if it passes the constraint, otherwise nil.
 func (g *generator) constrained(n ast.Expression, constraint *symbol.ConstraintSymbol, destination string) string {
-	predicate, ok := g.predicates[constraint.Name]
+	var predicate *Function
+	file, ok := g.units[constraint.FilePath]
+	if ok {
+		predicate, ok = g.predicates[g.constraintKey(file, constraint.Predicate)]
+	}
 	if !ok {
 		g.unsupported(fmt.Sprintf("the constraint '%s'", constraint.Name))
 	}
@@ -1082,17 +1528,18 @@ func (g *generator) produce(expression ast.Expression, destination string) strin
 	case *ast.InterpolatedStringLiteral:
 		return g.interpolation(n, target)
 	case *ast.Identifier:
-		found := g.lookup(n.Value)
-		if found.function != nil {
-			g.unsupported("functions as values")
+		if module, name, ok := g.builtinName(n); ok {
+			g.unsupported(fmt.Sprintf("%s.%s as a value", module, name))
 		}
-		return found.register
+		return g.variable(n.Value, target)
+	case *ast.GenericIdentifier:
+		return g.variable(n.Identifier.Value, target)
 	case *ast.PrefixExpression:
 		return g.prefix(n, target)
 	case *ast.InfixExpression:
 		return g.infix(n, target)
 	case *ast.CallExpression:
-		return g.call(n, target)
+		return g.concrete(n, g.call(n, target))
 	case *ast.NilLiteral:
 		if destination != "" && OrNil(g.typeIn(destination)) == g.typeIn(destination) {
 			return constant(g.typeIn(destination), "nil")
@@ -1101,13 +1548,13 @@ func (g *generator) produce(expression ast.Expression, destination string) strin
 	case *ast.ArrayLiteral:
 		item := symbol.Symbol(symbol.AnySymbol())
 		if len(n.Elements) > 0 {
-			item, _ = g.analyzer.GetSymbol(n.Elements[0])
+			item, _ = g.symbolOf(n.Elements[0])
 		}
 		register := target(Array{g.typeFor(item)})
 		g.array(n, item, register)
 		return register
 	case *ast.MapLiteral:
-		found, _ := g.analyzer.GetSymbol(n)
+		found, _ := g.symbolOf(n)
 		m, ok := found.(*symbol.MapSymbol)
 		if !ok {
 			g.unsupported("this map")
@@ -1118,7 +1565,7 @@ func (g *generator) produce(expression ast.Expression, destination string) strin
 	case *ast.StructLiteral:
 		return g.structure(n, target)
 	case *ast.PropertyExpression, *ast.IndexExpression:
-		return g.read(n, target)
+		return g.concrete(n, g.read(n, target))
 	case *ast.IsExpression:
 		return g.is(n, target)
 	case *ast.SafePipeExpression:
@@ -1126,7 +1573,8 @@ func (g *generator) produce(expression ast.Expression, destination string) strin
 	case *ast.DateLiteral:
 		g.unsupported("dates")
 	case *ast.FunctionLiteral:
-		g.unsupported("functions as values")
+		function, captured := g.function("", n, false)
+		return g.closure(function, captured, target)
 	case *ast.IfExpression:
 		g.unsupported("if as a value")
 	case *ast.StreamPipeExpression:
@@ -1164,15 +1612,17 @@ func (g *generator) mapping(n *ast.MapLiteral, key, value symbol.Symbol, destina
 		keys = append(keys, key)
 	}
 	sortBySource(keys)
+	keyType := g.typeFor(symbol.NewMapSymbol(key, value)).(Map).Key
 	var registers []string
 	for _, k := range keys {
-		registers = append(registers, "%"+g.evaluateAs(k, key, ""), g.evaluateAs(n.Pairs[k], value, ""))
+		register := g.key(g.evaluateAs(k, key, ""), keyType)
+		registers = append(registers, "%"+register, g.evaluateAs(n.Pairs[k], value, ""))
 	}
 	g.emit("map", Register(destination), Pairs(registers))
 }
 
 func (g *generator) structure(n *ast.StructLiteral, target func(Type) string) string {
-	found, _ := g.analyzer.GetSymbol(n)
+	found, _ := g.symbolOf(n)
 	typ, _ := g.typeOf(n).(Named)
 	fields := make([]string, 0, len(n.Fields))
 	for field := range n.Fields {
@@ -1183,7 +1633,8 @@ func (g *generator) structure(n *ast.StructLiteral, target func(Type) string) st
 	var registers []string
 	for _, field := range fields {
 		wanted := partOf(found, &ast.PropertyExpression{Property: &ast.Identifier{Value: field}})
-		registers = append(registers, field, g.evaluateAs(n.Fields[field], wanted, ""))
+		register := g.ensure(g.evaluateAs(n.Fields[field], wanted, ""), g.structs[typ][field])
+		registers = append(registers, field, register)
 	}
 	register := target(typ)
 	g.emit("struct", Register(register), Operand(typ)+" "+Pairs(registers))
@@ -1202,7 +1653,10 @@ func compareSource(a, b ast.Expression) int {
 func (g *generator) read(n ast.Expression, target func(Type) string) string {
 	if !g.isPath(n) {
 		property := n.(*ast.PropertyExpression)
-		found, _ := g.analyzer.GetSymbol(property.Object)
+		found, _ := g.symbolOf(property.Object)
+		if module, ok := found.(*symbol.ModuleSymbol); ok {
+			return g.member(module.FilePath, property.Property.Value, target)
+		}
 		enum, ok := found.(*symbol.EnumSymbol)
 		if !ok {
 			g.unsupported(fmt.Sprintf("'%s'", n.String()))
@@ -1213,12 +1667,12 @@ func (g *generator) read(n ast.Expression, target func(Type) string) string {
 		return register
 	}
 	ifNil, end := g.newLabel("nil"), g.newLabel("end")
-	root, steps, typ := g.path(n, ifNil)
+	p := g.path(n, ifNil, false)
 	if g.current.jumps[ifNil] {
-		typ = OrNil(typ)
+		p.typ = OrNil(p.typ)
 	}
-	register := target(typ)
-	g.emit("get", Register(register), Path(root, steps))
+	register := target(p.typ)
+	g.emit("get", Register(register), Path(p.root, p.steps))
 	g.orNil(register, ifNil, end)
 	return register
 }
@@ -1299,6 +1753,9 @@ func (g *generator) prefix(n *ast.PrefixExpression, target func(Type) string) st
 		register := target(Boolean)
 		g.emit("not", Register(register), Register(operand))
 		return register
+	case "react":
+		// Only a declaration with active keeps the connection.
+		return g.value(n.Right)
 	case "move":
 		// The analyzer has checked that nothing uses the variable again, so
 		// this is its last read, and the runtime moves the value by itself.
@@ -1353,7 +1810,7 @@ func (g *generator) infix(n *ast.InfixExpression, target func(Type) string) stri
 			operands = String
 			operator.instruction, operator.result = "concat", String
 		} else if g.typeIn(left) == Any && g.typeIn(right) == Any {
-			g.unsupported("adding values of an unknown type")
+			g.fail("can't add these values: whether they are numbers or text isn't known here")
 		}
 	}
 	left, right = g.ensure(left, operands), g.ensure(right, operands)
@@ -1362,75 +1819,130 @@ func (g *generator) infix(n *ast.InfixExpression, target func(Type) string) stri
 	return register
 }
 
-// arguments evaluates a call's arguments for parameters of the wanted types.
-func (g *generator) arguments(n *ast.CallExpression, wanted []symbol.Symbol) []string {
+// arguments evaluates a call's arguments for a function of the given type.
+func (g *generator) arguments(arguments []ast.Expression, signature *symbol.FunctionSymbol, typ Callable) []string {
+	registers := make([]string, len(arguments))
+	for i, argument := range arguments {
+		registers[i] = g.ensure(g.evaluateAs(argument, signature.ParamTypes()[i], ""), typ.Parameters()[i])
+	}
+	return registers
+}
+
+// resolve returns a call's arguments in the order of the parameters, and the
+// function it names, if that is known here.
+func (g *generator) resolve(n *ast.CallExpression) (*Function, []ast.Expression) {
+	arguments := n.Arguments
 	if len(n.NamedArguments) > 0 {
-		g.unsupported("named arguments")
+		var ok bool
+		if arguments, ok = g.analyzer.GetResolvedCallArguments(n); !ok {
+			g.unsupported("these named arguments")
+		}
 	}
-	if len(n.TypeArguments) > 0 {
-		g.unsupported("generic functions")
+	switch callee := n.Function.(type) {
+	case *ast.Identifier:
+		return g.direct(callee.Value), arguments
+	case *ast.GenericIdentifier:
+		return g.direct(callee.Identifier.Value), arguments
+	case *ast.PropertyExpression:
+		if path, ok := g.analyzer.GetUFCSModulePath(callee); ok {
+			arguments = append([]ast.Expression{callee.Object}, arguments...)
+			if path == "" {
+				return g.direct(callee.Property.Value), arguments
+			}
+			return g.exported(path, callee.Property.Value).function, arguments
+		}
+		found, _ := g.symbolOf(callee.Object)
+		if module, ok := found.(*symbol.ModuleSymbol); ok {
+			return g.exported(module.FilePath, callee.Property.Value).function, arguments
+		}
 	}
-	arguments := make([]string, len(n.Arguments))
-	for i, argument := range n.Arguments {
-		arguments[i] = g.evaluateAs(argument, wanted[i], "")
+	return nil, arguments
+}
+
+// builtinName returns the module and the name of a built-in function.
+func (g *generator) builtinName(callee ast.Expression) (module, name string, ok bool) {
+	switch n := callee.(type) {
+	case *ast.Identifier:
+		module, name = g.analyzer.GetImportedModule(n), n.Value
+	case *ast.PropertyExpression:
+		name = n.Property.Value
+		if path, isDot := g.analyzer.GetUFCSModulePath(n); isDot {
+			module = path
+		} else if found, isModule := g.symbolOf(n.Object); isModule {
+			if found, isModule := found.(*symbol.ModuleSymbol); isModule {
+				module = found.FilePath
+			}
+		}
 	}
-	return arguments
+	_, _, ok = symbol.GetStandardModule(module)
+	return module, name, ok
 }
 
 func (g *generator) call(n *ast.CallExpression, target func(Type) string) string {
-	switch callee := n.Function.(type) {
-	case *ast.Identifier:
-		function, ok := g.known(callee.Value)
-		if !ok {
-			g.unsupported(fmt.Sprintf("calling '%s'", callee.Value))
-		}
-		arguments := g.arguments(n, function.source.ParamTypes())
-		if function.Result == Nothing {
-			g.emit("call", Discard, Call("@"+function.Name, arguments))
-			return ""
-		}
-		register := target(function.Result)
-		g.emit("call", Register(register), Call("@"+function.Name, arguments))
-		return register
-	case *ast.PropertyExpression:
-		if _, ok := g.analyzer.GetUFCSModulePath(callee); ok {
-			g.unsupported(fmt.Sprintf("the dot call '%s'", callee.String()))
-		}
-		return g.builtin(callee, n, target)
+	if module, name, ok := g.builtinName(n.Function); ok {
+		_, arguments := g.resolve(n)
+		return g.builtin(module, name, arguments, target)
 	}
-	g.unsupported("calling a function value")
-	return ""
+	function, arguments := g.resolve(n)
+	if function != nil {
+		registers := g.arguments(arguments, function.source, function.Type())
+		return g.emitCall("call", Call("@"+function.Name, registers), function.Result, target)
+	}
+	callee := g.callee(n.Function)
+	typ, ok := g.typeIn(callee).(Callable)
+	found, _ := g.symbolOf(n.Function)
+	signature, known := found.(*symbol.FunctionSymbol)
+	if !ok || !known {
+		g.fail("can't call '%s': its type doesn't say that it is a function", n.Function.String())
+	}
+	registers := g.arguments(arguments, signature, typ)
+	return g.emitCall("callv", Call("%"+callee, registers), typ.Result, target)
 }
 
-func (g *generator) builtin(callee *ast.PropertyExpression, n *ast.CallExpression, target func(Type) string) string {
-	found, _ := g.analyzer.GetSymbol(callee.Object)
-	module, ok := found.(*symbol.ModuleSymbol)
-	if !ok {
-		g.unsupported("calling a function value")
+func (g *generator) emitCall(instruction string, call Operand, result Type, target func(Type) string) string {
+	if result == Nothing {
+		g.emit(instruction, Discard, call)
+		return ""
 	}
-	name := module.Name() + "." + callee.Property.Value
-	if len(n.NamedArguments) > 0 || len(n.TypeArguments) > 0 {
-		g.unsupported("named or type arguments")
+	register := target(result)
+	g.emit(instruction, Register(register), call)
+	return register
+}
+
+// callee evaluates the function of a call.
+func (g *generator) callee(n ast.Expression) string {
+	if property, ok := n.(*ast.PropertyExpression); ok {
+		if path, ok := g.analyzer.GetUFCSModulePath(property); ok {
+			if path == "" {
+				return g.variable(property.Property.Value, g.temporary)
+			}
+			return g.member(path, property.Property.Value, g.temporary)
+		}
 	}
+	return g.value(n)
+}
+
+func (g *generator) builtin(module, function string, given []ast.Expression, target func(Type) string) string {
+	name := module + "." + function
 	switch name {
 	case "log.info", "log.warn", "log.error", "array.len", "array.push",
 		"map.containsKey", "map.delete", "map.keys", "map.values":
 	default:
 		g.unsupported(name)
 	}
-	arguments := make([]string, len(n.Arguments))
-	for i, argument := range n.Arguments {
+	container, _ := g.symbolOf(given[0])
+	arguments := make([]string, len(given))
+	for i, argument := range given {
 		var wanted symbol.Symbol
 		if name == "array.push" && i == 1 {
-			list, _ := g.analyzer.GetSymbol(n.Arguments[0])
-			wanted = partOf(list, nil)
+			wanted = partOf(container, nil)
 		}
 		arguments[i] = g.evaluateAs(argument, wanted, "")
 		if arguments[i] == "" {
 			g.unsupported("using the result of a function that returns nothing")
 		}
 	}
-	if module.Name() == "log" {
+	if module == "log" {
 		g.needs["log"] = true
 		arguments[0] = g.ensure(arguments[0], String)
 		g.emit("sys", Discard, Call(name, arguments))
@@ -1449,7 +1961,7 @@ func (g *generator) builtin(callee *ast.PropertyExpression, n *ast.CallExpressio
 	case Map:
 		arguments[0] = g.ensure(arguments[0], container)
 		if len(arguments) > 1 {
-			arguments[1] = g.ensure(arguments[1], container.Key)
+			arguments[1] = g.key(arguments[1], container.Key)
 		}
 		switch name {
 		case "map.containsKey":
@@ -1463,6 +1975,11 @@ func (g *generator) builtin(callee *ast.PropertyExpression, n *ast.CallExpressio
 		}
 	default:
 		g.unsupported(fmt.Sprintf("%s of a value of type %s", name, g.typeIn(arguments[0])))
+	}
+	if m, ok := withoutNil(container).(*symbol.MapSymbol); ok && name == "map.keys" {
+		if key, ok := g.typeFor(m.Key).(Named); ok {
+			g.fail("map.keys can't return the keys of this map: it only keeps the text that each %s gives as its key", key)
+		}
 	}
 	register := target(result)
 	g.emit("native", Register(register), Call(name, arguments))

@@ -1,6 +1,6 @@
 # Caja IL, version 1
 
-Status: **draft**, implemented up to phase 2 of [PLAN.md](PLAN.md): numbers, strings, Booleans, functions, structs, arrays, maps, nullables, unions, constraints, enums and `log`.
+Status: **draft**, implemented up to phase 3 of [PLAN.md](PLAN.md): the whole language except concurrency, and the built-ins `log`, `array.len`, `array.push` and `map.containsKey`, `delete`, `keys` and `values`.
 
 Caja IL is the typed, human-readable intermediate language between the Caja compiler (Go) and the Caja runtime (Rust).
 
@@ -76,7 +76,9 @@ small:
 - Every path must end in `ret`, `tailcall`, `trap` or a jump. A `Nothing` function uses `ret` with no operand.
 - `.func memo @name(...)` marks a memoized function (section 7).
 
-Top-level statements become `@main`. If the script returns a value, or ends with an expression that has one, `@main` returns it and the runtime prints its text form. An early `return` ends the script and gives its result in the same way. `@main` may also end with a plain `ret` on some paths: the script then has no result and nothing is printed. If the values it returns have different types, its result is `Any`. No function may call `@main`.
+Top-level statements become `@main`. Those of imported modules come first, each module after the ones it imports. A file is one module however many times, and by whatever path, it is imported. `@main` keeps every top-level variable in a register, and also stores those that a function reads in a `.global`.
+
+ If the script returns a value, or ends with an expression that has one, `@main` returns it and the runtime prints its text form. An early `return` ends the script and gives its result in the same way. `@main` may also end with a plain `ret` on some paths: the script then has no result and nothing is printed. If the values it returns have different types, its result is `Any`. No function may call `@main`.
 
 ## 4. Types
 
@@ -101,11 +103,11 @@ Top-level statements become `@main`. If the script returns a value, or ends with
 
 How Caja types map to these:
 
-- **Generics are erased.** A type parameter becomes `Any`, and the compiler emits `check` where a concrete type comes back out.
+- **Generics are erased.** A type parameter becomes `Any`, and the compiler emits `check` where a concrete type comes back out. A function that goes into something generic, or comes out of it, is wrapped if its type doesn't fit: `fn(Number) -> String` isn't an `fn(Any) -> Any`, because it can't take any value. The wrapper has no `.loc`, so the call stack in an error skips it.
 - **Enums disappear.** A member becomes a constant, with a comment naming it: `const %p, "padding" ; CSSProperty.Padding`.
 - **Type aliases disappear.** Only structs and unions are declared.
 - **Constraints become code.** `define Adult constraints Customer with: ...` compiles to a call to the predicate, then either the value or `nil`.
-- **Structs used as map keys** are replaced by the `String` that their `key` function returns.
+- **Structs used as map keys** are replaced by the `String` that their `key` function returns. The map doesn't keep the struct, so the compiler rejects `map.keys` on one.
 
 ## 5. Number
 
@@ -171,7 +173,7 @@ String literals support `\"`, `\\`, `\n`, `\r`, `\t` and `\u{HEX}`.
 
 `and` and `or` short-circuit, so they compile to branches. String interpolation compiles to `text` and `concat`.
 
-Functions compare by identity: equal only if they are the same closure value.
+Functions compare by identity: equal only if they are the same closure value, or the same function without captures.
 
 ### Control flow
 
@@ -201,7 +203,7 @@ Call depth is limited only by 1,000,000 frames and 16,000,000 registers in total
 
 The compiler uses `tailcall` only when a function calls itself, because a replaced frame disappears from the call stack that an error shows.
 
-**Memo functions** keep one cache per function. Keys are the full argument values compared by content, not a hash alone, so two different inputs can never share a result.
+**Memo functions** keep one cache per function. Keys are the full argument values compared by content, not a hash alone, so two different inputs can never share a result. What the function captured is part of the key; for a `Cell`, that is the value it holds at the time of the call. A memo function never uses `tailcall`, because each call has a result to keep.
 
 ### Structs, arrays, maps
 
@@ -217,6 +219,7 @@ Both take a whole path. For `set`, that way each level is unshared in place. Loa
 
 - An array index outside `0 .. len-1`, or a fractional one, traps for both `get` and `set`.
 - A **missing map key** traps, for every `V`, except as the last step of `set`, which adds it. See decision D1 in section 13.
+- A path may start at a register that holds a `Cell<T>`; it then reads or changes the shared value.
 - A path may go through a `T?`; it traps if there is a `nil`. For `a?.b`, the compiler tests with `brnil` first.
 - `map.keys` and `map.values`, and map printing, use **sorted key order**: numbers by value, strings by code point.
 
@@ -246,7 +249,10 @@ The target function declares what it captures before its parameters:
 - A variable that is never reassigned after capture is captured **by value**.
 - A variable that is reassigned lives in a `Cell`, because the closure must see the later value. This matches current behaviour.
 - The analyzer already forbids a closure from writing to a captured variable, so only the declaring function writes to a cell.
-- Cell instructions: `cell %d, %a` creates, `cellget %d, %c` reads, `cellset %c, %a` writes.
+- Cell instructions: `cell %d, %a` creates, `cellget %d, %c` reads, `cellset %c, %a` writes. `cell %d` creates one with no value yet, for a function that uses the variable it is assigned to; reading that traps.
+- `Cell` and `Active` are types of registers, captures and globals only, never of parameters, results, or parts of another type.
+- A function can `call` or `tailcall` itself by name even if it has captures: the new call gets the same ones. Any other function with captures needs a closure and `callv`.
+- Top-level variables are globals, so using one is not a capture.
 - `self` in a capture list is a weak reference to the closure being created, for recursion: `closure %f, @main.fact [self]`.
 
 ## 9. Built-ins
@@ -324,6 +330,8 @@ With the same inputs and the same `sys` results, the interleaving is therefore a
 
 `aset` finishes all updates before the next instruction. Each dependent is recomputed **once**, after everything it depends on. When several are ready, the one created first goes first.
 
+The function of a derived variable only takes the `react` arguments. If the call has others, as in `sum(react a, extra)`, the compiler makes a function that captures them, so each update uses their latest value.
+
 ## 12. Errors and text
 
 A trap reports the message, the Caja location and the Caja call stack on standard error, and exits with code 1:
@@ -336,7 +344,7 @@ error: division by zero
 
 A stack of more than 21 calls shows the 10 innermost and the 10 outermost. Exit code 2 means that the program never ran: wrong usage, or a missing or invalid file.
 
-The conformance suite fixes the wording of each message: `division by zero`, `number too large`, `result is undefined`, `too many nested calls`, `index out of range`, `index must be a whole number`, `key not found`, `value is nil`, `expected T, found ...`, `invalid date pattern`.
+The conformance suite fixes the wording of each message: `division by zero`, `number too large`, `result is undefined`, `too many nested calls`, `index out of range`, `index must be a whole number`, `key not found`, `value is nil`, `expected T, found ...`, `a variable is read before it has a value`, `invalid date pattern`.
 
 The verifier reports the IL line instead, because its errors mean a compiler bug or a hand-edited file.
 
@@ -352,6 +360,7 @@ The text form used by `text`, `log.*` and printed results:
 | Date | `2026-12-28` |
 | Instant | `2026-12-28 13:40:00` |
 | Duration | `1h30m0s` |
+| Function | `fn pricing.discount`, its name in the IL |
 | Nothing there | `nil` |
 
 ## 13. Differences from the Go backend
@@ -372,6 +381,12 @@ Each difference below was checked by running the current backend, except the thr
 | `p?.x = 5` when `p` is `nil` | Crashes | Does nothing, and doesn't evaluate the value |
 | `array.push(move box.items, 2)` | Also changes `box` | Leaves `box` as it was |
 | Giving an `Adult?` parameter, result, field or element a plain `Customer` | Doesn't build | Checks the constraint |
+| Copying a generic struct that holds a struct, then changing the inner one | Changes both | Changes one |
+| A `memo` function inside a function, calling itself | Doesn't build | Works |
+| A struct as the key in `map.containsKey` or `map.delete` | Doesn't build | Works |
+| `xs[0] = 9` on an `active` array | Doesn't update what depends on it | Updates it, like any other write |
+| One file imported by two different paths | Runs twice | Runs once |
+| Two different files imported by the same relative path, from different folders | One replaces the other | Compile error |
 | Two equal structs or arrays, `==` | `false`; `true` only while they share storage | `true` |
 | `m["zzz"]`, key missing, on `map[String]Number` | `0` | Trap |
 | `map.keys` of keys 1, 2, 10 | `[1, 10, 2]` | `[1, 2, 10]` |

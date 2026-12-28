@@ -1,0 +1,20 @@
+import "log"
+let sum = fn(a: Number, b: Number) -> Number { return a + b }
+let active a = 1
+let extra = 5
+let active b = sum(react a, extra)
+extra = 6
+log.info("not yet", b)
+a = 2
+log.info("now", b)
+let active c = sum(react b, react b)
+a = 3
+log.info("chain", c)
+let run = fn(n: Number) -> Number {
+	let active x = n
+	let active y = sum(react x, n)
+	let read = fn() -> Number { return x + y }
+	x = 100
+	return read()
+}
+log.info("inside a function", run(1))

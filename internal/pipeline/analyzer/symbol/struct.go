@@ -18,6 +18,9 @@ type StructDefSymbol struct {
 	InstantiatedTypes []Symbol
 	Fields            map[string]StructFieldSymbol
 	FilePath          string
+	// Generic is the definition this one gives concrete types to. FilePath is
+	// empty then, because the transpiler names such a struct without its module.
+	Generic *StructDefSymbol
 }
 
 // NewStructDefSymbol creates and returns a new StructDefSymbol.

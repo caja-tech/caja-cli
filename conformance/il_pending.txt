@@ -8,14 +8,3 @@ builtins/time_old_pattern
 builtins/time_patterns
 concurrency/async_await
 concurrency/streams
-functions/closure_sees_later_write
-functions/closures
-functions/generics
-functions/memo
-functions/memo_by_content
-functions/named_arguments
-functions/pipeline
-functions/trailing_block
-modules/imports
-modules/wildcard
-reactive/propagation

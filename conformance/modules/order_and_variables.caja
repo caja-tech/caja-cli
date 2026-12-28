@@ -1,0 +1,6 @@
+import "log"
+import "./lib/counter" as counter
+log.info("main", "starts after every module")
+let read = fn() -> Number { return counter.start + counter.step }
+log.info("variables", read())
+log.info("function", counter.next(1))

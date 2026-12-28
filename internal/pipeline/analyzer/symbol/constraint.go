@@ -10,6 +10,8 @@ type ConstraintSymbol struct {
 	Name      string
 	BaseType  Symbol
 	Predicate ast.Expression
+	// FilePath is the module that declares it, as in StructDefSymbol.
+	FilePath string
 }
 
 func NewConstraintSymbol(name string, baseType Symbol, predicate ast.Expression) *ConstraintSymbol {

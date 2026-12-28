@@ -1,0 +1,4 @@
+import "log"
+import "./lib/nested/tool" as one
+import "./lib/../lib/nested/tool" as two
+log.info("both", one.scale(1) + two.scale(2))

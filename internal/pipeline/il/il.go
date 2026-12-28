@@ -36,14 +36,61 @@ type Nullable struct{ Value Type }
 // Named is a struct or a union.
 type Named string
 
+// Callable is the type of a function. Its parameters are a linked list instead
+// of a slice, so that == works.
+type Callable struct {
+	parameters parameterList
+	Result     Type
+}
+
+type parameterList struct {
+	first Type
+	// rest is another parameterList, or nil after the last parameter.
+	rest any
+}
+
+// Cell is the type of a register whose variable is shared with closures, and
+// Active of one with a reactive variable. They are never a part of another
+// type.
+type Cell struct{ Value Type }
+type Active struct{ Value Type }
+
+func NewCallable(parameters []Type, result Type) Callable {
+	var list parameterList
+	for i := len(parameters) - 1; i >= 0; i-- {
+		list = parameterList{parameters[i], list}
+	}
+	return Callable{list, result}
+}
+
+func (t Callable) Parameters() []Type {
+	var parameters []Type
+	for list := t.parameters; list.first != nil; list = list.rest.(parameterList) {
+		parameters = append(parameters, list.first)
+	}
+	return parameters
+}
+
 func (t Basic) String() string { return string(t) }
 func (t Named) String() string { return string(t) }
 func (t Array) String() string { return "[" + t.Item.String() + "]" }
 func (t Map) String() string   { return "map[" + t.Key.String() + "]" + t.Value.String() }
 
+func (t Cell) String() string   { return "Cell<" + t.Value.String() + ">" }
+func (t Active) String() string { return "Active<" + t.Value.String() + ">" }
+
+func (t Callable) String() string {
+	var parameters []string
+	for _, parameter := range t.Parameters() {
+		parameters = append(parameters, parameter.String())
+	}
+	return "fn(" + strings.Join(parameters, ", ") + ") -> " + t.Result.String()
+}
+
 func (t Nullable) String() string {
-	if _, ok := t.Value.(Map); ok {
-		// Otherwise the ? would belong to the map's values.
+	switch t.Value.(type) {
+	case Map, Callable:
+		// Otherwise the ? would belong to the map's values, or the result.
 		return "(" + t.Value.String() + ")?"
 	}
 	return t.Value.String() + "?"
@@ -89,13 +136,25 @@ type TypeDeclaration struct {
 }
 
 type Function struct {
-	Name       string
+	Name   string
+	IsMemo bool
+	// Captures are the values a closure of this function holds.
+	Captures   []Variable
 	Parameters []Variable
 	Result     Type
 	Registers  []Variable
 	Body       []Line
 	// source is the Caja function this one comes from, if any.
 	source *symbol.FunctionSymbol
+}
+
+// Type is the type of a closure of this function.
+func (f *Function) Type() Callable {
+	parameters := make([]Type, len(f.Parameters))
+	for i, parameter := range f.Parameters {
+		parameters[i] = parameter.Type
+	}
+	return NewCallable(parameters, f.Result)
 }
 
 // Line is a Label, a Location or an Instruction.
@@ -169,6 +228,15 @@ func Path(root string, steps []string) Operand {
 	return Register(root) + Operand(strings.Join(steps, ""))
 }
 
+// Capturing is what closure and react take: a function, and what it is given.
+func Capturing(function Operand, given []Operand) Operand {
+	list := make([]string, len(given))
+	for i, operand := range given {
+		list[i] = string(operand)
+	}
+	return function + Operand(" ["+strings.Join(list, ", ")+"]")
+}
+
 // List is the items of a new array.
 func List(registers []string) Operand {
 	return "[" + registerList(registers) + "]"
@@ -236,11 +304,15 @@ func (d TypeDeclaration) write(b *strings.Builder) {
 }
 
 func (f *Function) write(b *strings.Builder) {
-	parameters := make([]string, len(f.Parameters))
-	for i, parameter := range f.Parameters {
-		parameters[i] = fmt.Sprintf("%%%s: %s", parameter.Name, parameter.Type)
+	b.WriteString(".func ")
+	if f.IsMemo {
+		b.WriteString("memo ")
 	}
-	fmt.Fprintf(b, ".func @%s(%s) -> %s\n", f.Name, strings.Join(parameters, ", "), f.Result)
+	b.WriteString("@" + f.Name)
+	if len(f.Captures) > 0 {
+		b.WriteString(" [" + variableList(f.Captures) + "] ")
+	}
+	fmt.Fprintf(b, "(%s) -> %s\n", variableList(f.Parameters), f.Result)
 	for _, register := range f.Registers {
 		fmt.Fprintf(b, "  .reg %%%s: %s\n", register.Name, register.Type)
 	}
@@ -248,6 +320,14 @@ func (f *Function) write(b *strings.Builder) {
 		line.write(b)
 	}
 	b.WriteString(".end\n")
+}
+
+func variableList(variables []Variable) string {
+	list := make([]string, len(variables))
+	for i, variable := range variables {
+		list[i] = fmt.Sprintf("%%%s: %s", variable.Name, variable.Type)
+	}
+	return strings.Join(list, ", ")
 }
 
 func (l Label) write(b *strings.Builder) { fmt.Fprintf(b, "%s:\n", string(l)) }

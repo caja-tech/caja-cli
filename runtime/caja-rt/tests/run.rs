@@ -303,12 +303,37 @@ end:
   text %s, %item
   ret %s
 .end
+.func memo @twice [%c: Cell<Number>, %me: fn(Number) -> Number] (%n: Number) -> Number
+  .reg %m: Number
+  .reg %x: Active<Number>
+  .reg %y: Active<Number>
+  cellget %m, %c
+  cellset %c, %m
+  add %n, %n, %m
+  active %x, %n
+  react %y, %me [%x]
+  aset %x, %m
+  aget %n, %y
+  tailcall @twice(%n)
+.end
+.func @once [%c: Cell<Number>] (%n: Number) -> Number
+  ret %n
+.end
 .func @main() -> Any
   .reg %n: Number
   .reg %s: String
   .reg %b: Boolean
   .reg %a: Any
+  .reg %c: Cell<Number>
+  .reg %f: fn(Number) -> Number
   .loc 0 9
+  const %n, 2
+  cell %c, %n
+  closure %f, @twice [%c, self]
+  closure %f, @once [%c]
+  callv %n, %f(%n)
+  copy %a, %f
+  check %f, %a, fn(Number) -> Number
   const %n, 3.5
   gstore @rate, %n
   const %n, 4

@@ -19,8 +19,17 @@ pub fn load(text: &str) -> Result<Program> {
 }
 
 struct Signature {
+    captures: Vec<Type>,
     parameters: Vec<Type>,
     result: Type,
+}
+
+impl Signature {
+    /// The type of a closure of this function.
+    fn ty(&self) -> Type {
+        let parameters = self.parameters.iter().cloned().collect();
+        Type::Function(parameters, Rc::new(self.result.clone()))
+    }
 }
 
 struct StructInfo<'a> {
@@ -88,7 +97,10 @@ impl<'a> Names<'a> {
         }
         for declaration in &module.types {
             match &declaration.definition {
-                Definition::Struct(fields) => self.all_known(fields)?,
+                Definition::Struct(fields) => {
+                    self.all_known(fields)?;
+                    only_values(fields)?;
+                }
                 Definition::Union(variants) => {
                     let unknown = |v: &&String| !self.structs.contains_key(v.as_str());
                     if let Some(variant) = variants.iter().find(unknown) {
@@ -114,7 +126,14 @@ impl<'a> Names<'a> {
                     error(line, format!("unknown type '{name}'"))
                 }
             }
-            Type::Array(inner) | Type::Nullable(inner) => self.known(inner, line),
+            Type::Array(inner)
+            | Type::Nullable(inner)
+            | Type::Cell(inner)
+            | Type::Active(inner) => self.known(inner, line),
+            Type::Function(parameters, result) => {
+                parameters.iter().try_for_each(|ty| self.known(ty, line))?;
+                self.known(result, line)
+            }
             Type::Map(key, value) => match **key {
                 Type::String | Type::Number | Type::Any => self.known(value, line),
                 _ => error(line, format!("{key} can't be a map key")),
@@ -129,13 +148,21 @@ impl<'a> Names<'a> {
     fn assignable(&self, given: &Type, wanted: &Type) -> bool {
         given == wanted
             || match (given, wanted) {
-                (Type::Nothing, _) => false,
-                (_, Type::Any) => true,
+                (given, Type::Any) => given.is_value(),
+                (Type::Nothing | Type::Cell(_) | Type::Active(_), _) => false,
                 (Type::Nullable(given), Type::Nullable(wanted)) => self.assignable(given, wanted),
                 (_, Type::Nullable(wanted)) => self.assignable(given, wanted),
                 (Type::Array(given), Type::Array(wanted)) => self.assignable(given, wanted),
                 (Type::Map(given_key, given), Type::Map(wanted_key, wanted)) => {
                     self.assignable(given_key, wanted_key) && self.assignable(given, wanted)
+                }
+                // It must take every argument the other type promises to take.
+                // A result nobody expects is dropped.
+                (Type::Function(given, result), Type::Function(wanted, wanted_result)) => {
+                    given.len() == wanted.len()
+                        && (wanted.iter().zip(&**given)).all(|(w, g)| self.assignable(w, g))
+                        && (**wanted_result == Type::Nothing
+                            || self.assignable(result, wanted_result))
                 }
                 (Type::Named(given), Type::Named(wanted)) => self
                     .unions
@@ -180,6 +207,16 @@ impl<'a> Names<'a> {
                 }
                 Check::Struct(shared)
             }
+            (Type::Any | Type::Function(..), Type::Function(..)) => {
+                let mut accepted = vec![false; self.functions.len()];
+                for (index, signature) in self.functions.values() {
+                    accepted[*index] = self.assignable(&signature.ty(), wanted);
+                }
+                if *given != Type::Any && !accepted.contains(&true) {
+                    return None;
+                }
+                Check::Function(accepted.into())
+            }
             _ => return None,
         })
     }
@@ -193,6 +230,14 @@ impl<'a> Names<'a> {
                 .collect(),
             None => vec![self.structs[name].ty.clone()],
         }
+    }
+}
+
+/// Checks that none of these is a variable that others share.
+fn only_values(variables: &[syntax::Variable]) -> Result<()> {
+    match variables.iter().find(|v| !v.ty.is_value()) {
+        Some(v) => error(v.line, format!("'{}' can't be of type {}", v.name, v.ty)),
+        None => Ok(()),
     }
 }
 
@@ -220,10 +265,20 @@ fn verify(module: Module) -> Result<Program> {
         }
     }
     for (index, function) in module.functions.iter().enumerate() {
+        names.all_known(&function.captures)?;
         names.all_known(&function.parameters)?;
+        only_values(&function.parameters)?;
         names.all_known(&function.registers)?;
         names.known(&function.result, function.line)?;
+        if !function.result.is_value() && function.result != Type::Nothing {
+            let message = format!("a function can't return {}", function.result);
+            return error(function.line, message);
+        }
+        if function.is_memo && function.result == Type::Nothing {
+            return error(function.line, "a memo function must return a value");
+        }
         let signature = Signature {
+            captures: function.captures.iter().map(|c| c.ty.clone()).collect(),
             parameters: function.parameters.iter().map(|p| p.ty.clone()).collect(),
             result: function.result.clone(),
         };
@@ -244,15 +299,22 @@ fn verify(module: Module) -> Result<Program> {
         return error(1, "the file has no '.entry'");
     };
     names.entry = match names.functions.get(entry.as_str()) {
-        Some((index, signature)) if signature.parameters.is_empty() => *index,
-        Some(_) => return error(*line, format!("the entry @{entry} can't have parameters")),
+        Some((index, signature))
+            if signature.parameters.is_empty() && signature.captures.is_empty() =>
+        {
+            *index
+        }
+        Some(_) => {
+            let message = format!("the entry @{entry} can't have parameters or captures");
+            return error(*line, message);
+        }
         None => return error(*line, format!("unknown function @{entry}")),
     };
     let functions = module
         .functions
         .iter()
         .enumerate()
-        .map(|(index, function)| Body::new(&names, function, index == names.entry)?.lower(function))
+        .map(|(index, function)| Body::new(&names, function, index)?.lower(function))
         .collect::<Result<_>>()?;
     Ok(Program {
         entry: names.entry,
@@ -268,20 +330,20 @@ struct Body<'a> {
     registers: HashMap<&'a str, (Register, Type)>,
     /// The code position each label stands for.
     labels: HashMap<&'a str, usize>,
-    parameter_count: usize,
-    is_entry: bool,
+    /// The registers that have a value from the start.
+    given: usize,
+    /// Those of them that are captures, by name.
+    captures: Vec<&'a str>,
+    /// This function's position.
+    index: usize,
     result: Type,
     line: usize,
 }
 
 impl<'a> Body<'a> {
-    fn new(
-        names: &'a Names<'a>,
-        function: &'a syntax::Function,
-        is_entry: bool,
-    ) -> Result<Body<'a>> {
+    fn new(names: &'a Names<'a>, function: &'a syntax::Function, index: usize) -> Result<Body<'a>> {
         let mut registers = HashMap::new();
-        for variable in function.parameters.iter().chain(&function.registers) {
+        for variable in variables(function) {
             let entry = (registers.len() as Register, variable.ty.clone());
             if registers.insert(variable.name.as_str(), entry).is_some() {
                 return error(
@@ -307,8 +369,9 @@ impl<'a> Body<'a> {
             names,
             registers,
             labels,
-            parameter_count: function.parameters.len(),
-            is_entry,
+            given: function.parameters.len() + function.captures.len(),
+            captures: function.captures.iter().map(|c| c.name.as_str()).collect(),
+            index,
             result: function.result.clone(),
             line: function.line,
         })
@@ -349,7 +412,8 @@ impl<'a> Body<'a> {
         self.check_assigned(function, &mut code, &lines)?;
         self.mark_last_reads(&mut code);
         Ok(program::Function {
-            name: function.name.clone(),
+            name: function.name.as_str().into(),
+            is_memo: function.is_memo,
             register_count: self.registers.len(),
             code,
             locations,
@@ -455,8 +519,75 @@ impl<'a> Body<'a> {
         if *index == self.names.entry {
             return self.fail("the entry function can't be called");
         }
-        let arguments = self.arguments(arguments, &signature.parameters)?;
-        Ok((*index, arguments, &signature.result))
+        let mut arguments = self.arguments(arguments, &signature.parameters)?.into_vec();
+        if !signature.captures.is_empty() {
+            // Only the function itself has the values it needs: its own.
+            if *index != self.index {
+                return self.fail(format!("{target} has captures, so it needs a closure"));
+            }
+            for (name, ty) in self.captures.iter().zip(&signature.captures) {
+                arguments.push(self.named_source(name, ty)?);
+            }
+        }
+        Ok((*index, arguments.into(), &signature.result))
+    }
+
+    fn closure(&self, d: &Operand, name: &str, captures: &[Option<String>]) -> Result<Op> {
+        let Some((index, signature)) = self.names.functions.get(name) else {
+            return self.fail(format!("unknown function @{name}"));
+        };
+        if *index == self.names.entry {
+            return self.fail("the entry function can't be called");
+        }
+        if captures.len() != signature.captures.len() {
+            return self.fail(format!(
+                "@{name} captures {} values, found {}",
+                signature.captures.len(),
+                captures.len()
+            ));
+        }
+        let ty = signature.ty();
+        let captures = captures
+            .iter()
+            .zip(&signature.captures)
+            .map(|(capture, wanted)| match capture {
+                Some(register) => self.named_source(register, wanted).map(Some),
+                None => self.accept(&ty, wanted).map(|()| None),
+            })
+            .collect::<Result<_>>()?;
+        Ok(Op::Closure(self.write(d, &ty)?, *index, captures))
+    }
+
+    /// A register that holds a shared or a reactive variable, and the type of
+    /// what is in it.
+    fn variable(&self, operand: &Operand, kind: &str) -> Result<(Register, &Type)> {
+        match (self.register(operand)?, kind) {
+            ((register, Type::Cell(inner)), "Cell") => Ok((register, inner)),
+            ((register, Type::Active(inner)), "Active") => Ok((register, inner)),
+            ((_, ty), _) => self.fail(format!("expected {kind}<...>, found {ty}")),
+        }
+    }
+
+    fn react(&self, d: &Operand, function: &str, sources: &[String]) -> Result<Op> {
+        let (function, ty) = self.named_register(function)?;
+        let Type::Function(parameters, result) = ty else {
+            return self.fail(format!("expected a function, found {ty}"));
+        };
+        if parameters.len() != sources.len() || sources.is_empty() {
+            return self.fail(format!("{ty} doesn't take {} arguments", sources.len()));
+        }
+        let mut registers = Vec::new();
+        for (name, wanted) in sources.iter().zip(&**parameters) {
+            let (register, ty) = self.named_register(name)?;
+            let Type::Active(ty) = ty else {
+                return self.fail(format!("expected Active<...>, found {ty}"));
+            };
+            self.accept(ty, wanted)?;
+            registers.push(register);
+        }
+        let (destination, wanted) = self.variable(d, "Active")?;
+        self.accept(result, wanted)?;
+        Ok(Op::React(destination, function, registers.into()))
     }
 
     /// Where a call puts its result: `_` if and only if there is none.
@@ -475,7 +606,10 @@ impl<'a> Body<'a> {
             return self.fail("expected a field or an element");
         };
         let (root, ty) = self.named_register(root)?;
-        let mut ty = ty.clone();
+        let mut ty = match ty {
+            Type::Cell(inner) => (**inner).clone(),
+            _ => ty.clone(),
+        };
         let mut lowered = Vec::new();
         for step in steps {
             // Going through a nil traps.
@@ -719,7 +853,7 @@ impl<'a> Body<'a> {
             }
             ("ret", []) => {
                 // A script may end without a result, whatever other paths give.
-                if self.result != Type::Nothing && !self.is_entry {
+                if self.result != Type::Nothing && self.index != self.names.entry {
                     return self.fail(format!("this function must return {}", self.result));
                 }
                 Ok(Op::Return(None))
@@ -732,6 +866,46 @@ impl<'a> Body<'a> {
             }
             ("trap", [Operand::Literal(Value::String(message))]) => {
                 Ok(Op::Trap(message.as_ref().into()))
+            }
+            ("closure", [d, Operand::Closure { function, captures }]) => {
+                self.closure(d, function, captures)
+            }
+            ("callv", [d, Operand::CallValue { target, arguments }]) => {
+                let (function, ty) = self.named_register(target)?;
+                let Type::Function(parameters, result) = ty else {
+                    return self.fail(format!("expected a function, found {ty}"));
+                };
+                let arguments = self.arguments(arguments, parameters)?;
+                let destination = self.call_destination(d, result)?;
+                Ok(Op::CallValue(destination, function, arguments))
+            }
+            ("cell", [d]) => Ok(Op::Cell(self.variable(d, "Cell")?.0, None)),
+            ("cell", [d, a]) => {
+                let (destination, ty) = self.variable(d, "Cell")?;
+                Ok(Op::Cell(destination, Some(self.source(a, ty)?)))
+            }
+            ("cellget", [d, cell]) => {
+                let (cell, ty) = self.variable(cell, "Cell")?;
+                Ok(Op::CellGet(self.write(d, ty)?, cell))
+            }
+            ("cellset", [cell, a]) => {
+                let (cell, ty) = self.variable(cell, "Cell")?;
+                Ok(Op::CellSet(cell, self.source(a, ty)?))
+            }
+            ("active", [d, a]) => {
+                let (destination, ty) = self.variable(d, "Active")?;
+                Ok(Op::Active(destination, self.source(a, ty)?))
+            }
+            ("react", [d, Operand::Reaction { function, sources }]) => {
+                self.react(d, function, sources)
+            }
+            ("aget", [d, active]) => {
+                let (active, ty) = self.variable(active, "Active")?;
+                Ok(Op::ActiveGet(self.write(d, ty)?, active))
+            }
+            ("aset", [active, a]) => {
+                let (active, ty) = self.variable(active, "Active")?;
+                Ok(Op::ActiveSet(active, self.source(a, ty)?))
             }
             ("call", [d, target]) => {
                 let (function, arguments, result) = self.function_call(target)?;
@@ -775,10 +949,7 @@ impl<'a> Body<'a> {
     ) -> Result<()> {
         let is_label: HashSet<usize> = self.labels.values().copied().collect();
         let mut known: HashMap<usize, Registers> = HashMap::new();
-        let mut pending = vec![(
-            0,
-            Registers::first(self.registers.len(), self.parameter_count),
-        )];
+        let mut pending = vec![(0, Registers::first(self.registers.len(), self.given))];
         while let Some((start, mut assigned)) = pending.pop() {
             let mut position = start;
             loop {
@@ -800,8 +971,9 @@ impl<'a> Body<'a> {
                 let sources = accesses.sources.iter().map(|s| s.register);
                 let mut reads = accesses.borrowed.iter().copied().chain(sources);
                 if let Some(unset) = reads.find(|&r| !assigned.contains(r)) {
-                    let mut all = function.parameters.iter().chain(&function.registers);
-                    let name = all.nth(unset as usize).map_or("", |v| v.name.as_str());
+                    let name = variables(function)
+                        .nth(unset as usize)
+                        .map_or("", |v| v.name.as_str());
                     return Err(IlError {
                         line: lines[position],
                         message: format!("%{name} may be read before it is assigned"),
@@ -864,6 +1036,13 @@ impl<'a> Body<'a> {
     }
 }
 
+/// A function's variables, in the order of their registers.
+fn variables(function: &syntax::Function) -> impl Iterator<Item = &syntax::Variable> {
+    (function.parameters.iter())
+        .chain(&function.captures)
+        .chain(&function.registers)
+}
+
 fn source(register: Register) -> Source {
     Source {
         register,
@@ -912,6 +1091,19 @@ fn accesses(op: &mut Op) -> Accesses<'_> {
         | Op::NotEqual(d, a, b)
         | Op::Xor(d, a, b) => (Some(*d), vec![*a, *b], vec![]),
         Op::Concat(d, parts) => (Some(*d), parts.to_vec(), vec![]),
+        Op::CallValue(d, function, arguments) => {
+            (*d, vec![*function], arguments.iter_mut().collect())
+        }
+        Op::Closure(d, _, captures) => (Some(*d), vec![], captures.iter_mut().flatten().collect()),
+        Op::Cell(d, a) => (Some(*d), vec![], a.iter_mut().collect()),
+        Op::Active(d, a) => (Some(*d), vec![], vec![a]),
+        Op::CellGet(d, a) | Op::ActiveGet(d, a) => (Some(*d), vec![*a], vec![]),
+        // The variable is changed, not the register that holds it.
+        Op::CellSet(variable, a) | Op::ActiveSet(variable, a) => (None, vec![*variable], vec![a]),
+        Op::React(d, function, sources) => {
+            let reads = std::iter::once(*function).chain(sources.iter().copied());
+            (Some(*d), reads.collect(), vec![])
+        }
         Op::JumpIf(_, a, _) | Op::JumpIfNil(a, _) => (None, vec![*a], vec![]),
         Op::StoreGlobal(_, a) | Op::Return(Some(a)) => (None, vec![], vec![a]),
         Op::Call(d, _, arguments) => (*d, vec![], arguments.iter_mut().collect()),

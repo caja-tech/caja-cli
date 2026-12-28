@@ -1,0 +1,21 @@
+import "log"
+type Dog struct {
+	name String
+	speak fn(String) -> String
+}
+let dog = Dog { name: "Rex", speak: fn(word: String) -> String { return "${word}!" } }
+log.info("field", dog.speak("woof"))
+let double = fn(x: Number) -> Number { return x * 2 }
+let steps = [double, fn(x: Number) -> Number { return x + 1 }]
+log.info("elements", steps[1](steps[0](5)))
+let adder = fn(a: Number) -> fn(Number) -> Number {
+	return fn(b: Number) -> Number { return a + b }
+}
+log.info("result", adder(3)(4))
+let f = double
+log.info("first", f(1))
+f = adder(100)
+log.info("then", f(1))
+const addTen = adder(10)
+let useIt = fn(x: Number) -> Number { return addTen(x) }
+log.info("from a function", useIt(1))

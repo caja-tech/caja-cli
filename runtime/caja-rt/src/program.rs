@@ -17,8 +17,10 @@ pub struct Program {
 
 #[derive(Debug)]
 pub struct Function {
-    pub name: String,
-    /// Parameters come first, in order.
+    pub name: Rc<str>,
+    /// The results of earlier calls are kept and reused.
+    pub is_memo: bool,
+    /// Parameters come first, then captures, both in order.
     pub register_count: usize,
     pub code: Vec<Op>,
     /// Where each run of instructions comes from, by increasing start.
@@ -106,6 +108,8 @@ pub enum Check {
     Array(Box<Check>),
     /// For the keys and the values.
     Map(Box<Check>, Box<Check>),
+    /// Which of the program's functions are accepted.
+    Function(Box<[bool]>),
 }
 
 impl Check {
@@ -127,6 +131,7 @@ impl Check {
                 .entries
                 .iter()
                 .all(|(key, value)| keys.accepts_key(key) && values.accepts(value)),
+            (Check::Function(accepted), Value::Closure(closure)) => accepted[closure.function],
             _ => false,
         }
     }
@@ -162,7 +167,20 @@ pub enum Op {
     Return(Option<Source>),
     Trap(Box<str>),
     Call(Option<Register>, usize, Box<[Source]>),
+    /// Calls the function in a register.
+    CallValue(Option<Register>, Register, Box<[Source]>),
     TailCall(usize, Box<[Source]>),
+    /// `None` captures the closure itself.
+    Closure(Register, usize, Box<[Option<Source>]>),
+    /// Without a source, the cell has no value yet.
+    Cell(Register, Option<Source>),
+    CellGet(Register, Register),
+    CellSet(Register, Source),
+    Active(Register, Source),
+    /// The function to apply, and the variables it is applied to.
+    React(Register, Register, Box<[Register]>),
+    ActiveGet(Register, Register),
+    ActiveSet(Register, Source),
     System(SystemCall, Box<[Register]>),
     Native(Register, Native, Box<[Source]>),
     Array(Register, Box<[Source]>),
