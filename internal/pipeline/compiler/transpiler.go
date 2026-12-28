@@ -785,7 +785,7 @@ func (ctx *transpileContext) mapSymbolToGoType(sym symbol.Symbol) string {
 	}
 
 	if constraint, ok := sym.(*symbol.ConstraintSymbol); ok {
-		return "*" + constraint.Name
+		return "*" + goName(constraint.Name)
 	}
 
 	// Interface checks must happen BEFORE sym.Type() because some symbols
@@ -936,7 +936,7 @@ func (ctx *transpileContext) mapSymbolToGoType(sym symbol.Symbol) string {
 	switch sym.Type() {
 	case environment.ANY_OBJ:
 		if genSym, ok := sym.(*symbol.GenericSymbol); ok {
-			return genSym.Name
+			return goName(genSym.Name)
 		}
 		return "any"
 	case environment.NUMBER_OBJ:
@@ -1081,9 +1081,9 @@ func Transpile(program *ast.Program, a *analyzer.Analyzer, opts TranspileOptions
 
 		// Add dummy usage for variables to prevent "declared but not used" errors
 		if letStmt, ok := stmt.(*ast.LetStatement); ok {
-			bodyBuf.WriteString(fmt.Sprintf("\t_ = %s\n", letStmt.Name.Value))
+			bodyBuf.WriteString(fmt.Sprintf("\t_ = %s\n", goName(letStmt.Name.Value)))
 		} else if constStmt, ok := stmt.(*ast.ConstStatement); ok {
-			bodyBuf.WriteString(fmt.Sprintf("\t_ = %s\n", constStmt.Name.Value))
+			bodyBuf.WriteString(fmt.Sprintf("\t_ = %s\n", goName(constStmt.Name.Value)))
 		}
 	}
 
@@ -1261,8 +1261,8 @@ func transpileMemoBinding(name string, fnLit *ast.FunctionLiteral, ctx *transpil
 				pt = t
 			}
 		}
-		params = append(params, fmt.Sprintf("%s %s", param.Name, pt))
-		paramNames = append(paramNames, param.Name)
+		params = append(params, fmt.Sprintf("%s %s", goName(param.Name), pt))
+		paramNames = append(paramNames, goName(param.Name))
 		paramGoTypes = append(paramGoTypes, pt)
 	}
 
@@ -1354,11 +1354,11 @@ func transpileMemoBinding(name string, fnLit *ast.FunctionLiteral, ctx *transpil
 	out.WriteString(fmt.Sprintf("var %s %s\n", wrapperName, sig))
 	out.WriteString(fmt.Sprintf("var %s %s\n", implName, sig))
 	out.WriteString(fmt.Sprintf("%s = %s {\n", wrapperName, sig))
-	out.WriteString(fmt.Sprintf("key := %s\n", keyExpr))
-	out.WriteString(fmt.Sprintf("if v, ok := %s.Load(key); ok {\n", cacheVar))
+	out.WriteString(fmt.Sprintf("_key := %s\n", keyExpr))
+	out.WriteString(fmt.Sprintf("if v, ok := %s.Load(_key); ok {\n", cacheVar))
 	out.WriteString(fmt.Sprintf("return v.(%s)\n", retType))
 	out.WriteString("}\n")
-	out.WriteString(fmt.Sprintf("result := %s(%s)\n", implName, strings.Join(paramNames, ", ")))
+	out.WriteString(fmt.Sprintf("_result := %s(%s)\n", implName, strings.Join(paramNames, ", ")))
 	if fnSym != nil && isSharableSymbol(fnSym.ReturnType()) {
 		// The cache is a long-lived second owner of whatever gets stored
 		// here, regardless of whether the impl's own return statement saw
@@ -1371,10 +1371,10 @@ func transpileMemoBinding(name string, fnLit *ast.FunctionLiteral, ctx *transpil
 		// stays set across every future cache hit that hands out this
 		// same pointer (see the `return v.(...)` cache-hit path above).
 		ctx.usedModules["cow_shared"] = true
-		out.WriteString("result = cajaShare(result)\n")
+		out.WriteString("_result = cajaShare(_result)\n")
 	}
-	out.WriteString(fmt.Sprintf("%s.Store(key, result)\n", cacheVar))
-	out.WriteString("return result\n")
+	out.WriteString(fmt.Sprintf("%s.Store(_key, _result)\n", cacheVar))
+	out.WriteString("return _result\n")
 	out.WriteString("}\n")
 	out.WriteString(fmt.Sprintf("%s = %s %s", implName, sig, body))
 
@@ -1616,7 +1616,7 @@ func transpileStatement(stmt ast.Statement, ctx *transpileContext) (string, erro
 		// An alias, so that an accepted value keeps the copy-on-write methods
 		// of its base type and can be used as one. Struct types may refer to
 		// it, and those are declared at package level.
-		alias := fmt.Sprintf("type %s = %s\n", s.Name.Value, baseTypeNoPtr)
+		alias := fmt.Sprintf("type %s = %s\n", goName(s.Name.Value), baseTypeNoPtr)
 		if ctx.packageLevelCode != nil {
 			ctx.packageLevelCode.WriteString(alias)
 		} else {
@@ -1626,7 +1626,7 @@ func transpileStatement(stmt ast.Statement, ctx *transpileContext) (string, erro
 		if strings.HasPrefix(baseTypeGo, "*") {
 			accepts, result = "val != nil && pred(val)", "val"
 		}
-		buf.WriteString(fmt.Sprintf("var validate_%s func(%s) *%s = func(val %s) *%s {\n	pred := %s\n	if %s {\n		return %s\n	}\n	return nil\n}\n", s.Name.Value, baseTypeGo, s.Name.Value, baseTypeGo, s.Name.Value, predGo, accepts, result))
+		buf.WriteString(fmt.Sprintf("var validate_%s func(%s) *%s = func(val %s) *%s {\n	pred := %s\n	if %s {\n		return %s\n	}\n	return nil\n}\n", s.Name.Value, baseTypeGo, goName(s.Name.Value), baseTypeGo, goName(s.Name.Value), predGo, accepts, result))
 		buf.WriteString(fmt.Sprintf("var _ = validate_%s", s.Name.Value)) // Go rejects unused variables
 		return buf.String(), nil
 	case *ast.TypeAliasStatement:
@@ -1636,12 +1636,13 @@ func transpileStatement(stmt ast.Statement, ctx *transpileContext) (string, erro
 			structName := baseName
 			receiverType := baseName
 			if len(s.TypeParameters) > 0 {
-				var tps []string
+				var tps, names []string
 				for _, tp := range s.TypeParameters {
-					tps = append(tps, fmt.Sprintf("%s any", tp))
+					tps = append(tps, fmt.Sprintf("%s any", goName(tp)))
+					names = append(names, goName(tp))
 				}
 				structName = fmt.Sprintf("%s[%s]", baseName, strings.Join(tps, ", "))
-				receiverType = fmt.Sprintf("%s[%s]", baseName, strings.Join(s.TypeParameters, ", "))
+				receiverType = fmt.Sprintf("%s[%s]", baseName, strings.Join(names, ", "))
 			}
 			buf.WriteString(fmt.Sprintf("type %s struct {\n", structName))
 			var sharableFieldNames, genericFieldNames []string
@@ -1983,7 +1984,7 @@ func resolveIdentifierGoName(e *ast.Identifier, ctx *transpileContext) string {
 			return sanitizeIdentifier(ctx.CurrentModulePath) + "_" + e.Value
 		}
 	}
-	return e.Value
+	return goName(e.Value)
 }
 
 func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, expectedType string, target symbol.Symbol) (string, error) {
@@ -2460,8 +2461,8 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 					pt = t
 				}
 			}
-			params = append(params, fmt.Sprintf("%s %s", param.Name, pt))
-			paramNames = append(paramNames, param.Name)
+			params = append(params, fmt.Sprintf("%s %s", goName(param.Name), pt))
+			paramNames = append(paramNames, goName(param.Name))
 		}
 		retType := ""
 		if fnSym != nil && !isNothingReturnType(fnSym.ReturnType()) {
@@ -2508,7 +2509,7 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 		if isGeneric {
 			var typeParamsGo []string
 			for _, tp := range fnSym.TypeParameters {
-				typeParamsGo = append(typeParamsGo, fmt.Sprintf("%s comparable", tp))
+				typeParamsGo = append(typeParamsGo, fmt.Sprintf("%s comparable", goName(tp)))
 			}
 			goFunc = fmt.Sprintf("func %s[%s](%s)", prefixIdentifier(ctx, fnSym.Name), strings.Join(typeParamsGo, ", "), strings.Join(params, ", "))
 		}
@@ -2927,5 +2928,5 @@ func prefixIdentifier(ctx *transpileContext, name string) string {
 			return sanitizeIdentifier(ctx.CurrentModulePath) + "_" + name
 		}
 	}
-	return name
+	return goName(name)
 }

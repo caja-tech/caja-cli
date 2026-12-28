@@ -418,3 +418,33 @@ log.info("field", p)
 [INFO] field 7
 `)
 }
+
+// BUG-10.
+func TestNamesThatMeanSomethingInGo(t *testing.T) {
+	expectOutput(t, `import "log"
+type Point struct {
+	x Number
+}
+define chan constraints Point with: fn(p: Point) -> Boolean { return p.x > 1 }
+let go = 1
+go = go + 1
+let go_ = 10
+const select = 3
+let range = fn(defer: Number, string: String) -> Number {
+	let switch = defer * 2
+	if (switch > 100) {
+		return range(defer - 1, string)
+	}
+	return switch
+}
+let func = fn<map>(var: map) -> map { return var }
+let goto = memo fn(key: Number, result: Number) -> Number { return key - result }
+let strings = [1]
+let fmt = strings
+fmt[0] = 2 ^ 3
+let p: chan? = Point { x: 2 }
+log.info("sum ${go} ${go_} ${select}", range(51, "a") + func(1) + goto(9, 2))
+log.info("arrays", strings[0] + fmt[0])
+log.info("constraint", p != nil)
+`, "[INFO] sum 2 10 3 108\n[INFO] arrays 9\n[INFO] constraint true\n")
+}
