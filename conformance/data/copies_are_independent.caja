@@ -1,0 +1,26 @@
+import "log"
+type Box struct {
+	items [Number]
+}
+let a = [1, 2]
+let b = a
+b[0] = 9
+log.info("a", a)
+log.info("b", b)
+let m = {"k": 1}
+let n = m
+n["k"] = 2
+log.info("m", m)
+log.info("n", n)
+let s = Box { items: [1] }
+let t = s
+t.items[0] = 7
+log.info("s", s.items)
+log.info("t", t.items)
+let change = fn(xs: [Number]) -> [Number] {
+	let own = xs
+	own[0] = 100
+	return own
+}
+log.info("changed", change(a))
+log.info("a after call", a)

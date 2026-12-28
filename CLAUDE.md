@@ -35,6 +35,13 @@ Two cross-cutting support packages sit underneath/beside that chain:
 - **[internal/project](internal/project/CLAUDE.md)** — reads/writes `cajaproj.yml`, the manifest a `caja init`-scaffolded project (web-app, http-api) declares its type in, letting `build`/`run`/`serve`/`listen` auto-discover the entry file and branch behavior by type.
 - **[internal/text](internal/text/CLAUDE.md)** — trivial substring helper; test-only, not load-bearing production code.
 
+## The Caja runtime (in progress)
+
+A Rust runtime that will replace the Go backend. Read [docs/runtime/PLAN.md](docs/runtime/PLAN.md) for the phases and [docs/runtime/IL.md](docs/runtime/IL.md) for the language it runs.
+
+- **[runtime](runtime)** — the Rust workspace. Run `cargo test` from inside it.
+- **[conformance](conformance/README.md)** — programs with hand-written expected results that every backend must pass.
+
 ## The composition root and the client
 
 - **[cmd/cli](cmd/cli/CLAUDE.md)** — the Cobra-based `caja` binary: `init`, `run`, `build`, `serve`, `listen`, `encode`, `decode`, `lsp` subcommands, wiring together everything above.

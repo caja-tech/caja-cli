@@ -1,0 +1,6 @@
+import "log"
+log.info("million", 1000000)
+# One more than a 64-bit float can hold exactly.
+log.info("big literal", 9007199254740993)
+let n = 9007199254740992
+log.info("big sum", n + 1)

@@ -1,0 +1,15 @@
+import "log"
+import "string"
+let s = " Olá caja "
+log.info("len counts characters", string.len("Olá"))
+log.info("charAt", string.charAt("Olá", 2))
+log.info("substring", string.substring("abcdef", 1, 4))
+log.info("trim", "[" + string.trim(s) + "]")
+log.info("upper", string.toUpper("Olá"))
+log.info("lower", string.toLower("ABC"))
+log.info("split", string.split("a,b,c", ","))
+log.info("join", string.join(["a", "b"], "-"))
+log.info("replace", string.replace("a.b.c", ".", "/"))
+log.info("contains", string.contains(s, "caja"))
+log.info("startsWith", string.startsWith("caja", "ca"))
+log.info("endsWith", string.endsWith("caja", "ca"))

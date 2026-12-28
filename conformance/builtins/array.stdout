@@ -1,0 +1,8 @@
+[INFO] push [1, 2, 3, 4]
+[INFO] pop [1, 2]
+[INFO] head 1
+[INFO] tail [2, 3]
+[INFO] last 3
+[INFO] slice [1, 2]
+[INFO] join [1, 2, 3, 4]
+[INFO] unchanged [1, 2, 3]

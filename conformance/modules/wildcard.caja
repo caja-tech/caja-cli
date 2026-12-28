@@ -1,0 +1,3 @@
+import "log"
+import * from "./lib/shapes"
+log.info("wildcard", area(Square { side: 4 }))

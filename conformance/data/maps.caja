@@ -1,0 +1,13 @@
+import "log"
+import "map"
+let ages = {"bob": 30, "ana": 20}
+log.info("map", ages)
+log.info("read", ages["ana"])
+ages["cid"] = 40
+ages["bob"] = 31
+log.info("write", ages)
+log.info("has", map.containsKey(ages, "zed"))
+log.info("delete", map.delete(ages, "bob"))
+log.info("original", ages)
+log.info("keys", map.keys(ages))
+log.info("values", map.values(ages))

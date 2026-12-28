@@ -1,0 +1,12 @@
+import "log"
+import "array"
+type Trade struct {
+	price Number
+}
+let total = memo fn(trades: [Trade]) -> Number {
+	log.info("computing", array.len(trades))
+	return trades[0].price
+}
+log.info("first", total([Trade { price: 10 }]))
+log.info("equal content", total([Trade { price: 10 }]))
+log.info("other content", total([Trade { price: 11 }]))

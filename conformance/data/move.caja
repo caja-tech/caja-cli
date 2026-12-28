@@ -1,0 +1,8 @@
+import "log"
+import "array"
+let data = [1, 2]
+let more = array.push(move data, 3)
+log.info("moved", more)
+let kept = [1]
+log.info("pushed", array.push(kept, 2))
+log.info("kept", kept)

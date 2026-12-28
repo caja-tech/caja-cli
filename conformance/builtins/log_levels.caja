@@ -1,0 +1,4 @@
+import "log"
+log.info("a", 1)
+log.warn("b", "text")
+log.error("c", [true])

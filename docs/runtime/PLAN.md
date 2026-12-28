@@ -47,6 +47,8 @@ The goal is to replace the Go backend with [Caja IL](IL.md) and a Rust runtime, 
 - **Go:** IL model and text writer; generator for numbers, strings, booleans, `let`/`const`, assignment, `if`, functions, direct calls, tail calls, interpolation and `log.info`/`warn`/`error`.
 - **Rust:** decimal128 numbers, IL reader, verifier, interpreter loop, traps with Caja locations.
 - **CLI:** `caja build --backend il` writes `.cajail`; `caja start file.cajail` runs it; `caja run --backend il` does both.
+- **Finding the runtime:** `caja` uses the path in `CAJA_RT` if it is set, for development, and otherwise looks for `caja-rt` (`caja-rt.exe` on Windows) next to its own executable, after resolving symbolic links. It never searches `PATH`, where it could pick up another version. If neither exists, or `CAJA_RT` points to nothing, the error names the path it tried.
+- **Running it:** `caja start` passes through arguments, standard input, output and error, signals and the exit code.
 
 First task: choose the decimal library. It must give 34 digits, half-even rounding and correct `sqrt`, `pow` and `log`. If none qualifies, use the best one for the basic operations and write the rest ourselves.
 

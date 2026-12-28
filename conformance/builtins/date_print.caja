@@ -1,0 +1,3 @@
+import "log"
+let d = '2026-12-28'
+log.info("date", d)

@@ -1,0 +1,8 @@
+import "log"
+let name = "Ana"
+let price = 2.5
+log.info("concat", "Hi, " + name)
+log.info("interpolation", "${name} pays ${price} ok=${true}")
+log.info("escapes", "a\tb \"q\" \$5")
+log.info("equal", name == "Ana")
+log.info("different", name != "Ana")

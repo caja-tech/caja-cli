@@ -1,0 +1,10 @@
+[INFO] add 9
+[INFO] sub -5
+[INFO] mul 14
+[INFO] div 3.5
+[INFO] mod 1
+[INFO] mod keeps the sign of the dividend -1
+[INFO] pow 49
+[INFO] precedence 13
+[INFO] grouping 27
+[INFO] negate -5

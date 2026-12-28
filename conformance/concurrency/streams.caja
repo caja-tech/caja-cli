@@ -1,0 +1,13 @@
+import "log"
+type Sale struct {
+	amount Number
+}
+let discount = fn(s: Sale, pct: Number) -> Sale {
+	return Sale { amount: s.amount - s.amount * pct / 100 }
+}
+let amount = fn(s: Sale) -> Number { return s.amount }
+let twice = fn(s: Sale) -> Number { return s.amount * 2 }
+let add = fn(a: Number, b: Number) -> Number { return a + b }
+let sales = [Sale { amount: 100 }, Sale { amount: 200 }, Sale { amount: 300 }]
+log.info("in order", sales |>> discount(50) |>> amount)
+log.info("joined", sales |>> (amount & twice) |>> add)

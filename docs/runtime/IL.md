@@ -329,6 +329,8 @@ error: division by zero
     at main (pricing.caja:12)
 ```
 
+The conformance suite fixes the wording of each message: `division by zero`, `index out of range`, `index must be a whole number`, `key not found`, `invalid date pattern`.
+
 The verifier reports the IL line instead, because its errors mean a compiler bug or a hand-edited file.
 
 The text form used by `text`, `log.*` and printed results:
@@ -353,6 +355,8 @@ Each difference below was checked by running the current backend, except the thr
 |---|---|---|
 | `a + b` with `0.1` and `0.2` in variables | `0.30000000000000004` | `0.3` |
 | `log.info` of `1000000` | `1e+06` | `1000000` |
+| `1 / 3` | `0.3333333333333333` (about 16 digits) | 34 digits |
+| The literal `9007199254740993` | `9.007199254740992e+15` | `9007199254740993` |
 | `1 / 0` | `+Inf` | Trap |
 | `arr[i]` with `i = 1.9` | Element 1 | Trap |
 | Two equal structs or arrays, `==` | `false`; `true` only while they share storage | `true` |

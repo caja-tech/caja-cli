@@ -1,0 +1,12 @@
+import "log"
+type Node struct {
+	value Number
+	next Node?
+}
+let last = Node { value: 2, next: nil }
+let first = Node { value: 1, next: last }
+log.info("chain", first.next?.value)
+log.info("end", first.next?.next?.value)
+log.info("nil", last.next)
+log.info("is nil", last.next == nil)
+log.info("not nil", first.next != nil)

@@ -1,0 +1,10 @@
+import "log"
+import "array"
+let items = [1, 2, 3]
+log.info("array", items)
+log.info("index", items[1])
+items[0] = 9
+log.info("write", items)
+log.info("nested", [[1, 2], [3]])
+log.info("nested index", [[1, 2], [3]][1][0])
+log.info("length", array.len(items))

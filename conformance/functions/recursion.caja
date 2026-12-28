@@ -1,0 +1,15 @@
+import "log"
+let fact = fn(n: Number) -> Number {
+	if (n <= 1) {
+		return 1
+	}
+	return n * fact(n - 1)
+}
+let count = fn(n: Number, acc: Number) -> Number {
+	if (n == 0) {
+		return acc
+	}
+	return count(n - 1, acc + 1)
+}
+log.info("fact", fact(5))
+log.info("tail calls", count(200000, 0))

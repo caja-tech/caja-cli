@@ -1,0 +1,13 @@
+type Square struct {
+	side Number
+}
+
+let area = fn(s: Square) -> Number {
+	return s.side * s.side
+}
+
+let double = fn(n: Number) -> Number {
+	return n * 2
+}
+
+private let hidden = 99

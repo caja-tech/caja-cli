@@ -1,0 +1,14 @@
+import "log"
+let double = fn(x: Number) -> Number { return x * 2 }
+let triple = fn(x: Number) -> Number { return x * 3 }
+let sum = fn(x: Number, y: Number) -> Number {
+	log.info("sum called", "${x},${y}")
+	return x + y
+}
+let active a = 1
+let active b = double(react a)
+let active c = triple(react a)
+let active d = sum(react b, react c)
+log.info("before", d)
+a = 2
+log.info("after", d)

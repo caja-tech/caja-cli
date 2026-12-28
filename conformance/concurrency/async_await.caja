@@ -1,0 +1,8 @@
+import "log"
+let slow = fn(n: Number) -> Number { return n * 2 }
+let a = async slow(1)
+let b = async slow(2)
+await a & b
+let x = unwrap a
+let y = unwrap b
+log.info("total", x + y)

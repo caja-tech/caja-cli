@@ -2783,3 +2783,26 @@ func TestMemoModifierErrors(t *testing.T) {
 		})
 	}
 }
+
+// TestNumberLiteralKeepsSourceText guards the text the IL backend copies into
+// its exact decimals: Value is a float64 and has already lost these digits.
+func TestNumberLiteralKeepsSourceText(t *testing.T) {
+	for _, text := range []string{"9007199254740993", "0.1000000000000000055", "1.50"} {
+		p := New(lexer.New(text))
+		program := p.Parse()
+		if len(p.Errors()) != 0 {
+			t.Fatalf("%s: unexpected parser errors: %v", text, p.Errors())
+		}
+		statement, ok := program.Statements[0].(*ast.ExpressionStatement)
+		if !ok {
+			t.Fatalf("%s: got a %T", text, program.Statements[0])
+		}
+		literal, ok := statement.Expression.(*ast.NumberLiteral)
+		if !ok {
+			t.Fatalf("%s: got a %T", text, statement.Expression)
+		}
+		if literal.TokenLiteral() != text {
+			t.Errorf("got %q, want %q", literal.TokenLiteral(), text)
+		}
+	}
+}

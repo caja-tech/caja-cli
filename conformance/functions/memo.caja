@@ -1,0 +1,15 @@
+import "log"
+let slow = memo fn(n: Number) -> Number {
+	log.info("computing", n)
+	return n * n
+}
+log.info("first", slow(4))
+log.info("second", slow(4))
+log.info("other", slow(5))
+let fib = memo fn(n: Number) -> Number {
+	if (n < 2) {
+		return n
+	}
+	return fib(n - 1) + fib(n - 2)
+}
+log.info("fib", fib(25))

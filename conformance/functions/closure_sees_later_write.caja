@@ -1,0 +1,8 @@
+import "log"
+let run = fn() -> Number {
+	let n = 1
+	let read = fn() -> Number { return n }
+	n = 5
+	return read()
+}
+log.info("read", run())

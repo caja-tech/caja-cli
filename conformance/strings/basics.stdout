@@ -1,0 +1,5 @@
+[INFO] concat Hi, Ana
+[INFO] interpolation Ana pays 2.5 ok=true
+[INFO] escapes a	b "q" $5
+[INFO] equal true
+[INFO] different false

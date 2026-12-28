@@ -1,0 +1,8 @@
+import "log"
+let yes = true
+let no = false
+log.info("and", yes and no)
+log.info("or", yes or no)
+log.info("xor", yes xor yes)
+log.info("not", !no)
+log.info("eq", yes == no)

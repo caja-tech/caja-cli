@@ -1,0 +1,5 @@
+import "log"
+let double = fn(x: Number) -> Number { return x * 2 }
+let add = fn(x: Number, y: Number) -> Number { return x + y }
+log.info("piped", 5 |> double |> add(1))
+log.info("dot call", 5.double().add(1))

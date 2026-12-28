@@ -1,0 +1,9 @@
+import "log"
+import "date"
+let d = '2028-02-28'
+log.info("year", date.year(d))
+log.info("month", date.month(d))
+log.info("day", date.day(d))
+let next = date.addDays(d, 2)
+log.info("leap year", date.day(next))
+log.info("diff", date.diffDays(d, next))

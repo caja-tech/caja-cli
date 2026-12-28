@@ -1,0 +1,5 @@
+import "log"
+import "map"
+let names = {10: "ten", 2: "two", 1: "one"}
+log.info("keys", map.keys(names))
+log.info("read", names[2])

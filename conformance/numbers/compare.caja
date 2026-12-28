@@ -1,0 +1,9 @@
+import "log"
+let a = 1.5
+let b = 2
+log.info("lt", a < b)
+log.info("gt", a > b)
+log.info("lteq", b <= 2)
+log.info("gteq", a >= b)
+log.info("eq", b == 2.0)
+log.info("neq", a != b)

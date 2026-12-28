@@ -1,0 +1,4 @@
+import "log"
+import "time"
+let ok = time.parse("2006-01-02", "2026-12-28")
+log.info("match", ok != nil)

@@ -1,0 +1,6 @@
+[INFO] lt true
+[INFO] gt false
+[INFO] lteq true
+[INFO] gteq false
+[INFO] eq true
+[INFO] neq true
