@@ -2,7 +2,7 @@
 
 This continues [PLAN.md](PLAN.md), whose phases 0 to 8 are implemented. It covers trace mode, `caja check`, record and replay, multi-threading, binary IL and a JIT. The rules of the first plan still apply: one phase at a time, each with its own commit, `IL.md` changes in the same commit, and a phase is done when its "Done when" list passes.
 
-**Status:** phases 9, 10 and 11 are implemented. The rest is proposed.
+**Status:** phases 9 to 12 are implemented. The rest is proposed.
 
 ## Overview
 
@@ -146,6 +146,34 @@ To get right:
    - Link-time optimization in the release build, which sets no options today.
 
 **Done when** the benchmarks are in the repository, all number vectors still match, and the results before and after are in this file.
+
+**Results.** Implemented. `go run ./benchmarks` measures the runtime, and `-against` compares it with another one. This is the processor time of the fastest of 20 runs, on the same Apple silicon Mac:
+
+| Program | Before | After | Change |
+|---|---|---|---|
+| Arrays | 94.0 ms | 47.5 ms | -49% |
+| Calls | 54.6 ms | 42.1 ms | -23% |
+| Closures | 64.9 ms | 46.7 ms | -28% |
+| Decimals | 116.6 ms | 44.2 ms | -62% |
+| Maps | 74.6 ms | 46.2 ms | -38% |
+| Streams | 47.3 ms | 39.8 ms | -16% |
+| Strings | 171.5 ms | 90.2 ms | -47% |
+| Structs | 123.2 ms | 96.3 ms | -22% |
+| Whole numbers | 144.0 ms | 65.7 ms | -54% |
+| Loading 3,000 functions | 136.2 ms | 118.5 ms | -13% |
+| All (geometric mean) | | | -37% |
+
+A runtime compared with itself gives up to 6% for a single program, so smaller differences mean nothing.
+
+What helped:
+
+- Whole numbers below 2^64 have a short path, and dividing by a number below 2^64 no longer needs big integers.
+- Registers that hold nothing to free aren't dropped, and a tail call reuses the registers of the running call.
+- Built-ins take their arguments from the registers, and texts are put together in one buffer. Both needed memory from the system each time.
+- `fuse.rs` joins constants with the instruction that uses them, and comparisons with the jump after them, while loading. A traced program keeps its own instructions.
+- Loading uses a faster hash for names, and goes through what instructions read without making lists.
+
+What didn't: link-time optimization. It was measured twice, at +1.2% and -1.7%, which is chance. It makes the file 15% smaller, but a build takes about five times as long, so it's off.
 
 ## Phase 13: Multi-threading
 

@@ -63,10 +63,20 @@ fn scale_up(value: u128, power: i32) -> Option<u128> {
     value.checked_mul(10u128.checked_pow(power)?)
 }
 
+/// Whether the last digit is 0. Dividing 128 bits is slow, so this adds two
+/// remainders instead: 2^64 is one more than a multiple of 5.
+fn ends_with_zero(value: u128) -> bool {
+    let (high, low) = ((value >> 64) as u64, value as u64);
+    low.is_multiple_of(2) && (high % 5 + low % 5).is_multiple_of(5)
+}
+
 /// Drops the last digits of a number, and compares them with a half.
 fn divide_by_ten(value: u128, times: u32) -> (u128, Ordering) {
     match 10u128.checked_pow(times) {
-        Some(unit) => (value / unit, (value % unit).cmp(&(unit / 2))),
+        Some(unit) => {
+            let kept = value / unit;
+            (kept, (value - kept * unit).cmp(&(unit / 2)))
+        }
         None => (0, Ordering::Less),
     }
 }
@@ -82,6 +92,28 @@ impl Number {
         exponent: 0,
         negative: false,
     };
+
+    /// The coefficients of two whole numbers below 2^64. Most numbers in
+    /// programs are, and what they give needs no rescaling and hardly any
+    /// rounding.
+    #[inline]
+    fn small(self, other: Number) -> Option<(u64, u64)> {
+        if self.exponent | other.exponent != 0 {
+            return None;
+        }
+        let a = u64::try_from(self.coefficient).ok()?;
+        Some((a, u64::try_from(other.coefficient).ok()?))
+    }
+
+    /// A whole number with less than 34 digits.
+    #[inline]
+    fn whole(negative: bool, coefficient: u128) -> Number {
+        Number {
+            coefficient,
+            exponent: 0,
+            negative: negative && coefficient != 0,
+        }
+    }
 
     /// Rounds an exact value to a canonical number.
     fn from_exact(negative: bool, mut coefficient: u128, mut exponent: i32) -> Result<Number> {
@@ -110,7 +142,7 @@ impl Number {
         if magnitude < MIN_MAGNITUDE {
             return Ok(Number::ZERO);
         }
-        while exponent < 0 && coefficient.is_multiple_of(10) {
+        while exponent < 0 && ends_with_zero(coefficient) {
             coefficient /= 10;
             exponent += 1;
         }
@@ -191,7 +223,24 @@ impl Number {
         ))
     }
 
+    #[inline]
     pub fn checked_add(self, other: Number) -> Result<Number> {
+        let Some((a, b)) = self.small(other) else {
+            return self.add_exactly(other);
+        };
+        Ok(if self.negative == other.negative {
+            Number::whole(self.negative, u128::from(a) + u128::from(b))
+        } else {
+            let negative = if a >= b {
+                self.negative
+            } else {
+                other.negative
+            };
+            Number::whole(negative, a.abs_diff(b).into())
+        })
+    }
+
+    fn add_exactly(self, other: Number) -> Result<Number> {
         if self.is_zero() {
             return Ok(other);
         }
@@ -246,6 +295,12 @@ impl Number {
 
     pub fn checked_mul(self, other: Number) -> Result<Number> {
         let negative = self.negative != other.negative;
+        if let Some((a, b)) = self.small(other) {
+            let product = u128::from(a) * u128::from(b);
+            if product < COEFFICIENT_LIMIT {
+                return Ok(Number::whole(negative, product));
+            }
+        }
         let exponent = i32::from(self.exponent) + i32::from(other.exponent);
         if let Some(product) = self.coefficient.checked_mul(other.coefficient) {
             return Number::from_exact(negative, product, exponent);
@@ -259,9 +314,17 @@ impl Number {
             return Err(NumberError::DivisionByZero);
         }
         let negative = self.negative != other.negative;
+        if let Some((a, b)) = self.small(other)
+            && a % b == 0
+        {
+            return Ok(Number::whole(negative, (a / b).into()));
+        }
         let exponent = i32::from(self.exponent) - i32::from(other.exponent);
         if self.coefficient.is_multiple_of(other.coefficient) {
             return Number::from_exact(negative, self.coefficient / other.coefficient, exponent);
+        }
+        if let Ok(divisor) = u64::try_from(other.coefficient) {
+            return self.divide_by_small(divisor, negative, exponent);
         }
         // Enough extra digits for the quotient to have more than 34.
         let extra = 2 * DIGITS as usize + 2;
@@ -276,10 +339,37 @@ impl Number {
         )
     }
 
+    /// Long division, with up to 19 digits in each step. A remainder below 2^64
+    /// times 10^19 fits in 128 bits.
+    fn divide_by_small(self, divisor: u64, negative: bool, mut exponent: i32) -> Result<Number> {
+        // So many digits leave room for one more below them.
+        const MOST: u32 = 37;
+        let divisor = u128::from(divisor);
+        let mut quotient = self.coefficient / divisor;
+        let mut remainder = self.coefficient - quotient * divisor;
+        while remainder != 0 {
+            let digits = digit_count(quotient);
+            if digits > DIGITS + 1 {
+                // The last digit says that there is more, as in `from_big`.
+                return Number::from_exact(negative, quotient * 10 + 1, exponent - 1);
+            }
+            let step = (MOST - digits).min(19);
+            let unit = 10u128.pow(step);
+            let next = remainder * unit;
+            quotient = quotient * unit + next / divisor;
+            remainder = next % divisor;
+            exponent -= step as i32;
+        }
+        Number::from_exact(negative, quotient, exponent)
+    }
+
     /// The remainder has the sign of `self` and is always exact.
     pub fn checked_rem(self, other: Number) -> Result<Number> {
         if other.is_zero() {
             return Err(NumberError::DivisionByZero);
+        }
+        if let Some((a, b)) = self.small(other) {
+            return Ok(Number::whole(self.negative, (a % b).into()));
         }
         if let Some((a, b, exponent)) = self.aligned(other) {
             return Number::from_exact(self.negative, a % b, exponent);
@@ -730,6 +820,11 @@ impl fmt::Display for Number {
         }
         if self.negative {
             f.write_str("-")?;
+        }
+        if self.exponent == 0
+            && let Ok(whole) = u64::try_from(self.coefficient)
+        {
+            return write!(f, "{whole}");
         }
         let digits = self.coefficient.to_string();
         let magnitude = self.magnitude();

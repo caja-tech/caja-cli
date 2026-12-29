@@ -1,0 +1,11 @@
+import "log"
+import "array"
+let fill = fn(n: Number, xs: [Number]) -> [Number] {
+	if (n == 0) { return xs }
+	return fill(n - 1, array.push(xs, n % 7))
+}
+let total = fn(xs: [Number], i: Number, sum: Number) -> Number {
+	if (i == array.len(xs)) { return sum }
+	return total(xs, i + 1, sum + xs[i])
+}
+log.info("arrays", total(fill(150000, []), 0, 0))

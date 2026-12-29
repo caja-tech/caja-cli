@@ -1080,6 +1080,7 @@ impl Expressions<'_> {
                     Comparison::Le => "<=",
                     Comparison::Gt => ">",
                     Comparison::Ge => ">=",
+                    Comparison::Eq => "==",
                 };
                 binary(text, *a, sign, *b);
             }

@@ -63,11 +63,11 @@ pub fn system_name(call: SystemCall) -> &'static str {
     found.expect("the table has all of them").0
 }
 
-/// A function that takes these arguments. It owns them, so that it can change
+/// A function that takes these arguments. Nobody needs them after it, so it can change
 /// one in place if nothing else uses it.
 macro_rules! native {
     (|$($argument:pat_param),+| $result:expr) => {
-        |mut arguments: Vec<Value>| match arguments.as_mut_slice() {
+        |arguments: &mut [Value]| match arguments {
             [$($argument),+] => $result,
             _ => unreachable!("the verifier checks the arguments of every built-in"),
         }

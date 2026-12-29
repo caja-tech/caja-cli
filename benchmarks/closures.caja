@@ -1,0 +1,14 @@
+import "log"
+let below = fn(most: Number) -> fn(Number) -> Boolean {
+	return fn(n: Number) -> Boolean { return n < most }
+}
+let times = fn(factor: Number) -> fn(Number) -> Number {
+	return fn(n: Number) -> Number { return n * factor }
+}
+let sum = fn(n: Number, total: Number, change: fn(Number) -> Number, keep: fn(Number) -> Boolean) -> Number {
+	if (n == 0) { return total }
+	let changed = change(n)
+	if (keep(changed)) { return sum(n - 1, total + changed, change, keep) }
+	return sum(n - 1, total, change, keep)
+}
+log.info("closures", sum(150000, 0, times(3), below(300000)))

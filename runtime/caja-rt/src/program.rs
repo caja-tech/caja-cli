@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use crate::number::Number;
 use crate::value::{Key, Origin, StructType, Value};
 
 /// A register's position in its function's frame.
@@ -86,6 +87,8 @@ pub enum Comparison {
     Le,
     Gt,
     Ge,
+    /// Only `fuse` uses it.
+    Eq,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -144,7 +147,8 @@ pub enum Step {
 }
 
 /// A pure built-in. The verifier makes sure it gets the arguments it expects.
-pub type NativeFunction = fn(Vec<Value>) -> Result<Value, String>;
+/// It can take them, or change one in place if nothing else uses it.
+pub type NativeFunction = fn(&mut [Value]) -> Result<Value, String>;
 
 /// Tells whether a value has a type. It only looks at what the static type
 /// leaves open, and never deeper than the type is.
@@ -275,6 +279,14 @@ pub enum Op {
     Is(Register, Register, Check),
     /// The text names the type, for the error.
     Check(Register, Source, Box<(Check, String)>),
+
+    // `fuse` makes these out of the others.
+    /// The second operand is a constant.
+    ArithmeticWith(Arithmetic, Register, Register, Number),
+    CompareWith(Comparison, Register, Register, Value),
+    /// Jumps when the comparison gives this Boolean.
+    JumpIfCompared(Comparison, bool, Register, Register, usize),
+    JumpIfComparedWith(Comparison, bool, Register, Value, usize),
 }
 
 impl Details {
@@ -316,6 +328,8 @@ impl Op {
             | Op::Struct(d, ..)
             | Op::Get(d, ..)
             | Op::Is(d, ..)
+            | Op::ArithmeticWith(_, d, ..)
+            | Op::CompareWith(_, d, ..)
             | Op::Check(d, ..) => Some(*d),
             Op::Call(d, ..) | Op::CallValue(d, ..) | Op::Wait(d, _) | Op::System(d, ..) => *d,
             // The last three change a variable, not the register that holds it.
@@ -323,6 +337,8 @@ impl Op {
             | Op::Jump(_)
             | Op::JumpIf(..)
             | Op::JumpIfNil(..)
+            | Op::JumpIfCompared(..)
+            | Op::JumpIfComparedWith(..)
             | Op::Return(_)
             | Op::Trap(_)
             | Op::TailCall(..)
@@ -334,7 +350,22 @@ impl Op {
 
     pub fn jump_target(&self) -> Option<usize> {
         match self {
-            Op::Jump(target) | Op::JumpIf(_, _, target) | Op::JumpIfNil(_, target) => Some(*target),
+            Op::Jump(target)
+            | Op::JumpIf(_, _, target)
+            | Op::JumpIfNil(_, target)
+            | Op::JumpIfCompared(.., target)
+            | Op::JumpIfComparedWith(.., target) => Some(*target),
+            _ => None,
+        }
+    }
+
+    pub fn jump_target_mut(&mut self) -> Option<&mut usize> {
+        match self {
+            Op::Jump(target)
+            | Op::JumpIf(_, _, target)
+            | Op::JumpIfNil(_, target)
+            | Op::JumpIfCompared(.., target)
+            | Op::JumpIfComparedWith(.., target) => Some(target),
             _ => None,
         }
     }

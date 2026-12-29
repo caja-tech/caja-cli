@@ -1,0 +1,8 @@
+import "log"
+let count = fn(n: Number, seen: map[String]Number) -> Number {
+	if (n == 0) { return seen["3"] }
+	let next = seen
+	next["${n % 500}"] = n
+	return count(n - 1, next)
+}
+log.info("maps", count(100000, {"3": 0}))

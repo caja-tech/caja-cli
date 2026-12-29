@@ -1,5 +1,7 @@
 """Prints test vectors for number.rs: python3 number_vectors.py [count] [seed].
-With "functions" as the only argument, prints function_vectors.txt instead.
+With "functions" as the only argument, prints function_vectors.txt instead, and
+with "edges" edge_vectors.txt: numbers near those where number.rs takes a
+shorter way.
 
 Results are computed with far more digits than needed and then rounded once,
 half to even, so they don't depend on Python's own 34-digit rounding.
@@ -91,4 +93,28 @@ def functions():
         print("fixed", a, places, text)
 
 
-functions() if sys.argv[1:] == ["functions"] else main()
+def edges():
+    rng = random.Random(3)
+    wide = Context(prec=13000, Emax=999999, Emin=-999999)
+    near = [0, 5, 10, 100, 2 ** 32, 2 ** 63, 2 ** 64, 10 ** 17, 10 ** 19, 10 ** 33, 10 ** 34, 2 ** 113]
+    most = 10 ** 34 - 1
+
+    def pick():
+        value = rng.choice(near) + rng.randint(-3, 3)
+        if rng.random() < .3:
+            value = rng.randrange(10 ** rng.randint(1, 34))
+        value = max(-most, min(most, value)) * rng.choice([1, 1, -1])
+        return f"{value}e{rng.choice([0, 0, 0, 0, -1, -2, -17, -33, 3])}"
+
+    for _ in range(1500):
+        op, a, b = rng.choice(["add", "sub", "mul", "div", "rem"]), pick(), pick()
+        x, y = Decimal(a), Decimal(b)
+        if op in ("div", "rem") and y == 0:
+            print(op, a, b, "division_by_zero")
+            continue
+        exact = {"add": wide.add, "sub": wide.subtract, "rem": wide.remainder,
+                 "mul": WIDE.multiply, "div": WIDE.divide}[op]
+        print(op, a, b, result(exact(x, y)))
+
+
+{("functions",): functions, ("edges",): edges}.get(tuple(sys.argv[1:]), main)()

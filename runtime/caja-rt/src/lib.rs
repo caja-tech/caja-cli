@@ -6,6 +6,8 @@
 pub mod builtins;
 pub mod bundle;
 mod explain;
+mod fuse;
+mod hash;
 pub mod host;
 pub mod http;
 mod http_values;

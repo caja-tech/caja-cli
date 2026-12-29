@@ -11,8 +11,8 @@ use caja_rt::number::Number;
 use caja_rt::syntax::Type;
 use caja_rt::value::{Key, Value};
 
-fn call(name: &str, arguments: Vec<Value>) -> Result<Value, String> {
-    native(name).unwrap()(arguments)
+fn call(name: &str, mut arguments: Vec<Value>) -> Result<Value, String> {
+    native(name).unwrap()(&mut arguments)
 }
 
 fn number(value: i128) -> Value {

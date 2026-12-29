@@ -153,6 +153,34 @@ pub struct StructType {
 }
 
 impl Value {
+    /// Whether the value is all there is of it, so that a copy of its bytes is
+    /// another one, and dropping it does nothing.
+    #[inline]
+    fn is_plain(&self) -> bool {
+        matches!(
+            self,
+            Value::Unset | Value::Nil | Value::Number(_) | Value::Boolean(_)
+        )
+    }
+
+    /// Drops the value. This is faster for plain ones, which are most of those
+    /// in registers.
+    #[inline]
+    pub(crate) fn discard(self) {
+        if self.is_plain() {
+            std::mem::forget(self);
+        }
+    }
+
+    /// Clones the value. This is faster for numbers.
+    #[inline]
+    pub(crate) fn copy(&self) -> Value {
+        match self {
+            Value::Number(number) => Value::Number(*number),
+            value => value.clone(),
+        }
+    }
+
     pub fn array(items: Vec<Value>) -> Value {
         Value::Array(Rc::new(Array {
             items,

@@ -2,11 +2,13 @@
 //! `docs/runtime/IL.md` lists the checks. A program that passes can trap, but
 //! it can't make the interpreter panic.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use std::rc::Rc;
 
 use crate::builtins;
+use crate::fuse::fuse;
+use crate::hash::{FastMap, FastSet};
 use crate::program::{
     self, Arithmetic, Check, Comparison, Details, HttpTypes, Location, Op, Program, Register,
     Source, Step,
@@ -49,15 +51,15 @@ const EFFECTS: [&str; 7] = [
 
 /// Everything a function body can refer to.
 struct Names<'a> {
-    functions: HashMap<&'a str, (usize, Signature)>,
-    globals: HashMap<&'a str, (usize, Type)>,
-    structs: HashMap<&'a str, StructInfo<'a>>,
-    unions: HashMap<&'a str, &'a [String]>,
+    functions: FastMap<&'a str, (usize, Signature)>,
+    globals: FastMap<&'a str, (usize, Type)>,
+    structs: FastMap<&'a str, StructInfo<'a>>,
+    unions: FastMap<&'a str, &'a [String]>,
     builtins: HashMap<String, Vec<syntax::Signature>>,
     entry: usize,
     /// The positions of the memo functions.
-    memo: HashSet<usize>,
-    needs: HashSet<&'a str>,
+    memo: FastSet<usize>,
+    needs: FastSet<&'a str>,
     files: usize,
     /// Whether to keep what a trace needs.
     is_traced: bool,
@@ -75,7 +77,7 @@ impl<'a> Names<'a> {
                     self.unions.insert(name, variants);
                 }
                 Definition::Struct(fields) => {
-                    let mut seen = HashSet::new();
+                    let mut seen = FastSet::default();
                     if let Some(field) = fields.iter().find(|f| !seen.insert(&f.name)) {
                         let message = format!("field '{}' is declared twice", field.name);
                         return error(declaration.line, message);
@@ -298,7 +300,7 @@ impl<'a> Names<'a> {
     /// The result of a built-in for arguments of these types. `None` if it
     /// doesn't take them.
     fn fit(&self, signature: &syntax::Signature, given: &[&Type]) -> Option<Type> {
-        let mut variables = HashMap::new();
+        let mut variables = FastMap::default();
         let fits = signature.parameters.len() == given.len()
             && (signature.parameters.iter().zip(given))
                 .all(|(wanted, given)| self.bind(wanted, given, &mut variables));
@@ -307,7 +309,7 @@ impl<'a> Names<'a> {
 
     /// Whether a value of type `given` can be a `wanted`, which may contain
     /// type variables. The first type a variable stands for decides it.
-    fn bind(&self, wanted: &Type, given: &Type, variables: &mut HashMap<Rc<str>, Type>) -> bool {
+    fn bind(&self, wanted: &Type, given: &Type, variables: &mut FastMap<Rc<str>, Type>) -> bool {
         if let Some(wanted) = substitute(wanted, variables) {
             return self.assignable(given, &wanted);
         }
@@ -339,7 +341,7 @@ impl<'a> Names<'a> {
 /// Puts types in the place of the type variables of a built-in. `None` if it
 /// has one that isn't known yet. A name in its type is a variable, except for a
 /// struct, whose name has a dot.
-fn substitute(ty: &Type, variables: &HashMap<Rc<str>, Type>) -> Option<Type> {
+fn substitute(ty: &Type, variables: &FastMap<Rc<str>, Type>) -> Option<Type> {
     let inner = |ty| substitute(ty, variables).map(Rc::new);
     Some(match ty {
         Type::Named(name) if !name.contains('.') => variables.get(name)?.clone(),
@@ -364,10 +366,10 @@ fn verify(module: Module, is_traced: bool) -> Result<Program> {
         }
     }
     let mut names = Names {
-        functions: HashMap::new(),
-        globals: HashMap::new(),
-        structs: HashMap::new(),
-        unions: HashMap::new(),
+        functions: FastMap::default(),
+        globals: FastMap::default(),
+        structs: FastMap::default(),
+        unions: FastMap::default(),
         builtins: builtins::signatures(),
         entry: 0,
         memo: (module.functions.iter().enumerate())
@@ -457,9 +459,9 @@ struct Builtin<'a> {
 /// Checks one function.
 struct Body<'a> {
     names: &'a Names<'a>,
-    registers: HashMap<&'a str, (Register, Type)>,
+    registers: FastMap<&'a str, (Register, Type)>,
     /// The code position each label stands for.
-    labels: HashMap<&'a str, usize>,
+    labels: FastMap<&'a str, usize>,
     /// The registers that have a value from the start.
     given: usize,
     /// Those of them that are captures, by name.
@@ -472,7 +474,7 @@ struct Body<'a> {
 
 impl<'a> Body<'a> {
     fn new(names: &'a Names<'a>, function: &'a syntax::Function, index: usize) -> Result<Body<'a>> {
-        let mut registers = HashMap::new();
+        let mut registers = FastMap::default();
         for variable in variables(function) {
             let entry = (registers.len() as Register, variable.ty.clone());
             if registers.insert(variable.name.as_str(), entry).is_some() {
@@ -482,7 +484,7 @@ impl<'a> Body<'a> {
                 );
             }
         }
-        let mut labels = HashMap::new();
+        let mut labels = FastMap::default();
         let mut position = 0;
         for line in &function.body {
             match &line.item {
@@ -546,7 +548,7 @@ impl<'a> Body<'a> {
         } else {
             Details::default()
         };
-        Ok(program::Function {
+        let mut function = program::Function {
             name: function.name.as_str().into(),
             is_memo: function.is_memo,
             register_count: self.registers.len(),
@@ -554,7 +556,11 @@ impl<'a> Body<'a> {
             details,
             code,
             locations,
-        })
+        };
+        if !self.names.is_traced {
+            fuse(&mut function, self.given);
+        }
+        Ok(function)
     }
 
     fn fail<T>(&self, message: impl Into<String>) -> Result<T> {
@@ -856,7 +862,7 @@ impl<'a> Body<'a> {
             return self.fail(format!("unknown struct '{name}'"));
         };
         let destination = self.write(d, &Type::Named(name.into()))?;
-        let given: HashMap<&str, &str> = values
+        let given: FastMap<&str, &str> = values
             .iter()
             .map(|(field, register)| (field.as_str(), register.as_str()))
             .collect();
@@ -1163,8 +1169,8 @@ impl<'a> Body<'a> {
         code: &mut [Op],
         lines: &[usize],
     ) -> Result<()> {
-        let is_label: HashSet<usize> = self.labels.values().copied().collect();
-        let mut known: HashMap<usize, Registers> = HashMap::new();
+        let is_label: FastSet<usize> = self.labels.values().copied().collect();
+        let mut known: FastMap<usize, Registers> = FastMap::default();
         let mut pending = vec![(0, Registers::first(self.registers.len(), self.given))];
         while let Some((start, mut assigned)) = pending.pop() {
             let mut position = start;
@@ -1183,10 +1189,14 @@ impl<'a> Body<'a> {
                     }
                 }
                 let op = &mut code[position];
-                let accesses = accesses(op);
-                let sources = accesses.sources.iter().map(|s| s.register);
-                let mut reads = accesses.borrowed.iter().copied().chain(sources);
-                if let Some(unset) = reads.find(|&r| !assigned.contains(r)) {
+                // The first one, although those that move come in reverse.
+                let (mut borrowed, mut moved) = (None, None);
+                each_read(op, &mut |read| match read {
+                    read if assigned.contains(read.register()) => {}
+                    Read::Borrowed(register) => borrowed = borrowed.or(Some(register)),
+                    Read::Moved(source) => moved = Some(source.register),
+                });
+                if let Some(unset) = borrowed.or(moved) {
                     let name = variables(function)
                         .nth(unset as usize)
                         .map_or("", |v| v.name.as_str());
@@ -1195,8 +1205,7 @@ impl<'a> Body<'a> {
                         message: format!("%{name} may be read before it is assigned"),
                     });
                 }
-                let write = accesses.write;
-                if let Some(register) = write {
+                if let Some(register) = op.destination() {
                     assigned.insert(register);
                 }
                 if let Some(target) = op.jump_target() {
@@ -1217,7 +1226,7 @@ impl<'a> Body<'a> {
     /// read further on. Only a jump backwards needs more than one round.
     fn mark_last_reads(&self, code: &mut [Op]) {
         let none = Registers::first(self.registers.len(), 0);
-        let mut at_label: HashMap<usize, Registers> = self
+        let mut at_label: FastMap<usize, Registers> = self
             .labels
             .values()
             .map(|&position| (position, none.clone()))
@@ -1233,17 +1242,16 @@ impl<'a> Body<'a> {
                 if let Some(target) = op.jump_target() {
                     live.add(&at_label[&target]);
                 }
-                let accesses = accesses(op);
-                if let Some(register) = accesses.write {
+                if let Some(register) = op.destination() {
                     live.remove(register);
                 }
-                for register in accesses.borrowed {
+                each_read(op, &mut |read| {
+                    let register = read.register();
+                    if let Read::Moved(source) = read {
+                        source.last = !live.contains(register);
+                    }
                     live.insert(register);
-                }
-                for source in accesses.sources.into_iter().rev() {
-                    source.last = !live.contains(source.register);
-                    live.insert(source.register);
-                }
+                });
                 if let Some(before) = at_label.get_mut(&position) {
                     changed |= before.add(&live);
                 }
@@ -1280,10 +1288,12 @@ fn details(function: &syntax::Function, code: &mut [Op]) -> Details {
         }
     }
     for op in code {
-        let accesses = accesses(op);
-        details.reads.extend(accesses.borrowed);
-        let sources = accesses.sources.iter().map(|source| source.register);
-        details.reads.extend(sources);
+        let mut moved = Vec::new();
+        each_read(op, &mut |read| match read {
+            Read::Borrowed(register) => details.reads.push(register),
+            Read::Moved(source) => moved.push(source.register),
+        });
+        details.reads.extend(moved.into_iter().rev());
         details.read_ends.push(details.reads.len());
     }
     details
@@ -1311,27 +1321,29 @@ fn is_terminator(op: &Op) -> bool {
     )
 }
 
-/// The registers an instruction uses.
-struct Accesses<'a> {
-    write: Option<Register>,
-    /// Reads that leave the value where it is.
-    borrowed: Vec<Register>,
-    /// Reads that pass the value on, in the order they happen.
-    sources: Vec<&'a mut Source>,
+/// A register that an instruction reads.
+pub(crate) enum Read<'a> {
+    /// The value stays where it is.
+    Borrowed(Register),
+    /// The value is passed on.
+    Moved(&'a mut Source),
 }
 
-fn accesses(op: &mut Op) -> Accesses<'_> {
-    let write = op.destination();
-    let index = |step: &Step| match step {
-        Step::Field(_) => None,
-        Step::Item(register) => Some(*register),
-    };
-    let (borrowed, sources) = match op {
-        Op::Copy(_, a)
-        | Op::Check(_, a, _)
-        | Op::Active(_, a)
-        | Op::StoreGlobal(_, a)
-        | Op::Return(Some(a)) => (vec![], vec![a]),
+impl Read<'_> {
+    pub(crate) fn register(&self) -> Register {
+        match self {
+            Read::Borrowed(register) => *register,
+            Read::Moved(source) => source.register,
+        }
+    }
+}
+
+/// Goes through what an instruction reads: first what stays, and then what it
+/// passes on, last one first.
+pub(crate) fn each_read(op: &mut Op, visit: &mut dyn FnMut(Read)) {
+    let mut borrow = |register: &Register| visit(Read::Borrowed(*register));
+    // What the instruction borrows.
+    match op {
         Op::Negate(_, a)
         | Op::Not(_, a)
         | Op::Text(_, a)
@@ -1340,54 +1352,87 @@ fn accesses(op: &mut Op) -> Accesses<'_> {
         | Op::ActiveGet(_, a)
         | Op::Wait(_, a)
         | Op::JumpIf(_, a, _)
-        | Op::JumpIfNil(a, _) => (vec![*a], vec![]),
+        | Op::JumpIfNil(a, _)
+        | Op::ArithmeticWith(_, _, a, _)
+        | Op::CompareWith(_, _, a, _)
+        | Op::JumpIfComparedWith(_, _, a, ..)
+        | Op::CallValue(_, a, _)
+        | Op::SpawnValue(_, a, _)
+        | Op::CellSet(a, _)
+        | Op::ActiveSet(a, _) => borrow(a),
         Op::Arithmetic(_, _, a, b)
         | Op::Compare(_, _, a, b)
         | Op::Equal(_, a, b)
         | Op::NotEqual(_, a, b)
-        | Op::Xor(_, a, b) => (vec![*a, *b], vec![]),
-        Op::Concat(_, parts) => (parts.to_vec(), vec![]),
-        Op::CallValue(_, function, arguments) | Op::SpawnValue(_, function, arguments) => {
-            (vec![*function], arguments.iter_mut().collect())
+        | Op::Xor(_, a, b)
+        | Op::JumpIfCompared(_, _, a, b, _) => {
+            borrow(a);
+            borrow(b);
         }
-        Op::Closure(_, _, captures) => (vec![], captures.iter_mut().flatten().collect()),
-        Op::Cell(_, a) => (vec![], a.iter_mut().collect()),
-        Op::CellSet(variable, a) | Op::ActiveSet(variable, a) => (vec![*variable], vec![a]),
+        Op::Concat(_, registers) | Op::System(_, _, registers) => {
+            registers.iter().for_each(borrow);
+        }
         Op::React(_, function, sources) => {
-            let reads = std::iter::once(*function).chain(sources.iter().copied());
-            (reads.collect(), vec![])
+            borrow(function);
+            sources.iter().for_each(borrow);
         }
+        Op::Stream(_, _, stages) => stages.iter().for_each(|(function, _)| borrow(function)),
+        Op::Get(_, root, steps) | Op::Set(root, steps, _) => {
+            borrow(root);
+            for step in steps {
+                if let Step::Item(register) = step {
+                    borrow(register);
+                }
+            }
+        }
+        Op::Copy(..)
+        | Op::Check(..)
+        | Op::Active(..)
+        | Op::StoreGlobal(..)
+        | Op::Closure(..)
+        | Op::Cell(..)
+        | Op::Call(..)
+        | Op::Spawn(..)
+        | Op::TailCall(..)
+        | Op::Native(..)
+        | Op::Array(..)
+        | Op::Struct(..)
+        | Op::Map(..)
+        | Op::Const(..)
+        | Op::LoadGlobal(..)
+        | Op::Jump(_)
+        | Op::Return(_)
+        | Op::Trap(_) => {}
+    }
+    let mut pass_on = |source| visit(Read::Moved(source));
+    // What it passes on.
+    match op {
+        Op::Copy(_, a)
+        | Op::Check(_, a, _)
+        | Op::Active(_, a)
+        | Op::StoreGlobal(_, a)
+        | Op::Return(Some(a))
+        | Op::Cell(_, Some(a))
+        | Op::CellSet(_, a)
+        | Op::ActiveSet(_, a)
+        | Op::Stream(_, a, _)
+        | Op::Set(_, _, a) => pass_on(a),
+        Op::Closure(_, _, captures) => captures.iter_mut().flatten().rev().for_each(pass_on),
         Op::Call(_, _, arguments)
+        | Op::CallValue(_, _, arguments)
         | Op::Spawn(_, _, arguments)
+        | Op::SpawnValue(_, _, arguments)
         | Op::TailCall(_, arguments)
         | Op::Native(_, _, arguments)
         | Op::Array(_, arguments)
-        | Op::Struct(_, _, arguments) => (vec![], arguments.iter_mut().collect()),
-        Op::Stream(_, items, stages) => {
-            let functions = stages.iter().map(|(function, _)| *function);
-            (functions.collect(), vec![items])
-        }
+        | Op::Struct(_, _, arguments) => arguments.iter_mut().rev().for_each(pass_on),
         Op::Map(_, pairs) => {
-            let sources = pairs.iter_mut().flat_map(|(key, value)| [key, value]);
-            (vec![], sources.collect())
+            for (key, value) in pairs.iter_mut().rev() {
+                pass_on(value);
+                pass_on(key);
+            }
         }
-        Op::Get(_, root, steps) => {
-            let reads = std::iter::once(*root).chain(steps.iter().filter_map(index));
-            (reads.collect(), vec![])
-        }
-        Op::Set(root, steps, a) => {
-            let reads = std::iter::once(*root).chain(steps.iter().filter_map(index));
-            (reads.collect(), vec![a])
-        }
-        Op::System(_, _, arguments) => (arguments.to_vec(), vec![]),
-        Op::Const(..) | Op::LoadGlobal(..) | Op::Jump(_) | Op::Return(None) | Op::Trap(_) => {
-            (vec![], vec![])
-        }
-    };
-    Accesses {
-        write,
-        borrowed,
-        sources,
+        _ => {}
     }
 }
 

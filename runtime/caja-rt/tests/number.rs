@@ -11,6 +11,11 @@ fn matches_python_decimal() {
 }
 
 #[test]
+fn short_ways_match_python_decimal() {
+    check_vectors("edge_vectors.txt");
+}
+
+#[test]
 fn functions_match_python_decimal() {
     check_vectors("function_vectors.txt");
 }

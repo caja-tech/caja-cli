@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
+use std::fmt::Write as _;
 use std::io::Write;
 use std::rc::Rc;
 use std::sync::mpsc::Sender;
@@ -131,6 +132,7 @@ pub fn run_traced<'a>(
         failed: Vec::new(),
         results: HashMap::new(),
         actives: 0,
+        text: String::new(),
         network: Network::default(),
         servers: Vec::new(),
         requests: 0,
@@ -197,6 +199,8 @@ struct Machine<'a> {
     results: HashMap<MemoKey, (Value, usize)>,
     /// How many reactive variables were created.
     actives: u64,
+    /// Where texts are put together, to need less memory from the system.
+    text: String,
     network: Network,
     /// `None` for one that has stopped.
     servers: Vec<Option<Server>>,
@@ -215,7 +219,17 @@ impl<'a> Machine<'a> {
     }
 
     fn set(&mut self, register: Register, value: Value) {
-        self.now.registers[self.now.frame.base + register as usize] = value;
+        let place = &mut self.now.registers[self.now.frame.base + register as usize];
+        std::mem::replace(place, value).discard();
+    }
+
+    /// Ends the use of all registers from this one on.
+    fn free_registers(&mut self, base: usize) {
+        while self.now.registers.len() > base {
+            if let Some(value) = self.now.registers.pop() {
+                value.discard();
+            }
+        }
     }
 
     /// The value of an operand that is stored or passed on.
@@ -224,7 +238,7 @@ impl<'a> Machine<'a> {
         if source.last {
             std::mem::replace(value, Value::Unset)
         } else {
-            value.clone()
+            value.copy()
         }
     }
 
@@ -612,7 +626,7 @@ impl<'a> Machine<'a> {
                 self.trace(|tracer, now| tracer.before(now, op));
             }
             match op {
-                Op::Const(d, value) => self.set(*d, value.clone()),
+                Op::Const(d, value) => self.set(*d, value.copy()),
                 Op::Copy(d, a) => {
                     let value = self.take(*a);
                     self.set(*d, value);
@@ -626,26 +640,32 @@ impl<'a> Machine<'a> {
                 },
                 Op::StoreGlobal(global, a) => self.globals[*global] = self.take(*a),
                 Op::Arithmetic(operation, d, a, b) => {
-                    let (a, b) = (self.number(*a), self.number(*b));
-                    let result = match operation {
-                        Arithmetic::Add => a.checked_add(b),
-                        Arithmetic::Sub => a.checked_sub(b),
-                        Arithmetic::Mul => a.checked_mul(b),
-                        Arithmetic::Div => a.checked_div(b),
-                        Arithmetic::Mod => a.checked_rem(b),
-                        Arithmetic::Pow => a.checked_pow(b),
-                    };
-                    self.set(*d, Value::Number(result.map_err(|e| e.to_string())?));
+                    let result = calculate(*operation, self.number(*a), self.number(*b))?;
+                    self.set(*d, result);
+                }
+                Op::ArithmeticWith(operation, d, a, b) => {
+                    let result = calculate(*operation, self.number(*a), *b)?;
+                    self.set(*d, result);
                 }
                 Op::Compare(comparison, d, a, b) => {
-                    let (a, b) = (self.number(*a), self.number(*b));
-                    let result = match comparison {
-                        Comparison::Lt => a < b,
-                        Comparison::Le => a <= b,
-                        Comparison::Gt => a > b,
-                        Comparison::Ge => a >= b,
-                    };
+                    let result = compare(*comparison, self.get(*a), self.get(*b));
                     self.set(*d, Value::Boolean(result));
+                }
+                Op::CompareWith(comparison, d, a, b) => {
+                    let result = compare(*comparison, self.get(*a), b);
+                    self.set(*d, Value::Boolean(result));
+                }
+                Op::JumpIfCompared(comparison, wanted, a, b, target) => {
+                    if compare(*comparison, self.get(*a), self.get(*b)) == *wanted {
+                        self.count_transfer()?;
+                        self.now.frame.position = *target;
+                    }
+                }
+                Op::JumpIfComparedWith(comparison, wanted, a, b, target) => {
+                    if compare(*comparison, self.get(*a), b) == *wanted {
+                        self.count_transfer()?;
+                        self.now.frame.position = *target;
+                    }
                 }
                 Op::Negate(d, a) => self.set(*d, Value::Number(-self.number(*a))),
                 Op::Equal(d, a, b) => {
@@ -662,18 +682,28 @@ impl<'a> Machine<'a> {
                     self.set(*d, Value::Boolean(different));
                 }
                 Op::Text(d, a) => {
-                    let text = match self.get(*a) {
-                        string @ Value::String(_) => string.clone(),
-                        value => Value::String(value.to_string().into()),
-                    };
-                    self.set(*d, text);
+                    if let string @ Value::String(_) = self.get(*a) {
+                        let string = string.clone();
+                        self.set(*d, string);
+                    } else {
+                        let mut text = std::mem::take(&mut self.text);
+                        text.clear();
+                        let _ = match self.get(*a) {
+                            Value::Number(number) => write!(text, "{number}"),
+                            value => write!(text, "{value}"),
+                        };
+                        self.set(*d, Value::String(text.as_str().into()));
+                        self.text = text;
+                    }
                 }
                 Op::Concat(d, parts) => {
-                    let mut text = String::new();
+                    let mut text = std::mem::take(&mut self.text);
+                    text.clear();
                     for part in parts {
                         text.push_str(self.string(*part));
                     }
-                    self.set(*d, Value::String(text.into()));
+                    self.set(*d, Value::String(text.as_str().into()));
+                    self.text = text;
                 }
                 Op::Jump(target) => {
                     self.count_transfer()?;
@@ -693,7 +723,7 @@ impl<'a> Machine<'a> {
                 }
                 Op::Return(result) => {
                     let result = result.map(|source| self.take(source));
-                    self.now.registers.truncate(self.now.frame.base);
+                    self.free_registers(self.now.frame.base);
                     let Some(caller) = self.now.callers.pop() else {
                         return Ok(Stop::Finished(result));
                     };
@@ -893,8 +923,11 @@ impl<'a> Machine<'a> {
                     }
                 }
                 Op::Native(d, native, arguments) => {
-                    let arguments = self.take_all(arguments);
-                    self.set(*d, native(arguments)?);
+                    let start = self.now.registers.len();
+                    self.push_all(arguments);
+                    let result = native(&mut self.now.registers[start..]);
+                    self.free_registers(start);
+                    self.set(*d, result?);
                 }
                 Op::Array(d, items) => {
                     let items = self.take_all(items);
@@ -1142,14 +1175,25 @@ impl<'a> Machine<'a> {
         let copies = self.now.registers.len();
         self.push_all(arguments);
         let base = self.now.frame.base;
-        self.now.registers.drain(base..copies);
-        self.now
-            .registers
-            .resize(base + function.register_count, Value::Unset);
+        let end = base + function.register_count;
+        if end <= copies {
+            // As in a loop: everything fits where the running call is.
+            for index in 0..arguments.len() {
+                self.now.registers.swap(base + index, copies + index);
+            }
+            self.free_registers(end);
+            for register in &mut self.now.registers[base + arguments.len()..] {
+                std::mem::replace(register, Value::Unset).discard();
+            }
+        } else {
+            self.now.registers.drain(base..copies);
+            self.now.registers.resize(end, Value::Unset);
+        }
         self.now.frame.function = function;
         self.now.frame.position = 0;
     }
 
+    #[inline]
     fn read_step<'v>(&self, value: &'v Value, step: Step) -> Result<&'v Value, String> {
         match (value, step) {
             (Value::Struct(value), Step::Field(index)) => Ok(&value.fields[index]),
@@ -1486,6 +1530,33 @@ impl<'a> Machine<'a> {
     }
 }
 
+#[inline]
+fn calculate(operation: Arithmetic, a: Number, b: Number) -> Result<Value, String> {
+    let result = match operation {
+        Arithmetic::Add => a.checked_add(b),
+        Arithmetic::Sub => a.checked_sub(b),
+        Arithmetic::Mul => a.checked_mul(b),
+        Arithmetic::Div => a.checked_div(b),
+        Arithmetic::Mod => a.checked_rem(b),
+        Arithmetic::Pow => a.checked_pow(b),
+    };
+    result.map(Value::Number).map_err(|e| e.to_string())
+}
+
+/// All but `Eq` are only for numbers.
+#[inline]
+fn compare(comparison: Comparison, a: &Value, b: &Value) -> bool {
+    match (comparison, a, b) {
+        (Comparison::Eq, Value::Number(a), Value::Number(b)) => a == b,
+        (Comparison::Eq, a, b) => a == b,
+        (Comparison::Lt, a, b) => number(a) < number(b),
+        (Comparison::Le, a, b) => number(a) <= number(b),
+        (Comparison::Gt, a, b) => number(a) > number(b),
+        (Comparison::Ge, a, b) => number(a) >= number(b),
+    }
+}
+
+#[inline]
 fn number(value: &Value) -> Number {
     match value {
         Value::Number(number) => *number,

@@ -1,0 +1,6 @@
+import "log"
+let fib = fn(n: Number) -> Number {
+	if (n < 2) { return n }
+	return fib(n - 1) + fib(n - 2)
+}
+log.info("calls", fib(25))

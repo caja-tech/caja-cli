@@ -1,0 +1,6 @@
+import "log"
+let sum = fn(n: Number, total: Number) -> Number {
+	if (n == 0) { return total }
+	return sum(n - 1, total + n * 2 - n % 7)
+}
+log.info("whole numbers", sum(400000, 0))
