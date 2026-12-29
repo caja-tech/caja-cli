@@ -300,6 +300,24 @@ impl Details {
 }
 
 impl Op {
+    /// Whether it depends on nothing but registers, and changes nothing else.
+    pub fn only_computes(&self) -> bool {
+        !matches!(
+            self,
+            Op::LoadGlobal(..)
+                | Op::StoreGlobal(..)
+                | Op::Spawn(..)
+                | Op::SpawnValue(..)
+                | Op::Wait(..)
+                | Op::Stream(..)
+                | Op::System(..)
+                | Op::Active(..)
+                | Op::React(..)
+                | Op::ActiveGet(..)
+                | Op::ActiveSet(..)
+        )
+    }
+
     /// The function that it names, to call it now or later.
     pub fn function(&self) -> Option<usize> {
         match self {

@@ -22,6 +22,8 @@ go test ./conformance -run 'TestPrograms/numbers'
 | `samples_test.go` | Runs every sample, except that it only compiles the ones that need a server |
 | `fixes_test.go` | One test for each bug in [fixes](../fixes), with the program inside the test |
 | `samples_http_test.go`, `http_test.go`, `webapp_test.go` | Servers, clients, web apps and the `@caja/js` package |
+| `threads_test.go` | Servers that answer on several threads |
+| `tasks_test.go` | Random programs with tasks, which must give the same with any number of threads. `CAJA_TASK_PROGRAMS=1000` tries more of them |
 | `replay_test.go` | Recordings of servers, and of programs that changed since |
 
 ## Rules

@@ -164,7 +164,7 @@ impl Drop for Workers {
 
 /// A mistake in the runtime ends the program, on whatever thread it happens.
 /// Otherwise its requests would wait forever.
-struct ExitOnPanic;
+pub(crate) struct ExitOnPanic;
 
 impl Drop for ExitOnPanic {
     fn drop(&mut self) {

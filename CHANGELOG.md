@@ -23,6 +23,7 @@ All notable changes to the Caja Language and CLI will be documented in this file
 - **Explanations**: `caja run --explain` answers "why is this the result?". For each logged value, and for a failure, it shows only the calls, decisions and values that led to it. It has the same options as `--trace`.
 - **Record and replay**: `caja run --record <file>` keeps the time, random numbers and network answers that a script got. `--replay <file>` runs it again with those, without touching anything outside, and shows what is different. It also works with `caja start` and `caja listen`.
 - **Servers use every core**: `http.listen` answers requests on several threads, as many as the machine has cores or as `CAJA_THREADS` says. Limiters still count exactly.
+- **Tasks use every core**: `async` and `|>>` compute on several threads when what they run is pure and takes long enough. The output is the same with any number of threads.
 - **`caja check`**: shows which lines of a script and its modules print, read the clock, use random numbers or files, or talk to the network, without running it. It also says whether the result is the same each time. `--json` is for programs.
 - **Clean stop**: on Ctrl+C or `SIGTERM`, `caja` started through npm now waits for the program to finish.
 - **Code folding for `#region`/`#endregion`** in the language server and the VS Code extension.

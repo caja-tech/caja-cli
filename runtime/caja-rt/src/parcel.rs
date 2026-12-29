@@ -53,6 +53,9 @@ pub struct Packer<'p> {
     /// The functions of the closures in it, each once.
     functions: Vec<usize>,
     has_function: Vec<bool>,
+    has_captures: bool,
+    /// How many values it may have.
+    limit: usize,
 }
 
 enum Visit<'p> {
@@ -70,7 +73,19 @@ impl<'p> Packer<'p> {
             types: types.map(|(index, ty)| (Rc::as_ptr(ty), index)).collect(),
             functions: Vec::new(),
             has_function: vec![false; program.functions.len()],
+            has_captures: false,
+            limit: usize::MAX,
         }
+    }
+
+    /// Gives up when there are more values than this.
+    pub fn with_limit(self, limit: usize) -> Packer<'p> {
+        Packer { limit, ..self }
+    }
+
+    /// Whether there is a closure that holds something.
+    pub fn has_captures(&self) -> bool {
+        self.has_captures
     }
 
     /// The functions noted so far. More can only come at the end.
@@ -88,13 +103,17 @@ impl<'p> Packer<'p> {
         Parcel { nodes: self.nodes }
     }
 
-    /// Adds a copy of a value. `None` if it is or holds something that can
-    /// change, which two threads can't have together.
+    /// Adds a copy of a value. `None` if there are too many, or if it is or
+    /// holds something that can change, which two threads can't have together.
     pub fn add(&mut self, value: &'p Value) -> Option<Place> {
         let mut visits = vec![Visit::Enter(value)];
         // The places of what was added and isn't held by anything yet.
         let mut places = Vec::new();
         while let Some(visit) = visits.pop() {
+            // What is on the list was looked at too.
+            if self.nodes.len() + visits.len() > self.limit {
+                return None;
+            }
             let (value, node) = match visit {
                 Visit::Enter(value) => {
                     if let Some(place) = address(value).and_then(|a| self.known.get(&a)) {
@@ -168,6 +187,7 @@ impl<'p> Packer<'p> {
             Value::Struct(value) => Node::Struct(self.types[&Rc::as_ptr(&value.ty)], held),
             Value::Closure(closure) => {
                 self.note_function(closure.function);
+                self.has_captures |= !held.is_empty();
                 Node::Closure(closure.function, held)
             }
             other => unreachable!("{other:?} holds no values"),

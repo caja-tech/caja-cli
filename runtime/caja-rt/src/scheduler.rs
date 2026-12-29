@@ -8,6 +8,7 @@ use std::rc::Rc;
 use std::sync::mpsc::Sender;
 use std::time;
 
+use crate::errands::{Away, Size};
 use crate::http::Response;
 use crate::interpreter::Frame;
 use crate::program::Register;
@@ -30,6 +31,13 @@ pub struct Context<'a> {
     pub number: u64,
     /// The request that it works for, or 0.
     pub request: u64,
+    /// How often it was interrupted.
+    pub turns: u32,
+    /// From which turn on a helper may be asked to go on with it.
+    pub next_offer: u32,
+    /// Set while another thread goes on with it. The rest is then as it was
+    /// before.
+    pub away: Option<Box<Away>>,
 }
 
 /// Where the response to a request goes.
@@ -52,8 +60,16 @@ pub enum Role {
 }
 
 impl Context<'_> {
-    fn frames(&self) -> usize {
-        self.callers.len() + 1
+    /// What it uses of the program's limits.
+    #[inline]
+    pub fn size(&self) -> Size {
+        match &self.away {
+            Some(away) => away.size,
+            None => Size {
+                frames: self.callers.len() + 1,
+                registers: self.registers.len(),
+            },
+        }
     }
 
     /// The rest of a stream that has failed must not run.
@@ -96,8 +112,9 @@ impl<'a> Scheduler<'a> {
     }
 
     fn park(&mut self, context: &Context<'a>) {
-        self.frames += context.frames();
-        self.registers += context.registers.len();
+        let size = context.size();
+        self.frames += size.frames;
+        self.registers += size.registers;
     }
 
     pub fn add(&mut self, context: Context<'a>) {
@@ -197,8 +214,9 @@ impl<'a> Scheduler<'a> {
                 self.ready.push_back(sleeper.context);
             }
             let context = self.ready.pop_front()?;
-            self.frames -= context.frames();
-            self.registers -= context.registers.len();
+            let size = context.size();
+            self.frames -= size.frames;
+            self.registers -= size.registers;
             if !context.is_cancelled() {
                 return Some(context);
             }

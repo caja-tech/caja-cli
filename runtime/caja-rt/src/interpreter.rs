@@ -10,6 +10,7 @@ use std::sync::mpsc::Sender;
 use std::time::Instant;
 
 use crate::builtins::{map_key, position};
+use crate::errands::{Errand, Helpers, Turn};
 use crate::host::Host;
 use crate::http::client::Client;
 use crate::http::limits::{Decision, Limiter, Pass};
@@ -57,13 +58,13 @@ pub(crate) struct Frame<'a> {
     pub(crate) position: usize,
     /// Where this call's registers start.
     pub(crate) base: usize,
-    destination: Destination,
+    pub(crate) destination: Destination,
     /// For a memo function, what to keep its result under.
-    memo: Option<Box<MemoKey>>,
+    pub(crate) memo: Option<Box<MemoKey>>,
 }
 
 /// What happens to the result of a call.
-enum Destination {
+pub(crate) enum Destination {
     Nowhere,
     /// A register of the caller.
     Register(Register),
@@ -72,7 +73,7 @@ enum Destination {
     Update(Box<Update>),
 }
 
-struct Reaction {
+pub(crate) struct Reaction {
     register: Register,
     function: Rc<Closure>,
     sources: Vec<Rc<Active>>,
@@ -80,14 +81,14 @@ struct Reaction {
 
 /// The variables that still have to be updated after a write, oldest first.
 /// That way each is computed once, after everything it depends on.
-struct Update {
+pub(crate) struct Update {
     current: Rc<Active>,
     waiting: BTreeMap<u64, Rc<Active>>,
 }
 
 /// A memo function and its arguments, compared by content.
 #[derive(PartialEq, Eq, Hash)]
-struct MemoKey {
+pub(crate) struct MemoKey {
     function: usize,
     arguments: Vec<Value>,
 }
@@ -119,6 +120,13 @@ pub fn run_traced<'a>(
 ) -> Result<Option<Value>, Trap> {
     let mut machine = Machine::new(program, host, limits);
     machine.tracer = tracer.map(Box::new);
+    // A trace or a recording shows the turns of each task.
+    if machine.tracer.is_none()
+        && machine.host.tape.is_none()
+        && let Some(threads) = machine.host.threads.clone()
+    {
+        machine.helpers = Some(Helpers::new(threads, limits));
+    }
     machine.run().map_err(Failure::into_trap)
 }
 
@@ -162,6 +170,33 @@ fn new_context(function: &Function, mut registers: Vec<Value>, role: Role) -> Co
         role,
         number: 0,
         request: 0,
+        turns: 0,
+        next_offer: 0,
+        away: None,
+    }
+}
+
+/// Goes on with a copy of a task for another thread, and reports each turn.
+/// Returns the jumps and calls since the last full one, and the result. `None`
+/// if it failed, or nobody wants it any more.
+pub(crate) fn run_errand<'a>(
+    program: &'a Program,
+    limits: Limits,
+    globals: Vec<Value>,
+    registers: Vec<Value>,
+    mut calls: Vec<Frame<'a>>,
+    errand: &Arc<Errand>,
+) -> Option<(u64, Option<Value>)> {
+    let mut output = std::io::empty();
+    let mut machine = Machine::new(program, Host::new(&mut output), limits);
+    machine.globals = globals;
+    machine.now.registers = registers;
+    machine.now.frame = calls.pop()?;
+    machine.now.callers = calls;
+    machine.errand = Some(errand.clone());
+    match machine.execute::<false>() {
+        Ok(Stop::Finished(result)) => Some((TURN - machine.turn, result)),
+        _ => None,
     }
 }
 
@@ -203,6 +238,8 @@ struct Machine<'a> {
     results: HashMap<MemoKey, (Value, usize)>,
     /// How many reactive variables were created.
     actives: u64,
+    /// More registers than a task can add in one turn.
+    turn_registers: usize,
     /// Where texts are put together, to need less memory from the system.
     text: String,
     network: Network,
@@ -217,12 +254,21 @@ struct Machine<'a> {
     sending: HashMap<u64, Option<Register>>,
     /// The threads that answer requests for this one.
     workers: Vec<Workers>,
+    /// The threads that go on with tasks. They end after the tasks.
+    helpers: Option<Helpers>,
+    /// The turns of the running task that it has had already.
+    again: usize,
+    /// What this whole interpreter is for, if it belongs to a helper.
+    errand: Option<Arc<Errand>>,
 }
 
 impl<'a> Machine<'a> {
     /// Gets a program ready to start.
     fn new(program: &'a Program, host: Host<'a>, limits: Limits) -> Machine<'a> {
         let entry = &program.functions[program.entry];
+        let largest = program.functions.iter().map(|f| f.register_count).max();
+        // A call pushes its arguments first, and then has room for them.
+        let turn_registers = 2 * largest.unwrap_or(0) * (TURN as usize + 1);
         let mut others = Scheduler::default();
         others.is_replay = host.is_replay();
         Machine {
@@ -240,6 +286,7 @@ impl<'a> Machine<'a> {
             failed: Vec::new(),
             results: HashMap::new(),
             actives: 0,
+            turn_registers,
             text: String::new(),
             network: Network::default(),
             servers: Vec::new(),
@@ -247,6 +294,9 @@ impl<'a> Machine<'a> {
             given_up: None,
             sending: HashMap::new(),
             workers: Vec::new(),
+            helpers: None,
+            again: 0,
+            errand: None,
         }
     }
 
@@ -321,7 +371,13 @@ impl<'a> Machine<'a> {
         loop {
             // The two are the same, apart from the trace. A program without one
             // doesn't even check for it at each instruction.
-            let result = if self.tracer.as_ref().is_some_and(|t| !t.is_over()) {
+            let stop = match self.now.away {
+                Some(_) => self.follow(),
+                None => None,
+            };
+            let result = if let Some(stop) = stop {
+                Ok(stop)
+            } else if self.tracer.as_ref().is_some_and(|t| !t.is_over()) {
                 self.execute::<true>()
             } else {
                 self.execute::<false>()
@@ -384,8 +440,7 @@ impl<'a> Machine<'a> {
             if let Some(failure) = self.given_up.take() {
                 return Err(failure);
             }
-            let serves = self.servers.iter().any(Option::is_some);
-            let uses_network = serves || !self.sending.is_empty();
+            let uses_network = self.uses_network();
             if uses_network && self.wait() {
                 continue;
             }
@@ -450,9 +505,18 @@ impl<'a> Machine<'a> {
         self.host.tape.as_ref()?.stopped()
     }
 
+    /// Whether anything can still come from the network.
+    fn uses_network(&self) -> bool {
+        self.servers.iter().any(Option::is_some) || !self.sending.is_empty()
+    }
+
     /// Handles everything that came from the network. Nothing else from outside
     /// can change which task runs next.
     fn receive(&mut self, is_running: bool) {
+        // Most programs never do, and tasks can be very short.
+        if self.host.tape.is_none() && !self.uses_network() {
+            return;
+        }
         if let Some(tape) = &mut self.host.tape {
             tape.look();
         }
@@ -590,6 +654,9 @@ impl<'a> Machine<'a> {
             role: Role::Main,
             number: 0,
             request: 0,
+            turns: 0,
+            next_offer: 0,
+            away: None,
         };
         std::mem::replace(&mut self.now, nothing)
     }
@@ -661,9 +728,11 @@ impl<'a> Machine<'a> {
         }
         loop {
             if self.turn == 0 {
-                self.receive(true);
-                if self.given_up.is_some() || self.others.has_ready(self.transfers) {
-                    let context = self.pause();
+                if self.is_turn_over()? {
+                    let mut context = self.pause();
+                    if let Some(helpers) = &mut self.helpers {
+                        helpers.offer(self.program, &self.globals, &mut context);
+                    }
                     self.others.add(context);
                     return Ok(Stop::Parked);
                 }
@@ -1043,6 +1112,62 @@ impl<'a> Machine<'a> {
             }
             if TRACE {
                 self.trace(|tracer, now| tracer.after(now, op));
+            }
+        }
+    }
+
+    /// Whether the running task has to let others go on after its last jump or
+    /// call.
+    fn is_turn_over(&mut self) -> Result<bool, String> {
+        if let Some(errand) = &self.errand {
+            return match errand.report(self.now.size()) {
+                true => Ok(false),
+                false => Err("nobody wants the result".to_string()),
+            };
+        }
+        if self.again > 0 {
+            self.again -= 1;
+            return Ok(false);
+        }
+        self.receive(true);
+        Ok(self.given_up.is_some() || self.others.has_ready(self.transfers))
+    }
+
+    /// Lets the running task have its turn, if a helper goes on with it. `None`
+    /// if it isn't away, or not any more.
+    fn follow(&mut self) -> Option<Stop> {
+        loop {
+            let away = self.now.away.as_mut()?;
+            // Whether it could meet a limit is only clear on this thread.
+            let is_free = self.others.frames + away.size.frames + (TURN as usize)
+                < self.limits.frames
+                && self.others.registers + away.size.registers + self.turn_registers
+                    < self.limits.registers
+                && self.limits.transfers - self.transfers > TURN;
+            let turn = match is_free {
+                true => away.next(self.program),
+                false => Turn::Again(away.turns()),
+            };
+            match turn {
+                Turn::Full => {
+                    self.transfers += TURN;
+                    self.receive(true);
+                    if self.given_up.is_some() || self.others.has_ready(self.transfers) {
+                        let context = self.pause();
+                        self.others.add(context);
+                        return Some(Stop::Parked);
+                    }
+                }
+                Turn::Last(transfers, result) => {
+                    self.transfers += transfers;
+                    return Some(Stop::Finished(result));
+                }
+                Turn::Again(turns) => {
+                    // It counts them again on the way.
+                    self.transfers -= turns as u64 * TURN;
+                    self.again = turns;
+                    self.now.away = None;
+                }
             }
         }
     }

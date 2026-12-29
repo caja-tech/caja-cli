@@ -2,7 +2,7 @@
 
 This continues [PLAN.md](PLAN.md), whose phases 0 to 8 are implemented. It covers trace mode, `caja check`, record and replay, multi-threading, binary IL and a JIT. The rules of the first plan still apply: one phase at a time, each with its own commit, `IL.md` changes in the same commit, and a phase is done when its "Done when" list passes.
 
-**Status:** phases 9 to 12 are implemented. The rest is proposed.
+**Status:** phases 9 to 13 are implemented. The rest is proposed.
 
 ## Overview
 
@@ -195,6 +195,21 @@ The IL promises that a program runs its tasks in the same order every time (sect
 **Done when** a server handles clearly more requests per second with more cores, limiters stay exact under load, every concurrency program gives the same output with 1, 2 and 8 threads in 1,000 runs, and programs without tasks aren't slower.
 
 Main risk: part 2 is where a mistake would make Caja give different answers. If the prototype can't keep the order, only do part 1.
+
+**Results.** Both parts are implemented. Sections 9 and 10 of [IL.md](IL.md) have the rules. On a machine with 8 cores:
+
+| | 1 thread | 2 | 4 | 8 |
+|---|---|---|---|---|
+| Server, 20,000 rounds of a loop per request | 353/s | 673/s | 961/s | 1,243/s |
+| Server, a request that does nothing | 22,349/s | 21,795/s | 25,681/s | 23,744/s |
+| Eight long tasks and some small ones | 902 ms | 531 ms | 394 ms | 276 ms |
+
+- The clients ran on the same machine, so the server didn't have all cores for itself. A request that does nothing isn't faster: its time goes into the connection, not into Caja. `go run ./benchmarks -server` measures it again.
+- The benchmarks of phase 12, which hardly use tasks, take as long as before (-0.8%, which is chance).
+- **Copies, not shared counters.** Shared ones would slow down every program. A task is copied only after it has used up a turn, so small ones never are.
+- **Recordings use one thread** instead of an order per request. That is simpler, and it keeps old recordings valid.
+- **`active` variables need no rule.** The compiler doesn't let a handler use one. The runtime checks what handlers can reach all the same.
+- **Order.** The concurrency programs gave the same output in 1,000 runs with each of 1, 2 and 8 threads. `tasks_test.go` also makes random programs whose output depends on the order, and compares them. It was tried on runtimes with mistakes made on purpose, and found all four.
 
 ## Phase 14: Binary IL (maybe)
 

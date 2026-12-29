@@ -5,6 +5,7 @@
 
 pub mod builtins;
 pub mod bundle;
+mod errands;
 mod explain;
 mod fuse;
 mod hash;

@@ -438,7 +438,7 @@ The last row compiles to `is` and `check`, and the others to `cast.to`.
 
 `Task<Nothing>` is the type of a task without a result: it only works with `wait`. A memo function can't be spawned, and as a stage it doesn't keep its results, so the compiler wraps it in a function that calls it.
 
-**Scheduling** is one thread with a fixed order:
+**Scheduling** is as on one thread, with a fixed order:
 
 - Ready tasks sit in a first-in, first-out queue. `spawn` adds the new task at the back and the current task continues.
 - A task gives up its turn when it blocks, or after 10,000 jumps and calls, and then goes to the back of the queue. Every loop contains a jump or a call, so no task can keep the others waiting.
@@ -448,6 +448,13 @@ The last row compiles to `is` and `check`, and the others to `cast.to`.
 **Sleeping tasks** wake in the order of their deadlines, then in the order they went to sleep. The deadlines are on a clock of the program's own, or small differences in speed would change the order between runs. That clock counts 10 nanoseconds for each jump and call, and goes straight to the next deadline when no task is ready. The task still waits in real time: it never wakes before its duration has passed, but it can wake later while others are busy.
 
 With the same inputs and the same `sys` results, the interleaving is therefore always the same. The order in which network replies arrive is outside this guarantee.
+
+**Threads.** Other threads may compute for a task, but nothing a program does or shows depends on that. `CAJA_THREADS` says how many there are in all; without it, as many as the machine runs at the same time.
+
+- Every task starts on the first thread. If it is still running when its turn ends, a helper can go on with a copy of it, while the others have their turns. The task keeps its place in the queue, and takes over what the helper did one turn at a time.
+- That is only for tasks that just compute: the calls they are in, and all functions these can reach, use no `sys`, tasks, streams, `memo` functions or reactive variables, and only globals that get their value once. The task must also be cheap to copy, compared to the time it has already had.
+- If a helper meets an error, or a result that a copy can't stand for, such as a closure that holds values, the first thread does the work again.
+- A trace, a recording and a replay use one thread.
 
 **Streams** run each stage as tasks of their own. A stage handles one element at a time and holds its result until the next stage takes it, so the output order equals the input order, and different stages can work at the same time. When several stages can start, the last one goes first. A `safe` stage drops `nil` elements.
 
