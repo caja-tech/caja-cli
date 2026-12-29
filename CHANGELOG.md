@@ -47,6 +47,9 @@ All notable changes to the Caja Language and CLI will be documented in this file
 - Built-ins used as values, such as `apply(string.toUpper, "a")`, failed to compile.
 - `cast.to` with a struct that can be nil failed to compile.
 - `cast.to(nil, "none")` returned `<nil>`, and arrays, maps and instants became text in Go's format.
+- `async` failed to compile when only functions used it, or with a function that returns nothing. So did a stream with a stage that returns nothing.
+- An error inside a task or a stream named the line of the `async` or the stream, not the line that failed.
+- A task could see changes made to its variables after the `async`. It now gets the values they had at that point.
 
 ## [v0.1.0-alpha.5] - 2026-08-29
 
