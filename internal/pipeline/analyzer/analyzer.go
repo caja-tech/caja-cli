@@ -30,6 +30,8 @@ type Analyzer struct {
 	nodeDefinitionFiles map[ast.Node]string
 	nodeImportedFiles   map[ast.Node]string
 	functionDepth       int
+	captures            []capture           // see purity.go
+	changes             map[variable]change // the first one of each variable
 	globalEnv           *environment.Environment
 	cache               map[string]*Analyzer
 	loading             map[string]bool
@@ -99,6 +101,7 @@ func New(globalEnv *environment.Environment) *Analyzer {
 		cache:                  make(map[string]*Analyzer),
 		loading:                make(map[string]bool),
 		importedModuleIDs:      make(map[*ast.ImportStatement]string),
+		changes:                make(map[variable]change),
 		privates:               make(map[string]bool),
 		unwrappedPipeArgs:      make(map[ast.Node]symbol.Symbol),
 		expectedTypeStack:      make([]symbol.Symbol, 0),
@@ -502,6 +505,7 @@ func (a *Analyzer) analyzeProgram(n *ast.Program) symbol.Symbol {
 		}
 		a.analyze(s)
 	}
+	a.reportChangingCaptures()
 
 	return a.buildModuleSymbol()
 }
@@ -1561,6 +1565,7 @@ func (a *Analyzer) analyzeAssignStatement(n *ast.AssignStatement) symbol.Symbol 
 		a.nodeSymbols[n.Name] = entry.Sym
 		a.nodeDefinitions[n.Name] = entry.DefinitionToken
 		a.enforcePurity(n.Name, n.Token)
+		a.noteChange(n.Name, n.Token, "assigned again")
 		expectedType := entry.Sym
 		if !expectedType.Equals(sym) && expectedType.Type() != environment.ANY_OBJ && sym.Type() != environment.ANY_OBJ {
 			a.reportError(n.Token, fmt.Sprintf("type error: cannot assign %s to variable '%s' of type %s", sym.String(), n.Name.Value, expectedType.String()))
@@ -1905,6 +1910,7 @@ func (a *Analyzer) analyzeIdentifier(n *ast.Identifier) symbol.Symbol {
 		if entry.IsMoved {
 			a.reportError(n.Token, fmt.Sprintf("semantic error: use of moved variable '%s'", n.Value))
 		}
+		a.noteCapture(n, entry)
 		if a.functionDepth > 0 && entry.FunctionDepth == 0 {
 			if !entry.IsConstant && !entry.IsImport && entry.Sym.Type() != environment.FUNCTION_OBJ && entry.Sym.Type() != environment.MODULE_OBJ {
 				a.reportError(n.Token, fmt.Sprintf("semantic error: pure functions cannot capture global/module variable '%s'", n.Value))
@@ -1987,6 +1993,7 @@ func (a *Analyzer) analyzePrefixExpression(n *ast.PrefixExpression) symbol.Symbo
 		if a.reportMoveReactConflict(n) {
 			return rightSymbol
 		}
+		a.noteChange(n.Right, n.Token, moved)
 		if ident, ok := n.Right.(*ast.Identifier); ok {
 			entry, exists := a.findVarSymbolInScope(ident.Value)
 			if exists && entry.IsConstant {
@@ -2541,6 +2548,7 @@ func (a *Analyzer) analyzeIndexExpression(n *ast.IndexExpression) symbol.Symbol 
 // the index is a number, and then evaluates the assigned value.
 func (a *Analyzer) analyzeIndexAssignmentStatement(n *ast.IndexAssignmentStatement) symbol.Symbol {
 	a.enforcePurity(n.Left, n.Token)
+	a.noteChange(n.Left, n.Token, "changed")
 	leftSym := symbol.WithoutActive(a.analyze(n.Left))
 	idxSym := a.analyze(n.Index)
 	if a.reportNullable(n.Token, "index", idxSym) {
@@ -2693,6 +2701,7 @@ func (a *Analyzer) analyzePropertyExpression(n *ast.PropertyExpression) symbol.S
 // and evaluates the assigned value.
 func (a *Analyzer) analyzePropertyAssignmentStatement(n *ast.PropertyAssignmentStatement) symbol.Symbol {
 	a.enforcePurity(n.Object, n.Token)
+	a.noteChange(n.Object, n.Token, "changed")
 	leftSym := a.analyze(n.Object)
 
 	isNullable := false

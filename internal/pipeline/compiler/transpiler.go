@@ -1365,14 +1365,6 @@ func transpileMemoBinding(name string, fnLit *ast.FunctionLiteral, ctx *transpil
 	}
 
 	keyParts, keyTypes := paramNames, paramGoTypes
-	captured, err := changingCaptures(name, fnLit, ctx)
-	if err != nil {
-		return "", err
-	}
-	for _, capture := range captured {
-		keyParts = append(keyParts, capture.code)
-		keyTypes = append(keyTypes, capture.goType)
-	}
 	byContent := slices.ContainsFunc(keyTypes, func(goType string) bool { return !comparableGoTypes[goType] })
 
 	var keyExpr string

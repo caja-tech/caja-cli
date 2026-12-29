@@ -4721,3 +4721,48 @@ let active y = p?.x
 	scenarios = append(scenarios, testScenario{name: "comparing with nil", input: program + "let z = p?.x == nil\nlet w = p?.x != 1\n"})
 	runTestScenarios(t, scenarios)
 }
+
+// BUG-44.
+func TestFunctionsOnlyCaptureWhatNeverChanges(t *testing.T) {
+	const because = "pure functions cannot capture "
+	inFunction := func(name, body string, errors ...string) testScenario {
+		return testScenario{
+			name:           name,
+			input:          "import \"array\"\ntype Box struct {\n\tn Number\n}\nlet outer = fn(n: Number) -> Number {\n" + body + "\n\treturn 1\n}\n",
+			expectedErrors: errors,
+		}
+	}
+	runTestScenarios(t, []testScenario{
+		inFunction("assigned after", "let k = n\nlet get = fn(v: Number) -> Number { return k }\nk = 5",
+			because+"'k', because it is assigned again on line 8"),
+		inFunction("assigned before", "let k = n\nk = 5\nlet get = fn(v: Number) -> Number { return k }",
+			because+"'k', because it is assigned again on line 7"),
+		inFunction("assigned in a block", "let k = n\nlet get = fn(v: Number) -> Number { return k }\nif (n > 1) {\n\tk = 5\n}",
+			because+"'k', because it is assigned again on line 9"),
+		inFunction("element", "let xs = [n]\nlet get = fn(v: Number) -> Number { return xs[0] }\nxs[0] = 5",
+			because+"'xs', because it is changed on line 8"),
+		inFunction("field", "let box = Box { n: n }\nlet get = fn(v: Number) -> Number { return box.n }\nbox.n = 5",
+			because+"'box', because it is changed on line 8"),
+		inFunction("moved after", "let xs = [n]\nlet get = fn(v: Number) -> Number { return xs[0] }\nlet ys = array.push(move xs, 1)",
+			because+"'xs', because it is moved on line 8"),
+		inFunction("moved inside", "let xs = [n]\nlet get = fn(v: Number) -> [Number] { return array.push(move xs, v) }",
+			because+"'xs', because it is moved on line 7"),
+		inFunction("two levels", "let k = n\nlet a = fn(v: Number) -> Number {\n\tlet b = fn(w: Number) -> Number { return k }\n\treturn b(v)\n}\nk = 5",
+			because+"'k', because it is assigned again on line 11"),
+		inFunction("memo and generic", "let k = n\nlet a = memo fn(v: Number) -> Number { return k }\nlet b = fn<T>(v: T) -> Number { return k }\nk = 5",
+			because+"'k', because it is assigned again on line 9", because+"'k', because it is assigned again on line 9"),
+		inFunction("active", "let active k = n\nlet get = fn(v: Number) -> Number { return k + v }",
+			because+"the active variable 'k'"),
+		{
+			name:           "function at the top level",
+			input:          "let f = fn(n: Number) -> Number { return n }\nlet g = fn(n: Number) -> Number { return f(n) }\nf = fn(n: Number) -> Number { return 2 }\n",
+			expectedErrors: []string{because + "'f', because it is assigned again on line 3"},
+		},
+
+		inFunction("parameter", "let get = fn(v: Number) -> Number { return n + v }"),
+		inFunction("never changes", "let k = n\nlet xs = [k]\nlet get = fn(v: Number) -> Number { return k + xs[0] }"),
+		inFunction("copied into a const", "let k = n\nk = 5\nconst now = k\nlet get = fn(v: Number) -> Number { return now }"),
+		inFunction("the same name inside", "let k = n\nk = 5\nlet get = fn(v: Number) -> Number {\n\tlet k = v\n\tk = 3\n\treturn k\n}"),
+		inFunction("calls itself", "let down = fn(v: Number) -> Number {\n\tif (v == 0) { return 0 }\n\treturn down(v - 1)\n}"),
+	})
+}

@@ -1293,43 +1293,6 @@ log.info("array", [one] == [one])
 [INFO] array true`)
 }
 
-// BUG-37.
-func TestMemoSeesChangesOfWhatItCaptures(t *testing.T) {
-	expectOutput(t, `import "log"
-type Rate struct {
-	by Number
-}
-let run = fn(k: Number) -> [Number] {
-	let rate = k
-	let table = [1, 2]
-	let box = Rate { by: 1 }
-	let pick = fn(n: Number) -> Number { return n }
-	let calls = "same"
-	let scale = memo fn(n: Number) -> Number {
-		log.info(calls, n)
-		return pick(n * rate) + table[0] + box.by
-	}
-	let a = scale(5)
-	let again = scale(5)
-	rate = 3
-	let b = scale(5)
-	table[0] = 10
-	let c = scale(5)
-	box.by = 100
-	let d = scale(5)
-	pick = fn(n: Number) -> Number { return 0 - n }
-	let e = scale(5)
-	return [a, again, b, c, d, e]
-}
-log.info("run", run(2))
-`, `[INFO] same 5
-[INFO] same 5
-[INFO] same 5
-[INFO] same 5
-[INFO] same 5
-[INFO] run [12, 12, 17, 26, 125, 95]`)
-}
-
 // BUG-38.
 func TestMemoTellsArgumentsApart(t *testing.T) {
 	expectOutput(t, `import "log"
@@ -1457,7 +1420,6 @@ let changes = fn(n: Number) -> [Number] {
 	let k = n
 	let get = fn<T>(v: T) -> Number { return k }
 	let before = get("x")
-	k = k + 1
 	let again = fn<T>(v: T) -> Number { return get(v) }
 	let other = get
 	let value = get::<String>
@@ -1488,19 +1450,16 @@ let calls = fn(n: Number) -> Number {
 }
 log.info("calls", [calls(9), calls(8)])
 let inMemo = fn(n: Number) -> [Number] {
-	let k = n
-	let get = fn<T>(v: T) -> Number { return k }
+	let get = fn<T>(v: T) -> Number { return n }
 	let cached = memo fn(i: Number) -> Number { return get(i) + i }
-	let a = cached(1)
-	k = 5
-	return [a, cached(1)]
+	return [cached(1), cached(1)]
 }
-log.info("memo", inMemo(1))
-`, `[INFO] changes [1, 2, 2, 2, 2]
+log.info("memo", [inMemo(1), inMemo(5)])
+`, `[INFO] changes [1, 1, 1, 1, 1]
 [INFO] pair [s, s]
 [INFO] deep 6
 [INFO] calls [9, 8]
-[INFO] memo [2, 6]`)
+[INFO] memo [[2, 2], [6, 6]]`)
 	expectFailure(t, `let outer = fn<T>(v: T) -> T {
 	let inner = fn<T>(u: T) -> Boolean { return v == nil }
 	inner(1)
