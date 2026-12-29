@@ -30,7 +30,23 @@ caja run -f <file.caja>
 
 Both contain the values that a program handles, **including passwords and personal data**. Look at them before you share them.
 
-### 2. Build a Program
+### 2. Check what a Script Touches
+Show each line of a script, and of the modules it imports, that does or learns something outside of the script. It doesn't run the script.
+
+```bash
+caja check -f <file.caja>
+```
+```
+http  prices.caja:4  let answer = client.get("/prices")
+log   main.caja:9    log.info("total", total)
+
+Its result can depend on what is outside: http.
+```
+- `--json` (Optional): Write the result as JSON.
+
+It only reports. To run a script that you don't trust, use a container or another sandbox.
+
+### 3. Build a Program
 Compile a script to a single executable. It needs neither Caja nor anything else on the machine it runs on.
 
 ```bash
@@ -39,7 +55,7 @@ caja build -f <file.caja>
 - `--os`, `--arch` (Optional): Build for another system: `linux`, `darwin` or `windows`, on `amd64` or `arm64`.
 - `--emit-il` (Optional): Also write the program in Caja's readable intermediate language, which `caja start <file.cajail>` runs.
 
-### 3. Encode a Script
+### 4. Encode a Script
 Encode a `.caja` script file and its dependencies into a single base64-like token string.
 
 ```bash
@@ -47,7 +63,7 @@ caja encode -f <file.caja>
 ```
 - `-f, --file`: The path to the script to encode.
 
-### 4. Decode a Token
+### 5. Decode a Token
 Decode a token string back into its original `.caja` script modules and save them to a directory.
 
 ```bash
@@ -55,7 +71,7 @@ caja decode <token> -o <output_dir>
 ```
 - `-o, --output`: Directory path to save the decoded scripts (use `-o .` for the current directory).
 
-### 5. Check Version
+### 6. Check Version
 Retrieve the currently installed version of the Caja CLI.
 
 ```bash

@@ -1,0 +1,4 @@
+fs.write doc_write.caja:3
+fs.write doc_write.caja:4
+fs.write doc_write.caja:5
+fs.write doc_write.caja:7

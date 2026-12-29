@@ -11,8 +11,9 @@ use caja_rt::verify::load;
 /// Runs a program that exports to this file, and returns what it prints, or the
 /// error.
 fn run(body: &str, export: Option<PathBuf>) -> Result<String, String> {
-    let text =
-        format!(".il 1\n.needs log, fs\n.entry @main\n.func @main() -> Nothing\n{body}\n.end\n");
+    let text = format!(
+        ".il 1\n.needs log, fs.write\n.entry @main\n.func @main() -> Nothing\n{body}\n.end\n"
+    );
     let program = load(&text).map_err(|e| e.to_string())?;
     let mut output = Vec::new();
     let host = Host::new(&mut output).with_export(export);

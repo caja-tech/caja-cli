@@ -24,8 +24,8 @@ var builtinTable string
 type signature struct {
 	Parameters []Type
 	Result     Type
-	// Effect is what a system call needs, and empty for a pure built-in.
-	Effect string
+	// Effects are what a system call needs. A pure built-in has none.
+	Effects []string
 }
 
 // signatures holds the lines of the table by the name of the built-in.
@@ -47,7 +47,10 @@ var signatures = sync.OnceValue(func() map[string][]signature {
 		p.expect("->")
 		s.Result = p.typ()
 		if p.eat("needs ") {
-			s.Effect = p.word()
+			s.Effects = append(s.Effects, p.word())
+			for p.eat(",") {
+				s.Effects = append(s.Effects, p.word())
+			}
 		}
 		if p.rest != "" {
 			p.fail()
@@ -282,10 +285,12 @@ func (g *generator) callBuiltin(name string, s signature, arguments []string, ta
 		}
 	}
 	instruction := "native"
-	if s.Effect != "" {
+	if len(s.Effects) > 0 {
 		instruction = "sys"
-		g.needs[s.Effect] = true
-		if s.Effect == "http" {
+		for _, effect := range s.Effects {
+			g.needs[effect] = true
+		}
+		if slices.Contains(s.Effects, "http") {
 			// The runtime makes and reads both, so it wants to know them.
 			g.httpStruct("Request")
 			g.httpStruct("Response")

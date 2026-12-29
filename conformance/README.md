@@ -16,6 +16,7 @@ go test ./conformance -run 'TestPrograms/numbers'
 | `name.trap` | The program must fail, and each line here must appear on standard error |
 | `name.trace` | Exactly what `--trace` writes. Optional |
 | `name.explain` | Exactly what `--explain` writes. Optional |
+| `name.effects` | What `caja check` must find, without the lines that log: `time main.caja:3`. Missing means nothing |
 | `lib/` | Modules that programs import |
 | `samples/` | Larger programs, one folder each, which only have to run or compile. The language server's tests read them too |
 | `samples_test.go` | Runs every sample, except that it only compiles the ones that need a server |

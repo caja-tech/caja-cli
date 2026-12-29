@@ -4,7 +4,7 @@
 ; T, K and V stand for any type, the same one everywhere in a line. The first
 ; argument that mentions one decides it. When a name has several lines, the
 ; first one that fits the arguments counts. "needs" makes it a system call with
-; that effect.
+; those effects.
 
 array.copy([T]) -> [T]
 array.head([T]) -> T
@@ -31,13 +31,13 @@ date.today() -> Date needs time
 date.weekday(Date) -> Number
 date.year(Date) -> Number
 
-doc.write(String, String) -> Nothing needs fs
+doc.write(String, String) -> Nothing needs fs.write
 
 ; A router and a client can't be made or read in another way. The compiler puts
 ; the middleware around the handlers, and then serves those.
 http.newRouter() -> Router needs http
 http.route(Router, String, String, fn(http.Request) -> http.Response) -> Nothing needs http
-http.folder(Router, String, String) -> Nothing needs http
+http.folder(Router, String, String) -> Nothing needs http, fs.read
 http.use(Router, fn(fn(http.Request) -> http.Response) -> fn(http.Request) -> http.Response) -> Nothing needs http
 http.handlers(Router) -> [fn(http.Request) -> http.Response] needs http
 http.middleware(Router) -> [fn(fn(http.Request) -> http.Response) -> fn(http.Request) -> http.Response] needs http
@@ -48,7 +48,7 @@ http.send(Client, String, String, String) -> http.Response? needs http
 ; A limiter gives a pass for each request, which says whether it may go on.
 http.limitRate(Number, Number) -> Limiter needs http
 http.limitConcurrency(Number) -> Limiter needs http
-http.limitSharedRate(Number, Number) -> Limiter needs http
+http.limitSharedRate(Number, Number) -> Limiter needs http, redis
 http.admit(Limiter, String) -> Pass needs http
 http.refusal(Pass) -> http.Response? needs http
 http.finish(Pass, http.Response) -> http.Response needs http

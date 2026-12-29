@@ -2,7 +2,7 @@
 
 This continues [PLAN.md](PLAN.md), whose phases 0 to 8 are implemented. It covers trace mode, `caja check`, record and replay, multi-threading, binary IL and a JIT. The rules of the first plan still apply: one phase at a time, each with its own commit, `IL.md` changes in the same commit, and a phase is done when its "Done when" list passes.
 
-**Status:** phase 9 is implemented. The rest is proposed.
+**Status:** phases 9 and 10 are implemented. The rest is proposed.
 
 ## Overview
 
@@ -91,11 +91,12 @@ An **effect** is anything a program does or learns outside itself. The IL alread
 
 `caja check -f rules.caja` prints the effects that a program needs, and the lines that use them, without running it. That includes the modules it imports.
 
-- A program that only needs `log` depends on nothing outside itself, so it gives the same answer every time. `caja check` says so.
+- An effect only counts if the program can get to it. An unused function of a package doesn't.
+- A program that only needs `log` or `fs.write` depends on nothing outside itself, so it gives the same answer every time. `caja check` says so.
 - It makes a review quick, also of a package from npm: a pricing library that needs `http` stands out.
 - `--json` writes the same for agents.
-- **`router.static` reads files, but only needs `http` today.** It must also need `fs`, for reading. Split `fs` into `fs.read` and `fs.write`.
-- Redis, for shared limits, is a connection as well, and must be listed as one.
+- `router.static` reads files, but only needed `http` before this phase. It also needs `fs.read` now, and `doc.write` needs `fs.write`.
+- Redis, for shared limits, is a connection as well, so it has an effect of its own.
 
 It reports, and doesn't refuse anything. To run a program that nobody trusts, use a container or another sandbox of the operating system. The documentation must say so.
 

@@ -16,8 +16,17 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// generateIL compiles a .caja script to IL.
+// generateIL compiles a .caja script to the text of its IL.
 func generateIL(filePath string) ([]byte, error) {
+	module, err := compile(filePath)
+	if err != nil {
+		return nil, err
+	}
+	return []byte(module.String()), nil
+}
+
+// compile compiles a .caja script to IL.
+func compile(filePath string) (*il.Module, error) {
 	if ext := filepath.Ext(filePath); ext != file.EXTENSION {
 		return nil, fmt.Errorf("invalid file type: expected a %s file, but got '%s'", file.EXTENSION, ext)
 	}
@@ -29,11 +38,7 @@ func generateIL(filePath string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	module, err := il.Generate(program, analyzed)
-	if err != nil {
-		return nil, err
-	}
-	return []byte(module.String()), nil
+	return il.Generate(program, analyzed)
 }
 
 // runProgram runs a program in IL on the Caja runtime, connected to this

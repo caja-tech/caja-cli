@@ -467,9 +467,9 @@ mod tests {
     fn every_listed_builtin_exists() {
         for (name, signatures) in signatures() {
             for signature in signatures {
-                match signature.effect {
-                    Some(_) => assert!(system_call(&name).is_some(), "{name}"),
-                    None => assert!(native(&name).is_some(), "{name}"),
+                match signature.effects.is_empty() {
+                    false => assert!(system_call(&name).is_some(), "{name}"),
+                    true => assert!(native(&name).is_some(), "{name}"),
                 }
             }
         }

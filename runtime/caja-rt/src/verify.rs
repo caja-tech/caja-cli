@@ -43,7 +43,9 @@ struct StructInfo<'a> {
     fields: &'a [syntax::Variable],
 }
 
-const EFFECTS: [&str; 5] = ["log", "time", "rand", "fs", "http"];
+const EFFECTS: [&str; 7] = [
+    "log", "time", "rand", "fs.read", "fs.write", "http", "redis",
+];
 
 /// Everything a function body can refer to.
 struct Names<'a> {
@@ -449,7 +451,7 @@ fn verify(module: Module, is_traced: bool) -> Result<Program> {
 struct Builtin<'a> {
     arguments: Box<[Source]>,
     result: Type,
-    effect: Option<&'a str>,
+    effects: &'a [String],
 }
 
 /// Checks one function.
@@ -890,7 +892,7 @@ impl<'a> Body<'a> {
                         .map(|name| self.named_source(name, &Type::Any))
                         .collect::<Result<_>>()?,
                     result,
-                    effect: signature.effect.as_deref(),
+                    effects: &signature.effects,
                 });
             }
         }
@@ -899,7 +901,7 @@ impl<'a> Body<'a> {
 
     fn native(&self, d: &Operand, name: &str, names: &[String]) -> Result<Op> {
         let builtin = self.builtin(name, names)?;
-        let (None, Some(native)) = (builtin.effect, builtins::native(name)) else {
+        let (true, Some(native)) = (builtin.effects.is_empty(), builtins::native(name)) else {
             return self.fail(format!("'{name}' is a system call; use 'sys'"));
         };
         let destination = self.write(d, &builtin.result)?;
@@ -908,10 +910,11 @@ impl<'a> Body<'a> {
 
     fn system(&self, d: &Operand, name: &str, names: &[String]) -> Result<Op> {
         let builtin = self.builtin(name, names)?;
-        let (Some(effect), Some(call)) = (builtin.effect, builtins::system_call(name)) else {
+        let (false, Some(call)) = (builtin.effects.is_empty(), builtins::system_call(name)) else {
             return self.fail(format!("'{name}' isn't a system call; use 'native'"));
         };
-        if !self.names.needs.contains(effect) {
+        let is_missing = |effect: &&String| !self.names.needs.contains(effect.as_str());
+        if let Some(effect) = builtin.effects.iter().find(is_missing) {
             return self.fail(format!("'{name}' needs '.needs {effect}'"));
         }
         let destination = self.call_destination(d, &builtin.result)?;

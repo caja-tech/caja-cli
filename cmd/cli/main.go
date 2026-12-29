@@ -70,7 +70,14 @@ func main() {
 		os.Exit(1)
 	}
 
+	check, err := NewCheckCmd()
+	if err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+
 	root.AddCommand(run)
+	root.AddCommand(check)
 	root.AddCommand(start)
 	root.AddCommand(encode)
 	root.AddCommand(decode)

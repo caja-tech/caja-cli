@@ -399,7 +399,7 @@ fn strange_arguments_never_panic() {
     values.insert("Any".to_string(), any);
 
     for (name, signatures) in signatures() {
-        for signature in signatures.iter().filter(|s| s.effect.is_none()) {
+        for signature in signatures.iter().filter(|s| s.effects.is_empty()) {
             let arguments: Vec<&[Value]> = (signature.parameters.iter())
                 .map(|ty| &values[&ty.to_string()][..])
                 .collect();

@@ -4,9 +4,12 @@ package conformance
 
 import (
 	"bytes"
+	"encoding/json"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -101,7 +104,7 @@ func TestExpectationsAreComplete(t *testing.T) {
 			return err
 		}
 		ext := filepath.Ext(path)
-		if ext != ".stdout" && ext != ".trap" && ext != ".trace" && ext != ".explain" {
+		if ext != ".stdout" && ext != ".trap" && ext != ".trace" && ext != ".explain" && ext != ".effects" {
 			return nil
 		}
 		if base := strings.TrimSuffix(path, ext); !known[base] {
@@ -136,31 +139,75 @@ func check(t *testing.T, want expectation, stdout, stderr string, runErr error) 
 }
 
 // checkTrace runs a program again, twice, with this trace. That must not change
-// what it does. The trace must be the same each time, and the one in the file
-// with this extension if there is one.
-func checkTrace(t *testing.T, base, extension string, options ilruntime.Trace, path, stdout, stderr string) {
+// what it does. The trace must be the same each time, if nothing from outside
+// can change it, and the one in the file with this extension if there is one.
+func checkTrace(t *testing.T, base, extension string, options ilruntime.Trace, isRepeatable bool, path, stdout, stderr string, runErr error) {
 	t.Helper()
 	options.File = filepath.Join(t.TempDir(), "trace")
 	trace := func() string {
 		var tracedOut, tracedErr bytes.Buffer
-		// A failure has been checked already, and is in stderr.
-		_ = ilruntime.Run(path, ilruntime.Options{
+		err := ilruntime.Run(path, ilruntime.Options{
 			Dir: t.TempDir(), Stdout: &tracedOut, Stderr: &tracedErr,
 			Trace: options,
 		})
-		if tracedOut.String() != stdout || tracedErr.String() != stderr {
-			t.Errorf("a trace changes the result\n--- got\n%s%s--- want\n%s%s", &tracedOut, &tracedErr, stdout, stderr)
+		if tracedOut.String() != stdout || tracedErr.String() != stderr || fmt.Sprint(err) != fmt.Sprint(runErr) {
+			t.Errorf("a trace changes the result\n--- got %v\n%s%s--- want %v\n%s%s", err, &tracedOut, &tracedErr, runErr, stdout, stderr)
 		}
 		got, _ := readOptional(t, options.File)
 		return got
 	}
 	got := trace()
-	// Its values come from the clock and from chance.
-	if again := trace(); again != got && filepath.ToSlash(base) != "builtins/effects" {
+	if again := trace(); again != got && isRepeatable {
 		t.Errorf("another %s\n--- first\n%s--- second\n%s", extension, got, again)
 	}
 	if want, ok := readOptional(t, base+extension); ok && got != want {
 		t.Errorf("wrong %s\n--- got\n%s--- want\n%s", extension, got, want)
+	}
+}
+
+// checkEffects compares the effects of a program with those in its .effects
+// file, which leaves out the lines that log. Without a file, there must be no
+// others. It also runs the program, because everything that has an effect then
+// must be among them.
+func checkEffects(t *testing.T, base, path string, module *il.Module) {
+	t.Helper()
+	known := map[string]bool{}
+	var got strings.Builder
+	for _, use := range module.Uses() {
+		if !slices.Contains(module.Needs, use.Effect) {
+			t.Errorf("%s isn't in .needs", use.Effect)
+		}
+		place := fmt.Sprintf("%s:%d", module.Files[use.File], use.Line)
+		known[use.Effect+" "+place] = true
+		if use.Effect != "log" {
+			fmt.Fprintf(&got, "%s %s\n", use.Effect, place)
+		}
+	}
+	if want, _ := readOptional(t, base+".effects"); got.String() != want {
+		t.Errorf("wrong effects\n--- got\n%s--- want\n%s", &got, want)
+	}
+
+	trace := filepath.Join(t.TempDir(), "trace")
+	_ = ilruntime.Run(path, ilruntime.Options{
+		Dir: t.TempDir(), Trace: ilruntime.Trace{Format: "json", File: trace},
+	})
+	events, _ := readOptional(t, trace)
+	for line := range strings.Lines(events) {
+		var event struct {
+			Event, Function, File string
+			Line                  int
+		}
+		if err := json.Unmarshal([]byte(line), &event); err != nil {
+			t.Fatalf("%v in %s", err, line)
+		}
+		if event.Event != "builtin" {
+			continue
+		}
+		for _, effect := range il.Effects(event.Function) {
+			if use := fmt.Sprintf("%s %s:%d", effect, event.File, event.Line); !known[use] {
+				t.Errorf("it has an effect that wasn't found: %s", use)
+			}
+		}
 	}
 }
 
@@ -188,8 +235,10 @@ func TestPrograms(t *testing.T) {
 				err = ilruntime.Run(path, ilruntime.Options{Dir: t.TempDir(), Stdout: &stdout, Stderr: &stderr})
 				want, _ := readExpectation(t, base)
 				check(t, want, stdout.String(), stderr.String(), err)
-				checkTrace(t, base, ".trace", ilruntime.Trace{Format: "text"}, path, stdout.String(), stderr.String())
-				checkTrace(t, base, ".explain", ilruntime.Trace{Explain: "text"}, path, stdout.String(), stderr.String())
+				checkEffects(t, base, path, module)
+				isRepeatable := il.IsRepeatable(module.Uses())
+				checkTrace(t, base, ".trace", ilruntime.Trace{Format: "text"}, isRepeatable, path, stdout.String(), stderr.String(), err)
+				checkTrace(t, base, ".explain", ilruntime.Trace{Explain: "text"}, isRepeatable, path, stdout.String(), stderr.String(), err)
 				if t.Failed() {
 					t.Logf("IL:\n%s", module)
 				}

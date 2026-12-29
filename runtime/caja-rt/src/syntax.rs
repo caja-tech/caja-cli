@@ -758,12 +758,12 @@ pub fn parse(text: &str) -> Result<Module> {
 pub struct Signature {
     pub parameters: Vec<Type>,
     pub result: Type,
-    /// What a system call needs.
-    pub effect: Option<String>,
+    /// What a system call needs. Others need nothing.
+    pub effects: Vec<String>,
 }
 
 /// Reads the list of built-ins: `name(A, B) -> C` or
-/// `name(A, B) -> C needs effect` on each line.
+/// `name(A, B) -> C needs effect, effect` on each line.
 pub fn parse_signatures(text: &str) -> Result<Vec<(String, Signature)>> {
     let mut signatures = Vec::new();
     for (index, text) in text.lines().enumerate() {
@@ -782,16 +782,18 @@ pub fn parse_signatures(text: &str) -> Result<Vec<(String, Signature)>> {
             return cursor.unexpected(found, "'->'");
         }
         let result = cursor.ty()?;
-        let effect = if cursor.eat(&Token::Word("needs".to_string())) {
-            Some(cursor.word("an effect")?)
-        } else {
-            None
-        };
+        let mut effects = Vec::new();
+        if cursor.eat(&Token::Word("needs".to_string())) {
+            effects.push(cursor.word("an effect")?);
+            while cursor.eat(&Token::Symbol(',')) {
+                effects.push(cursor.word("an effect")?);
+            }
+        }
         cursor.end()?;
         let signature = Signature {
             parameters,
             result,
-            effect,
+            effects,
         };
         signatures.push((name, signature));
     }

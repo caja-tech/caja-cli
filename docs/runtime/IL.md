@@ -268,17 +268,21 @@ The target function declares what it captures before its parameters:
 
 A built-in is `native` or `sys`, and never both. The split is what makes a program checkable: with no `sys`, its result depends only on its inputs.
 
-[`builtins.txt`](../../internal/pipeline/il/builtins.txt) lists each one with its type. The compiler and the runtime both read that file, so they can't disagree. A line with `needs` is a `sys` call.
+[`builtins.txt`](../../internal/pipeline/il/builtins.txt) lists each one with its type. The compiler and the runtime both read that file, so they can't disagree. A line with `needs` is a `sys` call. Some need two effects, such as `http.folder`.
 
 | Effect in `.needs` | Calls |
 |---|---|
 | `log` | `log.info`, `log.warn`, `log.error`, `log.export` |
 | `time` | `time.now`, `time.since`, `time.sleep`, `date.today` |
 | `rand` | `math.rand` |
-| `fs` | `doc.write` |
+| `fs.read` | `http.folder` |
+| `fs.write` | `doc.write` |
 | `http` | Everything a router, a client or a limiter does |
+| `redis` | `http.limitSharedRate` |
 
-The verifier rejects a `sys` call whose effect isn't listed in `.needs`. Version 1 allows every listed effect; a later version can let the user deny some.
+The verifier rejects a `sys` call whose effect isn't listed in `.needs`. `.needs` can list more than the program uses.
+
+`caja check` shows the effects of a program, and the source lines that have them, without running it. A line counts if the entry function can lead to it through calls and closures, so an unused function of a module doesn't count. What a function of the compiler does, such as the one for `http.listen`, belongs to the line that uses it. A program whose only effects are `log` and `fs.write` learns nothing from outside, so its result is the same each time.
 
 `Router`, `Client`, `Limiter` and `Pass` are types of their own, with no fields: only the calls in the section on HTTP below use them. Any other value that has a router shares it. `http.Request` and `http.Response` are ordinary structs, which the compiler declares when a program uses them. A program with `.needs http` must declare both, with exactly the fields in the `http` module, since the runtime makes and reads them. The response helpers (`http.ok`, `http.text`, `http.json`, `http.notFound`, `http.badRequest`, `http.serverError`) compile to a `struct` instruction.
 
