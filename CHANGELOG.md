@@ -50,6 +50,16 @@ All notable changes to the Caja Language and CLI will be documented in this file
 - `async` failed to compile when only functions used it, or with a function that returns nothing. So did a stream with a stage that returns nothing.
 - An error inside a task or a stream named the line of the `async` or the stream, not the line that failed.
 - A task could see changes made to its variables after the `async`. It now gets the values they had at that point.
+- **`==` compares arrays, maps and structs by content.** It used to compare where they are in memory, so `[1, 2] == [1, 2]` was false. Functions can be compared too, by identity.
+- A `memo` function ignored changes of the variables it captured, returned the wrong result for structs with functions in them, and didn't keep the results of its tail calls.
+- Generic functions can use the rest of the top level, take and return generic structs, be declared inside other functions, and get another name (`let size = array.len`). All of these failed to compile.
+- `Box<Number>` was accepted as a `Box<String>` and then failed to compile. It is now a type error.
+- A `T?` in a generic struct or function failed to compile.
+- An empty array or map failed to compile in a struct field, inside another array, or as the argument of a generic function.
+- A safe pipe into a function that returns a number, a string, a boolean or nothing failed to compile.
+- An active variable failed to compile in an array or map literal, and when read through its module's name.
+- A script that ends in an `if` failed to compile, and a struct returned by a function was rejected as a key in a map literal.
+- The compiler crashed on a built-in used as a value inside a function.
 
 ## [v0.1.0-alpha.5] - 2026-08-29
 
