@@ -11,6 +11,7 @@ use caja_rt::recording::{Recorder, Replayer, Tape};
 use caja_rt::syntax::IL_VERSION;
 use caja_rt::trace::{Format, Tracer};
 use caja_rt::verify;
+use caja_rt::workers::Threads;
 
 /// Exit code when no program ran: wrong usage, or a file that is missing or
 /// invalid. Code 1 is for programs that trap.
@@ -21,6 +22,11 @@ const EXIT_DIFFERENT: u8 = 3;
 
 /// Names the CSV file for `log.export`. `caja run --export` sets it.
 const EXPORT_VARIABLE: &str = "CAJA_EXPORT_PATH";
+
+/// How many threads a server may use for its requests. Without it, as many as
+/// the machine can run at the same time.
+const THREADS_VARIABLE: &str = "CAJA_THREADS";
+const MOST_THREADS: usize = 256;
 
 /// The release sets the version that caja has.
 const VERSION: &str = match option_env!("CAJA_VERSION") {
@@ -133,6 +139,25 @@ impl Options {
     }
 }
 
+fn threads(text: &str) -> Result<Option<Threads>, String> {
+    let count = match std::env::var(THREADS_VARIABLE) {
+        Ok(chosen) if !chosen.is_empty() => {
+            let count = chosen.parse().ok();
+            count
+                .filter(|count| (1..=MOST_THREADS).contains(count))
+                .ok_or_else(|| {
+                    format!("{THREADS_VARIABLE} has to be from 1 to {MOST_THREADS}: '{chosen}'")
+                })?
+        }
+        _ => std::thread::available_parallelism().map_or(1, |count| count.get().min(MOST_THREADS)),
+    };
+    let text = || Threads {
+        count,
+        text: text.into(),
+    };
+    Ok((count > 1).then(text))
+}
+
 fn main() -> ExitCode {
     match bundle::program() {
         // An executable from `caja build`. All arguments are the program's.
@@ -191,19 +216,21 @@ fn run(name: &str, text: &str, options: &Options) -> ExitCode {
     };
     let opened = options
         .tracer(&program)
-        .and_then(|tracer| Ok((tracer, options.tape(text)?)));
-    let (tracer, mut tape) = match opened {
+        .and_then(|tracer| Ok((tracer, threads(text)?, options.tape(text)?)));
+    let (tracer, threads, mut tape) = match opened {
         Ok(opened) => opened,
         Err(error) => {
             eprintln!("error: {error}");
             return ExitCode::from(EXIT_NOT_RUN);
         }
     };
-    let mut output = std::io::stdout().lock();
+    // Without a lock, since other threads may print too.
+    let mut output = std::io::stdout();
     let export = std::env::var_os(EXPORT_VARIABLE).filter(|path| !path.is_empty());
     let host = Host::new(&mut output)
         .with_export(export.map(PathBuf::from))
-        .with_tape(tape.as_mut());
+        .with_tape(tape.as_mut())
+        .with_threads(threads);
     let result = interpreter::run_traced(&program, host, Limits::default(), tracer);
     let failure = result.err();
     if let Some(trap) = &failure {

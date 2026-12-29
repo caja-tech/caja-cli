@@ -440,8 +440,11 @@ fn verify(module: Module, is_traced: bool) -> Result<Program> {
         .enumerate()
         .map(|(index, function)| Body::new(&names, function, index)?.lower(function))
         .collect::<Result<_>>()?;
+    let structs = module.types.iter();
+    let structs = structs.filter_map(|t| Some(names.structs.get(t.name.as_str())?.ty.clone()));
     Ok(Program {
         entry: names.entry,
+        structs: structs.collect(),
         functions,
         globals: module.globals.iter().map(|g| g.name.clone()).collect(),
         files: module.files,

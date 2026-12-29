@@ -3,6 +3,7 @@
 use std::fs::File;
 use std::io::{self, ErrorKind, Read};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
@@ -30,11 +31,61 @@ const THREAD_STACK: usize = 256 * 1024;
 /// right behind a proxy that sets it, since anybody can send one.
 const TRUST_PROXY_VARIABLE: &str = "CAJA_TRUST_PROXY";
 
-struct Server {
-    /// Its position in the interpreter.
-    index: usize,
-    routes: Routes,
+/// Gives each request to one of the interpreters that can answer it.
+pub struct Desk {
+    /// The server's position in each of them.
+    server: usize,
+    lines: Vec<Line>,
+    /// Where to look first for the next request, so that all get some.
+    next: AtomicUsize,
+}
+
+struct Line {
     events: Sender<Event>,
+    /// The requests that aren't answered yet.
+    open: AtomicUsize,
+}
+
+impl Desk {
+    pub fn new(server: usize, interpreters: impl IntoIterator<Item = Sender<Event>>) -> Desk {
+        let line = |events| Line {
+            events,
+            open: AtomicUsize::new(0),
+        };
+        Desk {
+            server,
+            lines: interpreters.into_iter().map(line).collect(),
+            next: AtomicUsize::new(0),
+        }
+    }
+
+    /// Has a request answered by the one with the fewest. `None` if the program
+    /// is about to end.
+    fn ask(&self, route: usize, request: Request) -> Option<Response> {
+        let first = self.next.fetch_add(1, Ordering::Relaxed) % self.lines.len();
+        let (before, after) = self.lines.split_at(first);
+        let line = after
+            .iter()
+            .chain(before)
+            .min_by_key(|line| line.open.load(Ordering::Relaxed))?;
+        let (reply, replies) = mpsc::channel();
+        let event = Event::Request {
+            server: self.server,
+            route,
+            request,
+            reply,
+        };
+        line.open.fetch_add(1, Ordering::Relaxed);
+        let sent = line.events.send(event).ok();
+        let response = sent.and_then(|()| replies.recv().ok());
+        line.open.fetch_sub(1, Ordering::Relaxed);
+        response
+    }
+}
+
+struct Server {
+    routes: Routes,
+    desk: Desk,
     trusts_proxy: bool,
     state: Mutex<State>,
     /// Tells when the state has changed.
@@ -74,10 +125,12 @@ impl Server {
     }
 }
 
-/// Starts a server, which runs until the program is asked to stop.
+/// Starts a server, which runs until the program is asked to stop. The events
+/// go to the interpreter that started it, where it has this position.
 pub fn listen(
     port: u16,
     routes: Routes,
+    desk: Desk,
     index: usize,
     events: Sender<Event>,
 ) -> Result<(), String> {
@@ -90,9 +143,8 @@ pub fn listen(
         })
         .map_err(|error| format!("cannot listen on port {port}: {error}"))?;
     let server = Arc::new(Server {
-        index,
         routes,
-        events,
+        desk,
         trusts_proxy: std::env::var_os(TRUST_PROXY_VARIABLE).is_some_and(|v| !v.is_empty()),
         state: Mutex::default(),
         changed: Condvar::new(),
@@ -110,7 +162,7 @@ pub fn listen(
             stop::wait();
             let unfinished = stopping.stop(address);
             // It fails if the program has ended by itself.
-            let _ = stopping.events.send(Event::Stopped {
+            let _ = events.send(Event::Stopped {
                 server: index,
                 unfinished,
             });
@@ -311,16 +363,7 @@ fn read(
             .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into()),
         ip,
     };
-    let (reply, replies) = mpsc::channel();
-    let event = Event::Request {
-        server: server.index,
-        route,
-        request,
-        reply,
-    };
-    // Both only fail when the program is about to end.
-    server.events.send(event).map_err(|_| Problem::Closed)?;
-    let response = replies.recv().map_err(|_| Problem::Closed)?;
+    let response = server.desk.ask(route, request).ok_or(Problem::Closed)?;
     done(Answer::from(response))
 }
 

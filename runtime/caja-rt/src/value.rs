@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::http::client::Client;
 use crate::http::limits::{Limiter, Pass};
@@ -40,8 +41,9 @@ pub enum Value {
     Active(Rc<Active>),
     Task(Rc<Task>),
     Router(Rc<Router>),
-    Client(Rc<Client>),
-    Limiter(Rc<Limiter>),
+    // Threads can have these together.
+    Client(Arc<Client>),
+    Limiter(Arc<Limiter>),
     Pass(Rc<Pass>),
 }
 
@@ -580,8 +582,8 @@ fn same_level<'a>(a: &'a Value, b: &'a Value, pending: &mut Vec<(&'a Value, &'a 
         (Value::Active(a), Value::Active(b)) => Rc::ptr_eq(a, b),
         (Value::Task(a), Value::Task(b)) => Rc::ptr_eq(a, b),
         (Value::Router(a), Value::Router(b)) => Rc::ptr_eq(a, b),
-        (Value::Client(a), Value::Client(b)) => Rc::ptr_eq(a, b),
-        (Value::Limiter(a), Value::Limiter(b)) => Rc::ptr_eq(a, b),
+        (Value::Client(a), Value::Client(b)) => Arc::ptr_eq(a, b),
+        (Value::Limiter(a), Value::Limiter(b)) => Arc::ptr_eq(a, b),
         (Value::Pass(a), Value::Pass(b)) => Rc::ptr_eq(a, b),
         _ => false,
     }

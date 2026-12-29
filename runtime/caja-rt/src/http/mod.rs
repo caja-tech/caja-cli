@@ -1,7 +1,7 @@
 //! HTTP/1.1, as section 9 of `docs/runtime/IL.md` describes it.
 //!
 //! The threads in here only move bytes. They never see a Caja value: requests
-//! and answers reach the interpreter as an `Event`, and it alone runs Caja code.
+//! and answers reach an interpreter as an `Event`, and only those run Caja code.
 
 pub mod client;
 mod files;
@@ -59,6 +59,8 @@ pub enum Event {
     /// The program was asked to stop, so this server takes no more requests.
     /// It gave up waiting for the answers to the unfinished ones.
     Stopped { server: usize, unfinished: usize },
+    /// The program ends, and with it the thread that gets this.
+    Ended,
 }
 
 /// The interpreter's end of what the threads do.

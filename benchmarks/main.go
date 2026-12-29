@@ -6,6 +6,7 @@
 //	go run ./benchmarks -save before.json
 //	go run ./benchmarks -compare before.json
 //	go run ./benchmarks -against another/caja-rt
+//	go run ./benchmarks -server
 //
 // The time is what the processor spent on the fastest of several runs, which
 // other programs on the machine disturb least. A change of a few percent can
@@ -42,19 +43,23 @@ func main() {
 	save := flag.String("save", "", "Where to save the times")
 	runs := flag.Int("runs", 15, "How often to run each program")
 	only := flag.String("only", "", "Only run programs with this in their name")
+	server := flag.Bool("server", false, "Measure a server with different numbers of threads instead")
 	flag.Parse()
-	if err := run(*rt, *against, *compare, *save, *only, *runs); err != nil {
+	if err := run(*rt, *against, *compare, *save, *only, *runs, *server); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
 	}
 }
 
-func run(rt, against, compare, save, only string, runs int) error {
+func run(rt, against, compare, save, only string, runs int, server bool) error {
 	folder, err := os.MkdirTemp("", "caja-benchmarks")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(folder)
+	if server {
+		return measureServer(rt, folder)
+	}
 	benchmarks, err := prepare(folder)
 	if err != nil {
 		return err
@@ -130,26 +135,35 @@ func prepare(folder string) ([]benchmark, error) {
 	}
 	var benchmarks []benchmark
 	for _, path := range slices.Concat(paths, []string{large}) {
-		source, err := os.ReadFile(path)
+		compiled, err := compile(path, folder)
 		if err != nil {
 			return nil, err
 		}
-		program, _, analyzed, err := script.ParseWithDir(string(source), filepath.Dir(path), path)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", path, err)
-		}
-		module, err := il.Generate(program, analyzed)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", path, err)
-		}
-		name := strings.TrimSuffix(filepath.Base(path), file.EXTENSION)
-		target := filepath.Join(folder, name+file.IL_EXTENSION)
-		if err := os.WriteFile(target, []byte(module.String()), 0644); err != nil {
-			return nil, err
-		}
-		benchmarks = append(benchmarks, benchmark{strings.ReplaceAll(name, "_", " "), target})
+		benchmarks = append(benchmarks, compiled)
 	}
 	return benchmarks, nil
+}
+
+// compile writes the IL of a program to the folder.
+func compile(path, folder string) (benchmark, error) {
+	source, err := os.ReadFile(path)
+	if err != nil {
+		return benchmark{}, err
+	}
+	program, _, analyzed, err := script.ParseWithDir(string(source), filepath.Dir(path), path)
+	if err != nil {
+		return benchmark{}, fmt.Errorf("%s: %w", path, err)
+	}
+	module, err := il.Generate(program, analyzed)
+	if err != nil {
+		return benchmark{}, fmt.Errorf("%s: %w", path, err)
+	}
+	name := strings.TrimSuffix(filepath.Base(path), file.EXTENSION)
+	target := filepath.Join(folder, name+file.IL_EXTENSION)
+	if err := os.WriteFile(target, []byte(module.String()), 0644); err != nil {
+		return benchmark{}, err
+	}
+	return benchmark{strings.ReplaceAll(name, "_", " "), target}, nil
 }
 
 // largeProgram has many functions and uses one of them, so that nearly all of

@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 use std::io::Write;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::mpsc::Sender;
 use std::time::Instant;
 
@@ -13,7 +14,8 @@ use crate::host::Host;
 use crate::http::client::Client;
 use crate::http::limits::{Decision, Limiter, Pass};
 use crate::http::routes::Routes;
-use crate::http::{Event, Network, Request, Response, server};
+use crate::http::server::{self, Desk};
+use crate::http::{Event, Network, Request, Response};
 use crate::http_values;
 use crate::json;
 use crate::number::Number;
@@ -26,6 +28,7 @@ use crate::trace::Tracer;
 pub use crate::trap::Trap;
 use crate::trap::{Calls, Failure};
 use crate::value::{Active, Closure, Origin, Router, Task, TaskState, Value};
+use crate::workers::{Order, Threads, Workers};
 
 /// How much a program may use before it traps.
 #[derive(Clone, Copy, Debug)]
@@ -114,32 +117,33 @@ pub fn run_traced<'a>(
     limits: Limits,
     tracer: Option<Tracer<'a>>,
 ) -> Result<Option<Value>, Trap> {
-    let entry = &program.functions[program.entry];
-    let mut others = Scheduler::default();
-    others.is_replay = host.is_replay();
-    let mut machine = Machine {
-        program,
-        host,
-        limits,
-        globals: vec![Value::Unset; program.globals.len()],
-        now: new_context(entry, Vec::new(), Role::Main),
-        contexts: 0,
-        tracer: tracer.map(Box::new),
-        others,
-        turn: TURN,
-        transfers: 0,
-        raised: None,
-        failed: Vec::new(),
-        results: HashMap::new(),
-        actives: 0,
-        text: String::new(),
-        network: Network::default(),
-        servers: Vec::new(),
-        requests: 0,
-        given_up: None,
-        sending: HashMap::new(),
-    };
+    let mut machine = Machine::new(program, host, limits);
+    machine.tracer = tracer.map(Box::new);
     machine.run().map_err(Failure::into_trap)
+}
+
+/// Answers requests from the network until the program ends. Returns the
+/// failure of a task that nobody waited for.
+pub(crate) fn answer_requests<'a>(
+    program: &'a Program,
+    host: Host<'a>,
+    limits: Limits,
+    order: &Order,
+    network: Network,
+) -> Option<Failure> {
+    let mut machine = Machine::new(program, host, limits);
+    let (globals, handlers) = order.open(program);
+    machine.globals = globals;
+    machine.network = network;
+    // No task waits for this one here.
+    let number = machine.others.next_number();
+    machine.servers.push(Some(Server { handlers, number }));
+    // The program itself runs elsewhere, so this starts with a request. It only
+    // gives up when there will be no more.
+    if machine.go_on().is_ok() {
+        let _ = machine.run();
+    }
+    machine.forgotten_failure()
 }
 
 /// A task that is about to call a function with these arguments.
@@ -211,9 +215,41 @@ struct Machine<'a> {
     /// Where the answers go to what the program asked for over the network, by
     /// number.
     sending: HashMap<u64, Option<Register>>,
+    /// The threads that answer requests for this one.
+    workers: Vec<Workers>,
 }
 
 impl<'a> Machine<'a> {
+    /// Gets a program ready to start.
+    fn new(program: &'a Program, host: Host<'a>, limits: Limits) -> Machine<'a> {
+        let entry = &program.functions[program.entry];
+        let mut others = Scheduler::default();
+        others.is_replay = host.is_replay();
+        Machine {
+            program,
+            host,
+            limits,
+            globals: vec![Value::Unset; program.globals.len()],
+            now: new_context(entry, Vec::new(), Role::Main),
+            contexts: 0,
+            tracer: None,
+            others,
+            turn: TURN,
+            transfers: 0,
+            raised: None,
+            failed: Vec::new(),
+            results: HashMap::new(),
+            actives: 0,
+            text: String::new(),
+            network: Network::default(),
+            servers: Vec::new(),
+            requests: 0,
+            given_up: None,
+            sending: HashMap::new(),
+            workers: Vec::new(),
+        }
+    }
+
     fn get(&self, register: Register) -> &Value {
         &self.now.registers[self.now.frame.base + register as usize]
     }
@@ -293,7 +329,13 @@ impl<'a> Machine<'a> {
             match result {
                 Ok(Stop::Parked) => {}
                 Ok(Stop::Finished(result)) => match self.now.role.clone() {
-                    Role::Main => return self.forgotten_failure().map_or(Ok(result), Err),
+                    Role::Main => {
+                        // Those of requests come last, whenever they happened.
+                        let ends = self.workers.iter_mut().map(Workers::finish);
+                        let failure = ends.fold(None, Option::or);
+                        let failure = self.forgotten_failure().or(failure);
+                        return failure.map_or(Ok(result), Err);
+                    }
                     Role::Task(task) => {
                         task.settle(TaskState::Done(result));
                         self.others.wake(task.number);
@@ -317,6 +359,9 @@ impl<'a> Machine<'a> {
                         Role::Request(reply) => {
                             // One bad request must not end the server.
                             let reply = reply.clone();
+                            // What it holds, such as its place in a limiter, is
+                            // free before the client can send another request.
+                            drop(self.pause());
                             self.refuse(&reply, failure);
                             self.go_on()?;
                             continue;
@@ -445,6 +490,11 @@ impl<'a> Machine<'a> {
                     if let Some(server) = self.servers[server].take() {
                         self.others.wake(server.number);
                     }
+                }
+                Event::Ended => {
+                    let message = "the program has ended".to_string();
+                    let calls = Calls::default();
+                    self.given_up = Some(Failure { message, calls });
                 }
             }
         }
@@ -1353,7 +1403,7 @@ impl<'a> Machine<'a> {
     /// Lets a limiter decide. `None` if the decision comes later.
     fn admit(
         &mut self,
-        limiter: &Rc<Limiter>,
+        limiter: &Arc<Limiter>,
         key: &Rc<str>,
         number: u64,
         arguments: &[Register],
@@ -1423,7 +1473,7 @@ impl<'a> Machine<'a> {
                     unreachable!("the verifier checks the type of every operand");
                 };
                 let client = Client::new(base, http_values::read_headers(get(1)))?;
-                return Ok(Value::Client(Rc::new(client)));
+                return Ok(Value::Client(Arc::new(client)));
             }
             SystemCall::LimitRate => {
                 let limiter = Limiter::rate(number(get(0)), number(get(1)))?;
@@ -1481,12 +1531,45 @@ impl<'a> Machine<'a> {
         let port = self.number(arguments[1]);
         self.ask(SystemCall::Serve, arguments, None, |machine| {
             let port = machine.host.port(port)?;
-            let index = machine.servers.len();
-            server::listen(port, routes, index, machine.network.sender())?;
+            machine.listen(port, routes, &handlers)?;
             Ok(Answer::Value(Value::Nil))
         })?;
         self.servers.push(Some(Server { handlers, number }));
         Ok(())
+    }
+
+    /// Starts the threads of a server: one that accepts connections, and those
+    /// that answer, unless this one has to do that.
+    fn listen(&mut self, port: u16, routes: Routes, handlers: &[Value]) -> Result<(), String> {
+        let index = self.servers.len();
+        let events = self.network.sender();
+        let Some((threads, order)) = self.share_work(handlers) else {
+            let desk = Desk::new(index, [events.clone()]);
+            return server::listen(port, routes, desk, index, events);
+        };
+        let shared = self.host.share()?;
+        let networks: Vec<_> = (0..threads.count).map(|_| Network::default()).collect();
+        // For each of them, it is the only server.
+        let desk = Desk::new(0, networks.iter().map(Network::sender));
+        server::listen(port, routes, desk, index, events)?;
+        let workers = Workers::start(&threads.text, order, networks, &shared, self.limits)
+            .map_err(|error| format!("cannot start the server: {error}"))?;
+        self.workers.push(workers);
+        Ok(())
+    }
+
+    /// What other threads need to answer requests, if they can. A trace or a
+    /// recording has to show all in one order.
+    fn share_work(&self, handlers: &[Value]) -> Option<(Threads, Order)> {
+        let threads = self.host.threads.clone()?;
+        // Another task would let the program itself go on, and its variables
+        // could change.
+        let is_main = matches!(self.now.role, Role::Main);
+        if !is_main || self.tracer.is_some() || self.host.tape.is_some() {
+            return None;
+        }
+        let order = Order::new(self.program, &self.globals, handlers)?;
+        Some((threads, order))
     }
 
     /// Sends a request to another server. Its arguments are a client, the

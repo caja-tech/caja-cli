@@ -2,10 +2,10 @@
 //! each request a key that says what kind it is.
 
 use std::borrow::Cow;
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
-use std::rc::Rc;
 use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use super::Event;
@@ -32,18 +32,23 @@ pub struct Rate {
     /// The nanoseconds until the next token.
     period: u128,
     start: Instant,
+    buckets: Mutex<Buckets>,
+}
+
+#[derive(Debug)]
+struct Buckets {
     /// When each bucket will be full again, in nanoseconds since the start. A
     /// key without one has a full bucket.
-    full_at: RefCell<HashMap<Rc<str>, u128>>,
+    full_at: HashMap<Box<str>, u128>,
     /// The number of buckets at which to drop the full ones.
-    sweep_at: Cell<usize>,
+    sweep_at: usize,
 }
 
 #[derive(Debug)]
 pub struct Concurrency {
     most: u64,
     /// How many are running for each key, without those that have none.
-    running: RefCell<HashMap<Rc<str>, u64>>,
+    running: Mutex<HashMap<Box<str>, u64>>,
 }
 
 /// Counts in Redis, which several servers can share.
@@ -76,8 +81,14 @@ pub struct Pass {
 /// That also happens when the request fails.
 #[derive(Debug)]
 struct Place {
-    limiter: Rc<Limiter>,
-    key: Rc<str>,
+    limiter: Arc<Limiter>,
+    key: Box<str>,
+}
+
+/// All that is done with a lock is complete or changes nothing, so a panic
+/// can't leave anything half done.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn whole(number: Number, what: &str) -> Result<u32, String> {
@@ -88,7 +99,7 @@ fn whole(number: Number, what: &str) -> Result<u32, String> {
 }
 
 impl Limiter {
-    pub fn rate(per_second: Number, burst: Number) -> Result<Rc<Limiter>, String> {
+    pub fn rate(per_second: Number, burst: Number) -> Result<Arc<Limiter>, String> {
         let burst = whole(burst, "burst")?.into();
         let period = Number::from(SECOND as i128)
             .checked_div(per_second)
@@ -96,24 +107,26 @@ impl Limiter {
             .and_then(|period| u64::try_from(period.ceil().to_integer()?).ok())
             .filter(|period| *period > 0)
             .ok_or_else(|| format!("invalid rate {per_second}: it has to be more than 0"))?;
-        Ok(Rc::new(Limiter::Rate(Rate {
+        Ok(Arc::new(Limiter::Rate(Rate {
             burst,
             period: period.into(),
             start: Instant::now(),
-            full_at: RefCell::default(),
-            sweep_at: Cell::new(FIRST_SWEEP),
+            buckets: Mutex::new(Buckets {
+                full_at: HashMap::new(),
+                sweep_at: FIRST_SWEEP,
+            }),
         })))
     }
 
-    pub fn concurrency(most: Number) -> Result<Rc<Limiter>, String> {
-        Ok(Rc::new(Limiter::Concurrency(Concurrency {
+    pub fn concurrency(most: Number) -> Result<Arc<Limiter>, String> {
+        Ok(Arc::new(Limiter::Concurrency(Concurrency {
             most: whole(most, "limit")?.into(),
-            running: RefCell::default(),
+            running: Mutex::default(),
         })))
     }
 
-    pub fn shared(most: Number, window: Number) -> Result<Rc<Limiter>, String> {
-        Ok(Rc::new(Limiter::Shared(Shared {
+    pub fn shared(most: Number, window: Number) -> Result<Arc<Limiter>, String> {
+        Ok(Arc::new(Limiter::Shared(Shared {
             most: whole(most, "limit")?.into(),
             window: whole(window, "window")?.into(),
             redis: Redis::from_environment(),
@@ -123,8 +136,8 @@ impl Limiter {
     /// Decides about a request. If that takes a look at Redis, the decision
     /// arrives later, as an event with this number.
     pub fn admit(
-        self: &Rc<Limiter>,
-        key: &Rc<str>,
+        self: &Arc<Limiter>,
+        key: &str,
         number: u64,
         events: Sender<Event>,
     ) -> Option<Pass> {
@@ -137,7 +150,7 @@ impl Limiter {
                 let decision = limit.admit(key);
                 let place = decision.refusal.is_none().then(|| Place {
                     limiter: self.clone(),
-                    key: key.clone(),
+                    key: key.into(),
                 });
                 Some(Pass {
                     decision,
@@ -194,32 +207,33 @@ fn rate_decision(limit: u128, left: u128, reset: u128, retry: Option<u128>) -> D
 }
 
 impl Rate {
-    fn admit(&self, key: &Rc<str>, now: u128) -> Decision {
-        let mut buckets = self.full_at.borrow_mut();
-        if buckets.len() >= self.sweep_at.get() {
-            buckets.retain(|_, full_at| *full_at > now);
-            self.sweep_at.set(FIRST_SWEEP.max(buckets.len() * 2));
+    fn admit(&self, key: &str, now: u128) -> Decision {
+        let mut buckets = lock(&self.buckets);
+        let Buckets { full_at, sweep_at } = &mut *buckets;
+        if full_at.len() >= *sweep_at {
+            full_at.retain(|_, full_at| *full_at > now);
+            *sweep_at = FIRST_SWEEP.max(full_at.len() * 2);
         }
-        let until_full = buckets.get(key).map_or(0, |at| at.saturating_sub(now));
+        let until_full = full_at.get(key).map_or(0, |at| at.saturating_sub(now));
         let capacity = self.burst * self.period;
         let after = until_full + self.period;
         if after > capacity {
             let retry = (after - capacity).div_ceil(SECOND);
             return rate_decision(self.burst, 0, until_full.div_ceil(SECOND), Some(retry));
         }
-        buckets.insert(key.clone(), now + after);
+        full_at.insert(key.into(), now + after);
         let left = (capacity - after) / self.period;
         rate_decision(self.burst, left, after.div_ceil(SECOND), None)
     }
 }
 
 impl Concurrency {
-    fn admit(&self, key: &Rc<str>) -> Decision {
-        let mut running = self.running.borrow_mut();
+    fn admit(&self, key: &str) -> Decision {
+        let mut running = lock(&self.running);
         let count = running.get(key).copied().unwrap_or(0);
         let is_full = count >= self.most;
         if !is_full {
-            running.insert(key.clone(), count + 1);
+            running.insert(key.into(), count + 1);
         }
         let left = self.most.saturating_sub(count + 1);
         Decision {
@@ -231,8 +245,8 @@ impl Concurrency {
         }
     }
 
-    fn release(&self, key: &Rc<str>) {
-        let mut running = self.running.borrow_mut();
+    fn release(&self, key: &str) {
+        let mut running = lock(&self.running);
         match running.get_mut(key) {
             Some(count) if *count > 1 => *count -= 1,
             _ => drop(running.remove(key)),
@@ -281,7 +295,7 @@ mod tests {
         Number::parse(text).unwrap()
     }
 
-    fn rate(per_second: &str, burst: &str) -> Result<Rc<Limiter>, String> {
+    fn rate(per_second: &str, burst: &str) -> Result<Arc<Limiter>, String> {
         Limiter::rate(number(per_second), number(burst))
     }
 
@@ -298,7 +312,7 @@ mod tests {
             unreachable!()
         };
         let at = |key: &str, milliseconds: u128| {
-            let decision = rate.admit(&key.into(), milliseconds * 1_000_000);
+            let decision = rate.admit(key, milliseconds * 1_000_000);
             values(&decision)
         };
         // Limit, remaining, reset, and when to try again.
@@ -322,16 +336,16 @@ mod tests {
         };
         for index in 0..10_000u128 {
             // Each bucket is full again after 1 ms, or 10 other requests.
-            rate.admit(&index.to_string().into(), index * 100_000);
+            rate.admit(&index.to_string(), index * 100_000);
         }
-        assert!(rate.full_at.borrow().len() <= FIRST_SWEEP);
+        assert!(lock(&rate.buckets).full_at.len() <= FIRST_SWEEP);
     }
 
     #[test]
     fn requests_make_room_when_they_end() {
         let limiter = Limiter::concurrency(number("2")).unwrap();
         let (events, _) = std::sync::mpsc::channel();
-        let admit = |key: &str| limiter.admit(&key.into(), 0, events.clone()).unwrap();
+        let admit = |key: &str| limiter.admit(key, 0, events.clone()).unwrap();
         let first = admit("a");
         let second = admit("a");
         assert_eq!(values(&first.decision), "2 1");
@@ -348,7 +362,46 @@ mod tests {
         let Limiter::Concurrency(limit) = &*limiter else {
             unreachable!()
         };
-        assert!(limit.running.borrow().is_empty());
+        assert!(lock(&limit.running).is_empty());
+    }
+
+    /// Runs something on 8 threads at the same time, 1000 times on each.
+    fn on_threads(limiter: &Arc<Limiter>, run: impl Fn(&Arc<Limiter>) + Sync) {
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| (0..1000).for_each(|_| run(limiter)));
+            }
+        });
+    }
+
+    #[test]
+    fn threads_count_together() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let (events, _) = std::sync::mpsc::channel();
+        // A token takes much longer to arrive than this test.
+        let allowed = AtomicUsize::new(0);
+        on_threads(&rate("0.0001", "777").unwrap(), |limiter| {
+            let pass = limiter.admit("a", 0, events.clone()).unwrap();
+            if pass.decision.refusal.is_none() {
+                allowed.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+        assert_eq!(allowed.into_inner(), 777);
+
+        let limiter = Limiter::concurrency(number("3")).unwrap();
+        let running = AtomicUsize::new(0);
+        on_threads(&limiter, |limiter| {
+            let pass = limiter.admit("a", 0, events.clone()).unwrap();
+            if pass.decision.refusal.is_none() {
+                assert!(running.fetch_add(1, Ordering::SeqCst) < 3);
+                std::thread::yield_now();
+                running.fetch_sub(1, Ordering::SeqCst);
+            }
+        });
+        let Limiter::Concurrency(limit) = &*limiter else {
+            unreachable!()
+        };
+        assert!(lock(&limit.running).is_empty());
     }
 
     #[test]

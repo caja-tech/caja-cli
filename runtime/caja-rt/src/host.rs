@@ -5,6 +5,7 @@ use std::fs::{self, File};
 use std::hash::{BuildHasher, RandomState};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{self, SystemTime};
 
 use crate::json;
@@ -12,16 +13,28 @@ use crate::number::Number;
 use crate::recording::Tape;
 use crate::time::Instant;
 use crate::value::Value;
+use crate::workers::Threads;
 
 const PORT_VARIABLE: &str = "CAJA_HTTP_PORT";
 
 type Result<T> = std::result::Result<T, String>;
 
+/// The file that is open for `log.export`, if it is already.
+type ExportFile = Arc<Mutex<Option<File>>>;
+
+/// What the hosts of a program's threads have together.
+#[derive(Clone)]
+pub struct Shared {
+    export_path: Option<PathBuf>,
+    export_file: ExportFile,
+    started: Option<(Instant, time::Instant)>,
+}
+
 pub struct Host<'a> {
     output: &'a mut dyn Write,
     /// Where `log.export` keeps its values as CSV, if anywhere.
     export_path: Option<PathBuf>,
-    export_file: Option<File>,
+    export_file: ExportFile,
     /// The time when the program first asked for it, on both clocks. Counting
     /// on from there, time never goes back, even if somebody changes the
     /// clock of the machine.
@@ -30,6 +43,8 @@ pub struct Host<'a> {
     random: Option<u64>,
     /// Where the program's questions and their answers go to, or come from.
     pub(crate) tape: Option<&'a mut Tape>,
+    /// What a server may use to answer its requests. `None` if only this one.
+    pub(crate) threads: Option<Threads>,
 }
 
 impl<'a> Host<'a> {
@@ -37,11 +52,38 @@ impl<'a> Host<'a> {
         Host {
             output,
             export_path: None,
-            export_file: None,
+            export_file: ExportFile::default(),
             started: None,
             random: None,
             tape: None,
+            threads: None,
         }
+    }
+
+    /// Lets a server use other threads. What they print goes to standard
+    /// output, whatever this one's output is.
+    pub fn with_threads(self, threads: Option<Threads>) -> Host<'a> {
+        Host { threads, ..self }
+    }
+
+    /// The host of another thread.
+    pub(crate) fn with_shared(output: &'a mut dyn Write, shared: Shared) -> Host<'a> {
+        Host {
+            export_path: shared.export_path,
+            export_file: shared.export_file,
+            started: shared.started,
+            ..Host::new(output)
+        }
+    }
+
+    pub(crate) fn share(&mut self) -> Result<Shared> {
+        // All of them count on from the same time.
+        self.now()?;
+        Ok(Shared {
+            export_path: self.export_path.clone(),
+            export_file: self.export_file.clone(),
+            started: self.started,
+        })
     }
 
     pub fn with_export(self, path: Option<PathBuf>) -> Host<'a> {
@@ -80,7 +122,9 @@ impl<'a> Host<'a> {
             };
             file.write_all(csv_row(value).as_bytes())
         };
-        write(&mut self.export_file).map_err(|e| cannot_write(path, &e))
+        let mut file = self.export_file.lock();
+        let file = file.as_deref_mut().map_err(|_| "cannot export")?;
+        write(file).map_err(|e| cannot_write(path, &e))
     }
 
     pub fn now(&mut self) -> Result<Instant> {

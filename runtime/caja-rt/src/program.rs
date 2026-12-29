@@ -15,6 +15,8 @@ pub struct Program {
     pub functions: Vec<Function>,
     pub globals: Vec<String>,
     pub entry: usize,
+    /// In the order of the file.
+    pub structs: Vec<Rc<StructType>>,
     /// The structs of the `http` module, if the program needs it.
     pub http: Option<HttpTypes>,
 }
@@ -298,6 +300,17 @@ impl Details {
 }
 
 impl Op {
+    /// The function that it names, to call it now or later.
+    pub fn function(&self) -> Option<usize> {
+        match self {
+            Op::Call(_, function, _)
+            | Op::TailCall(function, _)
+            | Op::Spawn(_, function, _)
+            | Op::Closure(_, function, _) => Some(*function),
+            _ => None,
+        }
+    }
+
     /// The register that gets a new value.
     pub fn destination(&self) -> Option<Register> {
         match self {

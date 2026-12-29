@@ -309,7 +309,15 @@ A built-in used as a value, as in `let up = string.toUpper`, becomes a function 
 | `http.concurrencyLimiter(most, key)` | The same with `http.limitConcurrency` |
 | `http.distributedRateLimiter(most, seconds, key)` | The same with `http.limitSharedRate` |
 
-**Serving.** `http.serve` starts the server and parks its task until the server stops. Each request is a task of its own (section 10), so one that waits doesn't hold up the others. Sockets are read and written by other threads, which never run Caja code. The variable `CAJA_HTTP_PORT` replaces the port.
+**Serving.** `http.serve` starts the server and parks its task until the server stops. Each request is a task of its own (section 10), so one that waits doesn't hold up the others. The threads that read and write sockets never run Caja code. The variable `CAJA_HTTP_PORT` replaces the port.
+
+**Threads.** A server answers requests on several threads: as many as the machine runs at the same time, or as `CAJA_THREADS` says, from 1 to 256. A request stays on the thread that began it, which has the fewest open requests at that moment.
+
+- Each thread has the whole program, and a copy of the handlers and of the globals they can reach. Limiters are the exception: all threads count in the same one, exactly.
+- Section 10 holds for the tasks of one thread. Between threads there is no order, as there is none between requests.
+- `memo` functions keep their results per thread.
+- The task that called `http.serve` stays on the first thread, with all others that the program started. A task that a request left behind goes on until the program ends, and its failure counts like any other.
+- The first thread answers the requests itself if they could see a difference: when a handler can reach a variable, a task or a router that may change, or starts a server; when a task other than the first one called `http.serve`; and in a trace, a recording or a replay, which need one order.
 
 - A trap in a handler goes to stderr, and the client gets status 500. The same happens for a status outside 200 to 599, or a header with a line break. The server goes on.
 - **Paths:** `:name` stands for one part, `:name*` at the end for all the rest. A path that ends with `/` also matches everything below it, so `/` matches every path. The most specific route wins, whatever the order. Two routes that match the same paths, or overlap without one being more specific, trap in `http.listen`.
