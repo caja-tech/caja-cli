@@ -311,14 +311,12 @@ func TestClosuresOnlyCaptureWhatTheyNeed(t *testing.T) {
 	got := functions(t, `const rate = 2
 let twice = fn(n: Number) -> Number { return n * rate }
 let run = fn(k: Number) -> Number {
-	let changing = 1
 	let plain = fn(n: Number) -> Number { return twice(n) }
 	let count = fn(n: Number) -> Number {
 		let again = fn() -> Number { return count(plain(n)) }
-		if (n > k) { return changing }
+		if (n > k) { return k }
 		return count(n + 1)
 	}
-	changing = 5
 	return count(1)
 }
 `)
@@ -329,14 +327,10 @@ let run = fn(k: Number) -> Number {
 .end
 
 .func @pricing.run(%k: Number) -> Number
+  closure %count, @pricing.run.count [self, %k]
   const %1, 1
-  cell %changing, %1
-  closure %count, @pricing.run.count [self, %k, %changing]
-  const %2, 5
-  cellset %changing, %2
-  const %3, 1
-  callv %4, %count(%3)
-  ret %4
+  callv %2, %count(%1)
+  ret %2
 .end
 
 .func @pricing.run.plain(%n: Number) -> Number
@@ -344,16 +338,15 @@ let run = fn(k: Number) -> Number {
   ret %1
 .end
 
-.func @pricing.run.count [%count: fn(Number) -> Number, %k: Number, %changing: Cell<Number>] (%n: Number) -> Number
+.func @pricing.run.count [%count: fn(Number) -> Number, %k: Number] (%n: Number) -> Number
   closure %again, @pricing.run.count.again [%count, %n]
   gt %1, %n, %k
   brfalse %1, end1
-  cellget %2, %changing
-  ret %2
+  ret %k
 end1:
-  const %3, 1
-  add %4, %n, %3
-  tailcall @pricing.run.count(%4)
+  const %2, 1
+  add %3, %n, %2
+  tailcall @pricing.run.count(%3)
 .end
 
 .func @pricing.run.count.again [%count: fn(Number) -> Number, %n: Number] () -> Number
@@ -468,5 +461,24 @@ func TestModulesAreLinked(t *testing.T) {
 func TestTextEscapes(t *testing.T) {
 	if got, want := il.Text("a\"b\\\n\t\x00é😀"), il.Operand(`"a\"b\\\n\t\u{0}é😀"`); got != want {
 		t.Errorf("got %s, want %s", got, want)
+	}
+}
+
+// TestDerivedVariablesShareWhatChanges has the only functions that see later
+// changes of a variable: the ones that the compiler makes itself.
+func TestDerivedVariablesShareWhatChanges(t *testing.T) {
+	got := functions(t, `let sum = fn(a: Number, b: Number) -> Number { return a + b }
+let run = fn(n: Number) -> Number {
+	let active x = n
+	let more = n
+	let active y = sum(react x, more)
+	more = 10
+	return y + 0
+}
+`)
+	for _, want := range []string{"  cell %more, %n\n", "  cellset %more, ", "%more: Cell<Number>]"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("%q is missing in\n%s", want, got)
+		}
 	}
 }

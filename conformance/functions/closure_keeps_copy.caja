@@ -1,7 +1,8 @@
 import "log"
 let run = fn() -> Number {
 	let n = 1
-	let read = fn() -> Number { return n }
+	const now = n
+	let read = fn() -> Number { return now }
 	n = 5
 	return read()
 }

@@ -13,8 +13,10 @@ log.info("chain", c)
 let run = fn(n: Number) -> Number {
 	let active x = n
 	let active y = sum(react x, n)
-	let read = fn() -> Number { return x + y }
+	let more = n
+	let active z = sum(react x, more)
+	more = 10
 	x = 100
-	return read()
+	return x + y + z
 }
 log.info("inside a function", run(1))

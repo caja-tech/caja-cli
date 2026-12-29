@@ -1157,8 +1157,8 @@ func Transpile(program *ast.Program, a *analyzer.Analyzer, opts TranspileOptions
 	finalBuf.WriteString("import \"os\"\n")
 	finalBuf.WriteString("import \"runtime\"\n")
 	finalBuf.WriteString("import \"strings\"\n")
-	if ctx.usedModules["reflect"] || ctx.usedModules["http"] && ctx.usedModules["json"] {
-		// The JSON helpers of the http module need it.
+	if ctx.usedModules["reflect"] || ctx.usedModules["json"] {
+		// caja_to_jsonable needs it.
 		finalBuf.WriteString("import \"reflect\"\n")
 	}
 	if ctx.usedModules["sort"] {
@@ -1203,7 +1203,7 @@ func Transpile(program *ast.Program, a *analyzer.Analyzer, opts TranspileOptions
 		finalBuf.WriteString("import \"path/filepath\"\n")
 	}
 
-	importsTime := strings.Contains(bodyCode, "time.") || ctx.usedModules["time"] || ctx.usedModules["http"]
+	importsTime := strings.Contains(bodyCode, "time.") || ctx.usedModules["time"] || ctx.usedModules["http"] || ctx.usedModules["json"]
 	if importsTime {
 		finalBuf.WriteString("import \"time\"\n")
 	}
@@ -1368,14 +1368,6 @@ func transpileMemoBinding(name string, fnLit *ast.FunctionLiteral, ctx *transpil
 	}
 
 	keyParts, keyTypes := paramNames, paramGoTypes
-	captured, err := changingCaptures(name, fnLit, ctx)
-	if err != nil {
-		return "", err
-	}
-	for _, capture := range captured {
-		keyParts = append(keyParts, capture.code)
-		keyTypes = append(keyTypes, capture.goType)
-	}
 	byContent := slices.ContainsFunc(keyTypes, func(goType string) bool { return !comparableGoTypes[goType] })
 
 	var keyExpr string
@@ -1683,6 +1675,10 @@ func transpileStatement(stmt ast.Statement, ctx *transpileContext) (string, erro
 			buf.WriteString("\t")
 			buf.WriteString(code)
 			buf.WriteString("\n")
+			if name := declaredName(bstmt); name != nil && code != "" && innerGenericOf(name, ctx) == nil {
+				// Go rejects a variable that nothing uses.
+				buf.WriteString(fmt.Sprintf("\t_ = %s\n", prefixIdentifier(ctx, name.Value)))
+			}
 		}
 		buf.WriteString("}")
 		return buf.String(), nil
@@ -3158,4 +3154,15 @@ func prefixIdentifier(ctx *transpileContext, name string) string {
 		}
 	}
 	return goName(name)
+}
+
+// declaredName returns the name that a let or const statement declares, or nil.
+func declaredName(statement ast.Statement) *ast.Identifier {
+	switch s := statement.(type) {
+	case *ast.LetStatement:
+		return s.Name
+	case *ast.ConstStatement:
+		return s.Name
+	}
+	return nil
 }

@@ -15,7 +15,6 @@ let outer = fn(n: Number) -> [Number] {
 	let k = n
 	let get = fn<T>(v: T) -> Number { return k }
 	let before = get("x")
-	k = k + 1
 	let again = fn<T>(v: T) -> Number { return get(v) }
 	return [before, get(1), again(true)]
 }

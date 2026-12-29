@@ -16,7 +16,7 @@ The backend: transpiles an analyzed Caja AST into Go source (`transpiler.go`), t
 - `Transpile(*ast.Program, *analyzer.Analyzer) (string, error)` walks the AST and the analyzer's symbol table together, emitting Go source as a string.
 - `Compile(goSource, outputBin string) error` writes that source into a throwaway temp directory with its own generated `go.mod`, calls `internal/toolchain.EnsureToolchain()` to get a `go` binary, then shells out to `go build`.
 - `mapSymbolToGoType` (in `transpiler.go`) is the core type-mapping function — see the `analyzer/symbol` gotcha about wrapper symbols; this function is exactly where that ordering matters.
-- `memo`-annotated functions compile to a wrapper/impl pair backed by `sync.Map` for caching. The key holds the parameters and every captured variable that can change after the function is made (`memo.go`). If one of them isn't a plain value, the generated `caja_memo_key` helper writes them all into a string that is only the same for equal values, so two inputs never share a result.
+- `memo`-annotated functions compile to a wrapper/impl pair backed by `sync.Map` for caching. The key holds the parameters only, because the analyzer rejects a function that captures something that changes (`analyzer/purity.go`). If one of them isn't a plain value, the generated `caja_memo_key` helper writes them all into a string that is only the same for equal values, so two inputs never share a result.
 - `async` values always transpile to a type-erased `*asyncTask`, regardless of the underlying Caja type — the underlying type is recovered via the symbol table at the call site, not encoded in the Go type itself.
 
 ## Gotchas / invariants

@@ -4,9 +4,9 @@ type P struct {
 	xs [Number]
 }
 let compute = fn(a: Number) -> Number {
-	let total = 0
+	let total = 1000
 	let b = 10
-	let p = P { n: 1, xs: [1, 2] }
+	let p = P { n: 20, xs: [1, 300] }
 	let outer = fn(x: Number) -> Number {
 		if (x == 0) {
 			return 1
@@ -20,12 +20,9 @@ let compute = fn(a: Number) -> Number {
 		}
 		return inner(1)
 	}
-	total = 1000
-	p.n = 20
-	p.xs[1] = 300
 	return outer(2)
 }
-log.info("both see the writes", compute(5))
+log.info("both use what is around them", compute(5))
 let deep = fn(k: Number) -> Number {
 	let loop = fn(n: Number, sum: Number) -> Number {
 		if (n == 0) {

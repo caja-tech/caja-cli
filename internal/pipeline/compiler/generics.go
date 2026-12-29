@@ -57,7 +57,7 @@ func (p typeParam) String() string { return goName(p.name) + " " + p.constraint 
 // main, where they can't see the variables or the type parameters that one
 // inside another function has around it in Caja. Such a function gets a maker:
 //
-//	func caja_generic_1_plus[T any](k *float64) func(v T) float64
+//	func caja_generic_1_plus[T any](k float64) func(v T) float64
 //
 // which returns the function itself, given those.
 type innerGeneric struct {
@@ -145,8 +145,6 @@ func bindGenericFunction(name *ast.Identifier, value ast.Expression, function *s
 // returns the code that prepares it for the maker.
 func capture(generic *innerGeneric, name *ast.Identifier, function *symbol.FunctionSymbol, literal *ast.FunctionLiteral, ctx *transpileContext) (string, error) {
 	variables, others := capturedLocals(literal, ctx)
-	written := writtenVariables(ctx)
-	unknown := ctx.currentFunctionBody == nil
 
 	inside := map[definition]string{}
 	maps.Copy(inside, ctx.captured)
@@ -163,11 +161,6 @@ func capture(generic *innerGeneric, name *ast.Identifier, function *symbol.Funct
 		captured := genericCapture{variable, fmt.Sprintf("%s_%s", generic.name, variable.Value), ctx.mapSymbolToGoType(sym)}
 		code := resolveIdentifierGoName(variable, ctx)
 		inside[place] = captured.name
-		if unknown || written[place] {
-			captured.goType = "*" + captured.goType
-			code = "&" + code
-			inside[place] = "(*" + captured.name + ")"
-		}
 		fmt.Fprintf(&setup, "%s := %s\n_ = %s\n", captured.name, code, captured.name)
 		generic.captures = append(generic.captures, captured)
 	}

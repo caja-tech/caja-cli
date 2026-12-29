@@ -6,12 +6,12 @@ let outer = fn(n: Number) -> [Number] {
 	let count = n
 	let read = fn() -> Number {
 		time.sleep(time.milliseconds(50))
-		return count
+		return n
 	}
 	let argument = async plus(count, 1)
 	let closure = async read()
 	let stream = async [1, 2] |>> plus(count)
-	let both = async apply(fn() -> Number { return count }, count)
+	let both = async apply(fn() -> Number { return n }, count)
 	count = 100
 	let a = unwrap argument
 	let b = unwrap closure

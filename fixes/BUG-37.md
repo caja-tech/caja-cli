@@ -23,3 +23,5 @@ let run = fn(k: Number) -> [Number] {
 ## The solution
 
 The captured variables that something writes to, and the active ones, are part of the key. The others can't change, so they cost nothing.
+
+BUG-44 replaced this: capturing a variable that changes is an error now.

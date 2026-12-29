@@ -153,7 +153,7 @@ Moving affects speed only: it lets a value with one owner be changed in place. C
 **Cycles.** Structs, arrays and maps cannot form cycles, because writes copy. Closures can:
 
 - A function that refers to itself holds a *weak* reference to itself, so ordinary recursion doesn't leak.
-- Assigning a closure to a variable it captured (`g = h`, where `h` calls `g`) does create a cycle through a `Cell`. Version 1 allows that memory to stay allocated until the program exits.
+- A closure in a `Cell` that it captured would be a cycle, and that memory would stay allocated until the program exits. Caja source can't make one, because a function can't use a variable that changes.
 
 ## 7. Instructions
 
@@ -256,9 +256,8 @@ The target function declares what it captures before its parameters:
 .func @pricing.discount.fn1 [%rate: Number, %cell: Cell<Number>] (%x: Number) -> Number
 ```
 
-- A variable that is never reassigned after capture is captured **by value**.
-- A variable that is reassigned lives in a `Cell`, because the closure must see the later value. This matches current behaviour.
-- The analyzer already forbids a closure from writing to a captured variable, so only the declaring function writes to a cell.
+- Everything a Caja function captures is captured **by value**. The analyzer rejects a function that uses a variable around it that changes, since functions are pure.
+- Only the function that the compiler makes for a derived variable (section 11) may need a later value. A variable that it uses and that is reassigned lives in a `Cell`, and only the declaring function writes to that.
 - Cell instructions: `cell %d, %a` creates, `cellget %d, %c` reads, `cellset %c, %a` writes. `cell %d` creates one with no value yet, for a function that uses the variable it is assigned to; reading that traps.
 - `Cell` and `Active` are types of registers, captures and globals only, never of parameters, results, or parts of another type.
 - A function can `call` or `tailcall` itself by name even if it has captures: the new call gets the same ones. Any other function with captures needs a closure and `callv`.
@@ -518,7 +517,6 @@ Each difference below was checked by running the current backend, except the one
 | `%x`, `%e`, `%q` and other parts in `string.format` | What Go does | Compile error |
 | `string.toLower("İ")` | `i` | `İ` |
 | `cast.to(value, ["none"])`, from JSON, when the value isn't a list of text | The value as it is | The fallback |
-| A task calls a function that reads a variable, which changes after the `async` | Either value | The new value, if the change comes before the first wait |
 | Where an error happened | The line | The line, and the calls that led to it |
 | A task fails while the program waits for another one (from the code) | Stops as soon as that wait ends | Stops at the wait for the failed task, or at the end |
 | `http.toJSON` of a map with number keys | Sorted as text: 10, 2 | Sorted by value: 2, 10 |
@@ -533,8 +531,7 @@ Each difference below was checked by running the current backend, except the one
 | `POST` to a folder | The file | Status 405 |
 | `http.rateLimiter(0, 1, key)`, or a limit such as 1.5 | Accepts it | Trap |
 | The proxy in `HTTP_PROXY`, and HTTP/2 to `https` servers | Used | Not used |
-| `log.export` of an array or a map | `{"Data":[1,2]}` | `[1,2]` |
-| `http.toJSON` of a struct field `Name` | `"name"` | `"Name"` |
+| `http.toJSON` or `log.export` of a struct field `Name` | `"name"` | `"Name"` |
 | `http.parseJSON("null")` | An empty map | Trap |
 | The messages of errors in `array.head`, `string.substring` and `http.parseJSON` | Go's | Section 12 |
 

@@ -33,6 +33,7 @@ All notable changes to the Caja Language and CLI will be documented in this file
 - `caja run` now accepts programs that use `doc.write`.
 - `caja build` no longer leaves an executable next to a web app, only `dist/`.
 - **Breaking: only `log` prints.** `caja run` no longer prints the value a script returns or ends with. Use `log.info` to see it.
+- **Breaking: a function can't use a variable around it that changes.** This was already an error for variables of the top level. It now also is for those of an enclosing function that are assigned again, written into, moved or `active`, and for functions that are replaced later. Pass the value as a parameter, or copy it into a `const` first.
 - **Breaking for anyone building from `develop`** (none of these were in a tagged release):
   - The `page` module is now `doc` (`doc.write`).
   - The `static-page` project type is now `web-app`. Update `cajaproj.yml` by hand.
@@ -65,7 +66,10 @@ All notable changes to the Caja Language and CLI will be documented in this file
 - An error inside a task or a stream named the line of the `async` or the stream, not the line that failed.
 - A task could see changes made to its variables after the `async`. It now gets the values they had at that point.
 - **`==` compares arrays, maps and structs by content.** It used to compare where they are in memory, so `[1, 2] == [1, 2]` was false. Functions can be compared too, by identity.
-- A `memo` function ignored changes of the variables it captured, returned the wrong result for structs with functions in them, and didn't keep the results of its tail calls.
+- A variable that nothing uses failed to compile inside a function.
+- `log.export` printed arrays and maps as `{"Data":[1,2]}`. It now prints the same JSON as `http.toJSON`.
+- A program that only used `math.rand` from `math` failed to compile.
+- A `memo` function returned the wrong result for structs with functions in them, and didn't keep the results of its tail calls.
 - Generic functions can use the rest of the top level, take and return generic structs, be declared inside other functions, and get another name (`let size = array.len`). All of these failed to compile.
 - Generic functions can take functions as arguments, be used as values with their types (`same::<Number>`), and use the variables around them.
 - Arithmetic, comparisons, conditions and indexes accepted a value that can be nil, such as `p?.x + 1`, and then failed to compile. It is now a type error. Use a safe pipe, as in `p?.x ?> inc`.
