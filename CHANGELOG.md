@@ -41,6 +41,12 @@ All notable changes to the Caja Language and CLI will be documented in this file
 - Two different files imported by the same relative path replaced each other. One file imported by two paths ran twice.
 - Writing an element of an `active` array or map didn't update what depends on it, and the type of the new value wasn't checked.
 - Names such as `go`, `range` or `strings` failed to compile, because they mean something in Go.
+- A program whose only use of `http` was `http.parseJSON` failed to compile.
+- `http.toJSON` and `http.json` wrote dates and instants as `{}`. `date.today()` was never equal to the same day written as a literal.
+- **`date.parse` stops with an error for invalid text** instead of returning January 1 of the year 1.
+- Built-ins used as values, such as `apply(string.toUpper, "a")`, failed to compile.
+- `cast.to` with a struct that can be nil failed to compile.
+- `cast.to(nil, "none")` returned `<nil>`, and arrays, maps and instants became text in Go's format.
 
 ## [v0.1.0-alpha.5] - 2026-08-29
 
