@@ -53,7 +53,7 @@ func TestServeCmd_ServesStaticPageDist(t *testing.T) {
 	port := ln.Addr().(*net.TCPAddr).Port
 
 	filePath := filepath.Join(dir, "main.caja")
-	server, url, err := buildWebAppServer(filePath, port)
+	server, url, err := buildWebAppServer(filePath, port, false)
 	if err != nil {
 		t.Fatalf("buildWebAppServer failed: %v", err)
 	}

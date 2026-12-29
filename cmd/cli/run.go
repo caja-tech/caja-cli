@@ -2,6 +2,7 @@ package main
 
 import (
 	"caja-cli/internal/file"
+	"caja-cli/internal/ilruntime"
 	"caja-cli/internal/pipeline/compiler"
 	"caja-cli/internal/project"
 	"caja-cli/internal/script"
@@ -59,7 +60,7 @@ func NewRunCmd() (*cobra.Command, error) {
 				return err
 			}
 			if useIL {
-				return runIL(filePath, exportPath)
+				return runIL(filePath, ilruntime.Options{ExportPath: exportPath})
 			}
 
 			program, _, a, err := script.ParseWithDir(string(sourceCode), baseDir, filePath)

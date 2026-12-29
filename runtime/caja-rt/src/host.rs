@@ -12,6 +12,8 @@ use crate::number::Number;
 use crate::time::Instant;
 use crate::value::Value;
 
+const PORT_VARIABLE: &str = "CAJA_HTTP_PORT";
+
 type Result<T> = std::result::Result<T, String>;
 
 pub struct Host<'a> {
@@ -98,6 +100,19 @@ impl<'a> Host<'a> {
                 return Number::from_decimal(bits % COUNT, DECIMALS);
             }
         }
+    }
+
+    /// The port to listen on. The variable `CAJA_HTTP_PORT` can choose another
+    /// than the program does.
+    pub fn port(&self, wanted: Number) -> Result<u16> {
+        let chosen = std::env::var(PORT_VARIABLE).unwrap_or_default();
+        let text = if chosen.is_empty() {
+            wanted.to_string()
+        } else {
+            chosen
+        };
+        text.parse()
+            .map_err(|_| format!("invalid port {text}: it goes from 0 to 65535"))
     }
 
     /// Writes a text file, with the folders it needs.

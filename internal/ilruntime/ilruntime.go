@@ -67,6 +67,9 @@ func checkFile(path string) error {
 // ExportVariable names the CSV file that a program adds its log.export values to.
 const ExportVariable = "CAJA_EXPORT_PATH"
 
+// PortVariable names the port for http.listen.
+const PortVariable = "CAJA_HTTP_PORT"
+
 // Options says how to run a program. The zero value is a program without
 // arguments, in the current folder.
 type Options struct {
@@ -75,7 +78,9 @@ type Options struct {
 	Dir string
 	// ExportPath is a CSV file for the values of log.export, if any. It is
 	// relative to Dir.
-	ExportPath     string
+	ExportPath string
+	// Port replaces the one that a server chooses, unless it is 0.
+	Port           int
 	Stdin          io.Reader
 	Stdout, Stderr io.Writer
 }
@@ -97,8 +102,12 @@ func Run(file string, options Options) error {
 	cmd := exec.Command(path, append([]string{file}, options.Args...)...)
 	cmd.Dir = options.Dir
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = options.Stdin, options.Stdout, options.Stderr
+	cmd.Env = cmd.Environ()
 	if options.ExportPath != "" {
-		cmd.Env = append(cmd.Environ(), ExportVariable+"="+options.ExportPath)
+		cmd.Env = append(cmd.Env, ExportVariable+"="+options.ExportPath)
+	}
+	if options.Port != 0 {
+		cmd.Env = append(cmd.Env, fmt.Sprintf("%s=%d", PortVariable, options.Port))
 	}
 
 	// Leave it to the program to decide what a signal does.

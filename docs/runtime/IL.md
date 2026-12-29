@@ -1,6 +1,6 @@
 # Caja IL, version 1
 
-Status: **draft**, implemented up to phase 5 of [PLAN.md](PLAN.md): the whole language, and every built-in except the ones that read the clock, make random numbers, write files or use the network.
+Status: **draft**, implemented up to part 2 of phase 6 of [PLAN.md](PLAN.md): the whole language, and every built-in except the limiters of `http`.
 
 Caja IL is the typed, human-readable intermediate language between the Caja compiler (Go) and the Caja runtime (Rust).
 
@@ -271,11 +271,11 @@ A built-in is `native` or `sys`, and never both. The split is what makes a progr
 | `time` | `time.now`, `time.since`, `time.sleep`, `date.today` |
 | `rand` | `math.rand` |
 | `fs` | `doc.write` |
-| `http` | `http.listen`, client requests, rate and concurrency limiters |
+| `http` | Everything a router or a client does; later also the limiters |
 
 The verifier rejects a `sys` call whose effect isn't listed in `.needs`. Version 1 allows every listed effect; a later version can let the user deny some.
 
-Because `Router` and `Client` hold outside state, they are opaque runtime values, not ordinary structs. `Request` and `Response` are ordinary structs, which the compiler declares when a program uses them. The response helpers (`http.ok`, `http.text`, `http.json`, `http.notFound`, `http.badRequest`, `http.serverError`) compile to a `struct` instruction.
+`Router` and `Client` are types of their own, with no fields: only the calls in the section on HTTP below use them. Any other value that has a router shares it. `http.Request` and `http.Response` are ordinary structs, which the compiler declares when a program uses them. A program with `.needs http` must declare both, with exactly the fields in the `http` module, since the runtime makes and reads them. The response helpers (`http.ok`, `http.text`, `http.json`, `http.notFound`, `http.badRequest`, `http.serverError`) compile to a `struct` instruction.
 
 A built-in used as a value, as in `let up = string.toUpper`, becomes a function that calls it. That works for the modules whose functions have a type in the compiler: `string`, `array`, `map`, `math` and `http`, but not `date`, `time` or `log`.
 
@@ -286,6 +286,28 @@ A built-in used as a value, as in `let up = string.toUpper`, becomes a function 
 - `doc.write(path, text)` writes a UTF-8 file, and replaces one that exists. It makes the folders it needs. The path is relative to the folder that the program was started in.
 - `log.export(value)` prints a value as JSON, like `http.toJSON`. With `caja run --export data.csv`, or the variable `CAJA_EXPORT_PATH`, it also adds a row to that CSV file: one cell for each element of an array, otherwise a single cell. Cells hold the text form (section 12). The first value replaces an older file. If the program fails later, the rows before that stay.
 - A file that can't be written traps.
+
+### HTTP
+
+| In Caja | In IL |
+|---|---|
+| `router.get(path, handler)`, and `post`, `put`, `delete`, `patch` | `http.route(%router, "GET", %path, %handler)` |
+| `router.static(prefix, folder)` | `http.folder` |
+| `router.use(middleware)` | `http.use` |
+| `client.get(path)`, `client.post(path, body)` and the others | `http.send(%client, "GET", %path, %body)`, with an empty body where there is none |
+| `http.listen(router, port)` | A call to `@http.listen`, which the compiler adds. It puts the middleware around each handler, the first one outermost, and passes the result to `http.serve` |
+
+**Serving.** `http.serve` starts the server and parks its task until the program is stopped. Each request is a task of its own (section 10), so one that waits doesn't hold up the others. Sockets are read and written by other threads, which never run Caja code. The variable `CAJA_HTTP_PORT` replaces the port.
+
+- A trap in a handler goes to stderr, and the client gets status 500. The same happens for a status outside 200 to 599, or a header with a line break. The server goes on.
+- **Paths:** `:name` stands for one part, `:name*` at the end for all the rest. A path that ends with `/` also matches everything below it, so `/` matches every path. The most specific route wins, whatever the order. Two routes that match the same paths, or overlap without one being more specific, trap in `http.listen`.
+- A `GET` route also answers `HEAD`. If a path only has other methods, the answer is 405 with `Allow`; if it has nothing, 404. A path with `//`, `.` or `..`, or that only exists with a `/` at the end, is redirected.
+- **Request:** the names of headers are written like `X-Request-Id`, and `Host` is left out. `query` and `headers` have the first value of each name, `queryAll` and `headersAll` have all. Bytes that aren't UTF-8 become `U+FFFD`. `ip` is the address of the connection, or, only if `CAJA_TRUST_PROXY` is set, the first one in `X-Forwarded-For`, or `X-Real-Ip`.
+- **Response:** without a `Content-Type`, it is HTML or XML if the body starts like that, otherwise plain text.
+- **Folders:** `index.html` stands for its folder. Names that start with a dot give 404, and so does a folder without `index.html`. Single ranges and `If-Modified-Since` work. Middleware doesn't apply. A route for the same path goes first.
+- **Limits:** 64 KB of headers, 64 MB of body and 1024 connections at a time; 5 seconds for the headers, 15 for the body, 15 for each 64 KB of the answer, and 60 between requests.
+
+**Requests.** `http.newClient(url, headers)` traps if the URL isn't `http` or `https`, or a header is invalid. `http.send` parks its task until the answer is there. The result is `nil` if there is no complete answer within 15 seconds, or its certificate isn't valid. Any status is an answer. Up to 10 redirects are followed; a request that goes on to another server doesn't take the client's headers there, since they can hold keys.
 
 ### Text, arrays and maps
 
@@ -485,6 +507,13 @@ Each difference below was checked by running the current backend, except the one
 | `date.today()` | Today where the machine is | Today in UTC |
 | `math.rand()` | About 16 digits | 18 decimals |
 | `doc.write` with `caja run` | Refuses to run | Works |
+| A missing key in JSON, such as `cast.to(parsed["age"], 0)` | The fallback | Trap; test with `map.containsKey` first |
+| `http.newClient` with an invalid URL or header | Each request gives `nil` | Trap |
+| A redirect to another server | Takes most of the client's headers there | Takes none |
+| A response with a status outside 200 to 599 | Sends most of them | Status 500 |
+| A route for `/a/:rest*` next to a folder on `/a/b` | Panics in `http.listen` | The folder goes first |
+| `POST` to a folder | The file | Status 405 |
+| The proxy in `HTTP_PROXY`, and HTTP/2 to `https` servers | Used | Not used |
 | `log.export` of an array or a map | `{"Data":[1,2]}` | `[1,2]` |
 | `http.toJSON` of a struct field `Name` | `"name"` | `"Name"` |
 | `http.parseJSON("null")` | An empty map | Trap |

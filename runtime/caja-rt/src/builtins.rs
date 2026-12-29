@@ -36,6 +36,15 @@ pub fn system_call(name: &str) -> Option<SystemCall> {
         "date.today" => SystemCall::Today,
         "math.rand" => SystemCall::Random,
         "doc.write" => SystemCall::WriteFile,
+        "http.newRouter" => SystemCall::NewRouter,
+        "http.route" => SystemCall::AddRoute,
+        "http.folder" => SystemCall::AddFolder,
+        "http.use" => SystemCall::AddMiddleware,
+        "http.handlers" => SystemCall::Handlers,
+        "http.middleware" => SystemCall::Middleware,
+        "http.serve" => SystemCall::Serve,
+        "http.newClient" => SystemCall::NewClient,
+        "http.send" => SystemCall::Send,
         _ => return None,
     })
 }

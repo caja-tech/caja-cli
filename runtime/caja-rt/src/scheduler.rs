@@ -5,9 +5,12 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::rc::Rc;
+use std::sync::mpsc::Sender;
 use std::time;
 
+use crate::http::Response;
 use crate::interpreter::Frame;
+use crate::program::Register;
 use crate::value::{Array, Closure, Task, TaskState, Value};
 
 /// The jumps and calls a task may do before it is another's turn.
@@ -32,6 +35,8 @@ pub enum Role {
     Task(Rc<Task>),
     /// It is what a stage makes of one element.
     Stage(Rc<Stream>, usize),
+    /// It answers a request to a server.
+    Request(Sender<Response>),
 }
 
 impl Context<'_> {
@@ -86,9 +91,19 @@ impl<'a> Scheduler<'a> {
         self.ready.push_back(context);
     }
 
-    pub fn wait_for(&mut self, task: &Task, context: Context<'a>) {
+    /// Parks one that waits for the task, or for the answer, with this number.
+    pub fn wait_for(&mut self, number: u64, context: Context<'a>) {
         self.park(&context);
-        self.waiting.entry(task.number).or_default().push(context);
+        self.waiting.entry(number).or_default().push(context);
+    }
+
+    /// Makes the one that waits for this answer ready, and puts the answer in
+    /// its register.
+    pub fn answer(&mut self, number: u64, register: Register, value: Value) {
+        for mut context in self.waiting.remove(&number).into_iter().flatten() {
+            context.registers[context.frame.base + register as usize] = value.clone();
+            self.ready.push_back(context);
+        }
     }
 
     pub fn sleep(&mut self, nanoseconds: i128, transfers: u64, context: Context<'a>) {
@@ -122,6 +137,26 @@ impl<'a> Scheduler<'a> {
     pub fn has_ready(&self, transfers: u64) -> bool {
         let is_due = |(&(deadline, _), _)| deadline <= self.clock(transfers);
         !self.ready.is_empty() || self.sleepers.first_key_value().is_some_and(is_due)
+    }
+
+    /// How long nothing here will be ready. `None` if only something from
+    /// outside can change that.
+    pub fn time_to_wait(&self, transfers: u64) -> Option<time::Duration> {
+        if self.has_ready(transfers) {
+            return Some(time::Duration::ZERO);
+        }
+        let (_, sleeper) = self.sleepers.first_key_value()?;
+        Some(sleeper.duration.saturating_sub(sleeper.since.elapsed()))
+    }
+
+    /// Moves the program's clock on, by time spent waiting for something from
+    /// outside. It stops at the next deadline.
+    pub fn pass(&mut self, waited: time::Duration, transfers: u64) {
+        let Some((&(deadline, _), _)) = self.sleepers.first_key_value() else {
+            return;
+        };
+        let left = (deadline - self.clock(transfers)).max(0);
+        self.skipped += left.min(waited.as_nanos() as i128);
     }
 
     /// Takes the task whose turn it is. Without any, all that are left wait

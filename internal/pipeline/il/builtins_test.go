@@ -2,6 +2,7 @@ package il
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -19,12 +20,16 @@ var notInTable = map[string]string{
 	"http.notFound":               "a struct",
 	"http.badRequest":             "a struct",
 	"http.serverError":            "a struct",
-	"http.newRouter":              "later",
-	"http.listen":                 "later",
-	"http.newClient":              "later",
+	"http.listen":                 "a function around http.serve",
 	"http.rateLimiter":            "later",
 	"http.concurrencyLimiter":     "later",
 	"http.distributedRateLimiter": "later",
+}
+
+// notInAnalyzer holds what programs can only use through the functions of a
+// router or a client.
+var notInAnalyzer = []string{
+	"http.route", "http.folder", "http.use", "http.handlers", "http.middleware", "http.serve", "http.send",
 }
 
 // TestTableMatchesAnalyzer compares the types in builtins.txt with those the
@@ -32,7 +37,7 @@ var notInTable = map[string]string{
 func TestTableMatchesAnalyzer(t *testing.T) {
 	missing := map[string]bool{}
 	for name := range signatures() {
-		missing[name] = true
+		missing[name] = !slices.Contains(notInAnalyzer, name)
 	}
 	for _, module := range []string{"array", "cast", "date", "doc", "http", "js", "log", "map", "math", "string", "time"} {
 		members, _, ok := symbol.GetStandardModule(module)
@@ -84,7 +89,10 @@ func TestTableMatchesAnalyzer(t *testing.T) {
 			}
 		}
 	}
-	for name := range missing {
+	for name, isMissing := range missing {
+		if !isMissing {
+			continue
+		}
 		t.Errorf("the analyzer has no %s", name)
 	}
 }

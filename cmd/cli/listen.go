@@ -2,6 +2,7 @@ package main
 
 import (
 	"caja-cli/internal/file"
+	"caja-cli/internal/ilruntime"
 	"caja-cli/internal/pipeline/compiler"
 	"caja-cli/internal/project"
 	"caja-cli/internal/script"
@@ -62,6 +63,13 @@ func NewListenCmd() (*cobra.Command, error) {
 				return fmt.Errorf("invalid port %d: must be between 1 and 65535", port)
 			}
 
+			if useIL, err := usesILBackend(cmd); err != nil {
+				return err
+			} else if useIL {
+				fmt.Printf("Listening on port %d...\n", port)
+				return runIL(filePath, ilruntime.Options{Port: port})
+			}
+
 			sourceCode, err := os.ReadFile(filePath)
 			if err != nil {
 				return fmt.Errorf("failed to read file '%s': %w", filePath, err)
@@ -95,6 +103,7 @@ func NewListenCmd() (*cobra.Command, error) {
 
 	cmd.Flags().StringP("file", "f", "", "File path of the http server script to run")
 	cmd.Flags().IntP("port", "p", standardHTTPPort, "Port for the server to listen on")
+	addBackendFlag(cmd)
 
 	return cmd, nil
 }

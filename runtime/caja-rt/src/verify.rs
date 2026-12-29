@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use crate::builtins;
 use crate::program::{
-    self, Arithmetic, Check, Comparison, Location, Op, Program, Register, Source, Step,
+    self, Arithmetic, Check, Comparison, HttpTypes, Location, Op, Program, Register, Source, Step,
 };
 use crate::syntax::{self, Definition, IlError, Item, Module, Operand, Result, Type, error};
 use crate::value::{StructType, Value};
@@ -95,6 +95,56 @@ impl<'a> Names<'a> {
         Ok(())
     }
 
+    /// The structs that the runtime makes and reads itself. They must be what it
+    /// expects.
+    fn http_types(&self) -> Result<Option<HttpTypes>> {
+        let texts = || Type::Map(Rc::new(Type::String), Rc::new(Type::String));
+        let lists = || {
+            let list = Type::Array(Rc::new(Type::String));
+            Type::Map(Rc::new(Type::String), Rc::new(list))
+        };
+        let find = |name: &str, wanted: &[(&str, Type)]| {
+            let Some(info) = self.structs.get(name) else {
+                return Ok(None);
+            };
+            let given = info.fields.iter().map(|f| (f.name.as_str(), &f.ty));
+            if !given.eq(wanted.iter().map(|(name, ty)| (*name, ty))) {
+                return error(1, format!("{name} doesn't have the fields it should"));
+            }
+            Ok(Some(info.ty.clone()))
+        };
+        let request = find(
+            "http.Request",
+            &[
+                ("method", Type::String),
+                ("path", Type::String),
+                ("pathParams", texts()),
+                ("query", texts()),
+                ("queryAll", lists()),
+                ("headers", texts()),
+                ("headersAll", lists()),
+                ("body", Type::String),
+                ("ip", Type::String),
+            ],
+        )?;
+        let response = find(
+            "http.Response",
+            &[
+                ("status", Type::Number),
+                ("headers", texts()),
+                ("body", Type::String),
+            ],
+        )?;
+        match (request, response) {
+            (Some(request), Some(response)) => Ok(Some(HttpTypes { request, response })),
+            _ if self.needs.contains("http") => error(
+                1,
+                "'.needs http' needs the types http.Request and http.Response",
+            ),
+            _ => Ok(None),
+        }
+    }
+
     fn all_known(&self, variables: &[syntax::Variable]) -> Result<()> {
         variables.iter().try_for_each(|v| self.known(&v.ty, v.line))
     }
@@ -179,6 +229,8 @@ impl<'a> Names<'a> {
             (Type::Any, Type::Date) => Check::Date,
             (Type::Any, Type::Instant) => Check::Instant,
             (Type::Any, Type::Duration) => Check::Duration,
+            (Type::Any, Type::Router) => Check::Router,
+            (Type::Any, Type::Client) => Check::Client,
             (Type::Any, Type::Array(item)) => Check::Array(inner(&Type::Any, item)?),
             (Type::Any, Type::Map(key, value)) => {
                 Check::Map(inner(&Type::Any, key)?, inner(&Type::Any, value)?)
@@ -273,11 +325,12 @@ impl<'a> Names<'a> {
 }
 
 /// Puts types in the place of the type variables of a built-in. `None` if it
-/// has one that isn't known yet. The only names in its type are variables.
+/// has one that isn't known yet. A name in its type is a variable, except for a
+/// struct, whose name has a dot.
 fn substitute(ty: &Type, variables: &HashMap<Rc<str>, Type>) -> Option<Type> {
     let inner = |ty| substitute(ty, variables).map(Rc::new);
     Some(match ty {
-        Type::Named(name) => variables.get(name)?.clone(),
+        Type::Named(name) if !name.contains('.') => variables.get(name)?.clone(),
         Type::Array(item) => Type::Array(inner(item)?),
         Type::Map(key, value) => Type::Map(inner(key)?, inner(value)?),
         ty => ty.clone(),
@@ -312,6 +365,7 @@ fn verify(module: Module) -> Result<Program> {
         files: module.files.len(),
     };
     names.add_types(&module)?;
+    let http = names.http_types()?;
     names.all_known(&module.globals)?;
     for (index, global) in module.globals.iter().enumerate() {
         let entry = (index, global.ty.clone());
@@ -376,6 +430,7 @@ fn verify(module: Module) -> Result<Program> {
         functions,
         globals: module.globals.iter().map(|g| g.name.clone()).collect(),
         files: module.files,
+        http,
     })
 }
 

@@ -8,14 +8,13 @@ import (
 	"go/format"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
 	"caja-cli/internal/file"
 	"caja-cli/internal/ilruntime"
+	"caja-cli/internal/ilruntime/runtimetest"
 	"caja-cli/internal/pipeline/analyzer"
 	"caja-cli/internal/pipeline/ast"
 	"caja-cli/internal/pipeline/compiler"
@@ -198,7 +197,7 @@ func TestILBackend(t *testing.T) {
 	for _, name := range strings.Fields(text) {
 		pending[name] = true
 	}
-	t.Setenv(ilruntime.PathVariable, buildRuntime(t))
+	t.Setenv(ilruntime.PathVariable, runtimetest.Build(t))
 	dir := t.TempDir()
 	var modules strings.Builder
 	// A group, so that the parallel programs end before t.Setenv is undone.
@@ -241,40 +240,14 @@ func TestILBackend(t *testing.T) {
 	table, _ := readOptional(t, filepath.Join("..", "internal", "pipeline", "il", "builtins.txt"))
 	for line := range strings.Lines(table) {
 		name, _, ok := strings.Cut(line, "(")
+		if name == "http.serve" || name == "http.send" {
+			// They need the network, so http_test.go covers them.
+			continue
+		}
 		if ok && !strings.HasPrefix(line, ";") && !strings.Contains(modules.String(), " "+name+"(") {
 			t.Errorf("no program calls %s", name)
 		}
 	}
-}
-
-// buildRuntime returns the path of caja-rt, built from runtime/ unless CAJA_RT
-// already names one. Without Rust there is nothing to test.
-func buildRuntime(t *testing.T) string {
-	t.Helper()
-	if path := os.Getenv(ilruntime.PathVariable); path != "" {
-		return path
-	}
-	cargo, err := exec.LookPath("cargo")
-	if err != nil {
-		home, _ := os.UserHomeDir()
-		if cargo, err = exec.LookPath(filepath.Join(home, ".cargo", "bin", "cargo")); err != nil {
-			t.Skip("Rust is not installed, so the Caja runtime can't be built")
-		}
-	}
-	build := exec.Command(cargo, "build", "--quiet", "--locked")
-	build.Dir = filepath.Join("..", "runtime")
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("can't build the Caja runtime: %v\n%s", err, output)
-	}
-	name := "caja-rt"
-	if runtime.GOOS == "windows" {
-		name += ".exe"
-	}
-	path, err := filepath.Abs(filepath.Join(build.Dir, "target", "debug", name))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return path
 }
 
 func parse(t *testing.T, path string) (*ast.Program, *analyzer.Analyzer) {

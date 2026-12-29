@@ -12,6 +12,7 @@ import (
 
 	"caja-cli/internal/file"
 	"caja-cli/internal/ilruntime"
+	"caja-cli/internal/ilruntime/runtimetest"
 	"caja-cli/internal/pipeline/compiler"
 	"caja-cli/internal/pipeline/il"
 )
@@ -19,7 +20,7 @@ import (
 // TestWebAppTemplate builds the project that `caja init --type web-app` makes,
 // which uses all the UI packages, and compares the pages of both backends.
 func TestWebAppTemplate(t *testing.T) {
-	t.Setenv(ilruntime.PathVariable, buildRuntime(t))
+	t.Setenv(ilruntime.PathVariable, runtimetest.Build(t))
 
 	project := t.TempDir()
 	copyFolder(t, filepath.Join("..", "cmd", "cli", "templates", "web-app"), project)

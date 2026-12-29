@@ -64,6 +64,8 @@ pub enum Type {
     Active(Rc<Type>),
     /// Something that finishes later. It can hold `Nothing`.
     Task(Rc<Type>),
+    Router,
+    Client,
 }
 
 impl Type {
@@ -102,6 +104,8 @@ impl fmt::Display for Type {
             Type::Cell(inner) => write!(f, "Cell<{inner}>"),
             Type::Active(inner) => write!(f, "Active<{inner}>"),
             Type::Task(inner) => write!(f, "Task<{inner}>"),
+            Type::Router => f.write_str("Router"),
+            Type::Client => f.write_str("Client"),
         }
     }
 }
@@ -456,6 +460,8 @@ impl Cursor {
                 "Instant" => Type::Instant,
                 "Duration" => Type::Duration,
                 "Any" => Type::Any,
+                "Router" => Type::Router,
+                "Client" => Type::Client,
                 "Nothing" => Type::Nothing,
                 "fn" => {
                     let parameters = self.list(['(', ')'], |cursor| inner(cursor))?;

@@ -13,6 +13,14 @@ pub struct Program {
     pub functions: Vec<Function>,
     pub globals: Vec<String>,
     pub entry: usize,
+    /// The structs of the `http` module, if the program needs it.
+    pub http: Option<HttpTypes>,
+}
+
+#[derive(Clone, Debug)]
+pub struct HttpTypes {
+    pub request: Rc<StructType>,
+    pub response: Rc<StructType>,
 }
 
 #[derive(Debug)]
@@ -71,6 +79,15 @@ pub enum SystemCall {
     Today,
     Random,
     WriteFile,
+    NewRouter,
+    AddRoute,
+    AddFolder,
+    AddMiddleware,
+    Handlers,
+    Middleware,
+    Serve,
+    NewClient,
+    Send,
 }
 
 /// An operand whose value ends up somewhere else.
@@ -107,6 +124,8 @@ pub enum Check {
     Date,
     Instant,
     Duration,
+    Router,
+    Client,
     Struct(Box<[Rc<StructType>]>),
     Array(Box<Check>),
     /// For the keys and the values.
@@ -132,7 +151,9 @@ impl Check {
             | (Check::Boolean, Value::Boolean(_))
             | (Check::Date, Value::Date(_))
             | (Check::Instant, Value::Instant(_))
-            | (Check::Duration, Value::Duration(_)) => true,
+            | (Check::Duration, Value::Duration(_))
+            | (Check::Router, Value::Router(_))
+            | (Check::Client, Value::Client(_)) => true,
             (Check::Struct(types), Value::Struct(value)) => {
                 types.iter().any(|ty| Rc::ptr_eq(ty, &value.ty))
             }

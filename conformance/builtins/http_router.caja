@@ -1,0 +1,17 @@
+import "log"
+import "http"
+let router = http.newRouter()
+let same = router
+let client = http.newClient("http://example.com", {})
+let hello = fn(req: http.Request) -> http.Response { return http.ok("hello") }
+let plain = fn(next: http.Handler) -> http.Handler { return next }
+router.get("/hello", hello)
+same.post("/hello", hello)
+router.use(plain)
+router.static("/files", "public")
+log.info("the same", router == same)
+log.info("another", router == http.newRouter())
+let serve = fn(r: http.Router, c: http.Client) -> Nothing {
+	http.listen(r, 70000)
+}
+serve(router, client)

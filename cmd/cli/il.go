@@ -51,9 +51,9 @@ func writeIL(filePath, output string) error {
 	return os.WriteFile(output, []byte(module.String()), 0644)
 }
 
-// runIL compiles a .caja script and runs it on the Caja runtime. exportPath is
-// where the values of log.export go, if anywhere.
-func runIL(filePath, exportPath string) error {
+// runIL compiles a .caja script and runs it on the Caja runtime, connected to
+// this terminal.
+func runIL(filePath string, options ilruntime.Options) error {
 	dir, err := os.MkdirTemp("", "caja-run-*")
 	if err != nil {
 		return fmt.Errorf("failed to create temp directory: %w", err)
@@ -64,9 +64,8 @@ func runIL(filePath, exportPath string) error {
 	if err := writeIL(filePath, output); err != nil {
 		return err
 	}
-	return ilruntime.Run(output, ilruntime.Options{
-		ExportPath: exportPath, Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr,
-	})
+	options.Stdin, options.Stdout, options.Stderr = os.Stdin, os.Stdout, os.Stderr
+	return ilruntime.Run(output, options)
 }
 
 // NewStartCmd creates the 'start' command, which runs a compiled program on

@@ -5,6 +5,8 @@
 
 pub mod builtins;
 pub mod host;
+pub mod http;
+mod http_values;
 pub mod interpreter;
 pub mod json;
 pub mod number;

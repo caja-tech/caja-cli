@@ -1,6 +1,7 @@
 package main
 
 import (
+	"caja-cli/internal/file"
 	"caja-cli/internal/pipeline/compiler"
 	"caja-cli/internal/project"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"github.com/spf13/cobra"
 )
@@ -26,23 +28,13 @@ func init() {
 	_ = mime.AddExtensionType(".webmanifest", "application/manifest+json")
 }
 
-func buildWebAppServer(filePath string, port int) (server *http.Server, url string, err error) {
-	goCode, err := transpileCajaFile(filePath)
-	if err != nil {
-		return nil, "", err
+func buildWebAppServer(filePath string, port int, useIL bool) (server *http.Server, url string, err error) {
+	build := buildWebApp
+	if useIL {
+		build = buildWebAppOnIL
 	}
-
-	outBin, _, _, _, err := resolveOutputBin(filePath, "", "", runtime.GOOS, runtime.GOARCH)
-	if err != nil {
-		return nil, "", err
-	}
-
-	if err := compiler.Compile(goCode, outBin, compiler.CompileOptions{}); err != nil {
-		return nil, "", err
-	}
-
 	projectDir := filepath.Dir(filePath)
-	if err := generateWebApp(outBin, projectDir); err != nil {
+	if err := build(filePath, projectDir); err != nil {
 		return nil, "", err
 	}
 
@@ -53,6 +45,34 @@ func buildWebAppServer(filePath string, port int) (server *http.Server, url stri
 	}
 	url = fmt.Sprintf("http://localhost:%d/", port)
 	return server, url, nil
+}
+
+// buildWebAppOnIL generates a web app's files with the Caja runtime.
+func buildWebAppOnIL(filePath, projectDir string) error {
+	output := strings.TrimSuffix(filePath, filepath.Ext(filePath)) + file.IL_EXTENSION
+	if err := writeIL(filePath, output); err != nil {
+		return err
+	}
+	return generateWebAppFromIL(output, projectDir)
+}
+
+// buildWebApp generates a web app's files with a compiled Go program.
+func buildWebApp(filePath, projectDir string) error {
+	goCode, err := transpileCajaFile(filePath)
+	if err != nil {
+		return err
+	}
+
+	outBin, _, _, _, err := resolveOutputBin(filePath, "", "", runtime.GOOS, runtime.GOARCH)
+	if err != nil {
+		return err
+	}
+
+	if err := compiler.Compile(goCode, outBin, compiler.CompileOptions{}); err != nil {
+		return err
+	}
+
+	return generateWebApp(outBin, projectDir)
 }
 
 // NewServeCmd creates and returns the 'serve' command: builds a project and
@@ -86,6 +106,11 @@ func NewServeCmd() (*cobra.Command, error) {
 				return fmt.Errorf("failed to retrieve 'port' flag: %w", err)
 			}
 
+			useIL, err := usesILBackend(cmd)
+			if err != nil {
+				return err
+			}
+
 			var server *http.Server
 			var url string
 			switch {
@@ -95,7 +120,7 @@ func NewServeCmd() (*cobra.Command, error) {
 				// Every other project builds a directory of static files, so
 				// there is one serving path. A standalone script with no
 				// manifest lands here too and is handled by the same builder.
-				server, url, err = buildWebAppServer(filePath, port)
+				server, url, err = buildWebAppServer(filePath, port, useIL)
 			}
 			if err != nil {
 				return err
@@ -108,6 +133,7 @@ func NewServeCmd() (*cobra.Command, error) {
 
 	cmd.Flags().StringP("file", "f", "", "File path of the script to build and serve")
 	cmd.Flags().IntP("port", "p", 8080, "Port to serve the built page on")
+	addBackendFlag(cmd)
 
 	return cmd, nil
 }

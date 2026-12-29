@@ -48,7 +48,8 @@ func Generate(program *ast.Program, a *analyzer.Analyzer) (module *Module, err e
 	g := &generator{
 		module:      &Module{Entry: entryName},
 		units:       map[string]*unit{},
-		moduleNames: map[string]int{},
+		// The runtime knows the structs of this module by their names.
+		moduleNames: map[string]int{"http": 1},
 		needs:       map[string]bool{},
 		names:       map[string]int{},
 		globals:     map[string]*global{},
@@ -119,10 +120,10 @@ type generator struct {
 	// wrappers holds the functions that call a built-in, for its use as a
 	// value.
 	wrappers map[string]*Function
-	// httpStructs holds the structs of the http module that the program uses,
-	// and httpModule their module.
+	// httpStructs holds the structs of the http module that the program uses.
 	httpStructs map[string]Named
-	httpModule  string
+	// listen is the function for http.listen, if the program uses that.
+	listen *Function
 	current     *body
 }
 
@@ -570,8 +571,13 @@ func (g *generator) named(name, path string, s symbol.Symbol) Type {
 			return typ
 		}
 	}
-	if _, isHTTP := httpFields[name]; isHTTP && path == "" {
-		return g.httpStruct(name)
+	if path == "" {
+		if _, isHTTP := httpFields[name]; isHTTP {
+			return g.httpStruct(name)
+		}
+		if name == string(Router) || name == string(Client) {
+			return Basic(name)
+		}
 	}
 	g.unsupported(fmt.Sprintf("values of type %s", s.String()))
 	return nil
@@ -1191,6 +1197,15 @@ func (g *generator) path(target ast.Expression, ifNil Label, writing bool) place
 		return p
 	}
 	index := g.value(target.(*ast.IndexExpression).Index)
+	if NotNil(p.typ) == Any {
+		// The kind of index tells what the program expects to find.
+		switch g.typeIn(index) {
+		case String:
+			p = g.inside(p, Map{String, Any}, writing)
+		case Number:
+			p = g.inside(p, Array{Any}, writing)
+		}
+	}
 	switch container := NotNil(p.typ).(type) {
 	case Array:
 		index, p.typ = g.ensure(index, Number), container.Item
@@ -1651,6 +1666,9 @@ func (g *generator) read(n ast.Expression, target func(Type) string) string {
 		g.emitWith(enum.Name+"."+name, "const", Register(register), Text(enum.Members[name]))
 		return register
 	}
+	if member, ok := g.httpMember(n); ok {
+		return g.memberValue(member, target)
+	}
 	ifNil, end := g.newLabel("nil"), g.newLabel("end")
 	p := g.path(n, ifNil, false)
 	if g.current.jumps[ifNil] {
@@ -1872,6 +1890,10 @@ func (g *generator) builtinName(callee ast.Expression) (module, name string, ok 
 }
 
 func (g *generator) call(n *ast.CallExpression, target func(Type) string) string {
+	if member, ok := g.httpMember(n.Function); ok {
+		_, arguments := g.resolve(n)
+		return g.callMember(member, arguments, target)
+	}
 	if module, name, ok := g.builtinName(n.Function); ok {
 		_, arguments := g.resolve(n)
 		return g.builtin(module, name, arguments, target)

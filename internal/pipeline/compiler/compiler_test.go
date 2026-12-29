@@ -3,7 +3,9 @@ package compiler_test
 import (
 	"bufio"
 	"bytes"
+	"caja-cli/internal/ilruntime/runtimetest"
 	"caja-cli/internal/pipeline/compiler"
+	"caja-cli/internal/pipeline/il"
 	"caja-cli/internal/script"
 	"fmt"
 	"go/format"
@@ -14,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1355,6 +1358,19 @@ func startHTTPSampleOnFreePort(t *testing.T, sampleDir string, extraEnv ...strin
 	return addr, cmd, stderr
 }
 
+// onEachBackend runs a test of a sample server once compiled to Go, and once
+// on the Caja runtime. The name of the subtest tells startHTTPSample which.
+func onEachBackend(t *testing.T, test func(t *testing.T)) {
+	t.Run("go", test)
+	t.Run(cajaRuntime, test)
+}
+
+const cajaRuntime = "caja-runtime"
+
+func usesCajaRuntime(t *testing.T) bool {
+	return slices.Contains(strings.Split(t.Name(), "/"), cajaRuntime)
+}
+
 // startHTTPSample compiles samples/<sampleDir>/<sampleDir>.caja to a real
 // binary and starts it as a live server (unlike runCajaSource's
 // run-to-completion helper — http.listen blocks forever), waiting until it
@@ -1378,17 +1394,27 @@ func startHTTPSample(t *testing.T, sampleDir string, addr string, extraEnv ...st
 	if err != nil {
 		t.Fatalf("failed to parse script: %v", err)
 	}
-	goCode, err := compiler.Transpile(program, a, compiler.TranspileOptions{})
-	if err != nil {
-		t.Fatalf("transpilation failed: %v", err)
+	if usesCajaRuntime(t) {
+		module, err := il.Generate(program, a)
+		if err != nil {
+			t.Fatalf("generating IL failed: %v", err)
+		}
+		ilFile := filepath.Join(dir, "httpserver.cajail")
+		if err := os.WriteFile(ilFile, []byte(module.String()), 0644); err != nil {
+			t.Fatal(err)
+		}
+		cmd = exec.Command(runtimetest.Build(t), ilFile)
+	} else {
+		goCode, err := compiler.Transpile(program, a, compiler.TranspileOptions{})
+		if err != nil {
+			t.Fatalf("transpilation failed: %v", err)
+		}
+		outBin := filepath.Join(dir, "httpserver")
+		if err := compiler.Compile(goCode, outBin, compiler.CompileOptions{}); err != nil {
+			t.Fatalf("compilation failed: %v", err)
+		}
+		cmd = exec.Command(outBin)
 	}
-
-	outBin := filepath.Join(dir, "httpserver")
-	if err := compiler.Compile(goCode, outBin, compiler.CompileOptions{}); err != nil {
-		t.Fatalf("compilation failed: %v", err)
-	}
-
-	cmd = exec.Command(outBin)
 	// Run from the sample's own directory rather than the test process's
 	// (this package's source dir, since go test always sets that as the
 	// working directory) -- inert for every existing sample, none of which
@@ -1426,6 +1452,10 @@ func startHTTPSample(t *testing.T, sampleDir string, addr string, extraEnv ...st
 // routing, path params, JSON responses, and middleware-based auth over real
 // HTTP against it.
 func TestHTTPSampleServesRequests(t *testing.T) {
+	onEachBackend(t, testHTTPSampleServesRequests)
+}
+
+func testHTTPSampleServesRequests(t *testing.T) {
 	addr, cmd, _ := startHTTPSampleOnFreePort(t, "http")
 	defer func() {
 		_ = cmd.Process.Kill()
@@ -1550,6 +1580,13 @@ func TestHTTPSampleServesRequests(t *testing.T) {
 // signal rather than a clean exit) — the whole point of graceful shutdown is
 // giving in-flight requests a chance to finish instead of being cut off.
 func TestHTTPSampleGracefulShutdown(t *testing.T) {
+	onEachBackend(t, testHTTPSampleGracefulShutdown)
+}
+
+func testHTTPSampleGracefulShutdown(t *testing.T) {
+	if usesCajaRuntime(t) {
+		t.Skip("the Caja runtime doesn't handle signals yet")
+	}
 	addr, cmd, stderr := startHTTPSampleOnFreePort(t, "http")
 
 	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
@@ -1588,6 +1625,10 @@ func TestHTTPSampleGracefulShutdown(t *testing.T) {
 // CAJA_HTTP_PORT set to a different port must make it listen there instead,
 // and NOT still be reachable on its hardcoded port.
 func TestHTTPSampleCajaHTTPPortEnvOverridesPort(t *testing.T) {
+	onEachBackend(t, testHTTPSampleCajaHTTPPortEnvOverridesPort)
+}
+
+func testHTTPSampleCajaHTTPPortEnvOverridesPort(t *testing.T) {
 	overriddenAddr, cmd, _ := startHTTPSampleOnFreePort(t, "http")
 	defer func() {
 		_ = cmd.Process.Kill()
@@ -1615,6 +1656,10 @@ func TestHTTPSampleCajaHTTPPortEnvOverridesPort(t *testing.T) {
 // precedence: X-Forwarded-For's first entry, then X-Real-IP, then the raw
 // TCP peer address.
 func TestHTTPSampleTrustProxyControlsIPHeaderTrust(t *testing.T) {
+	onEachBackend(t, testHTTPSampleTrustProxyControlsIPHeaderTrust)
+}
+
+func testHTTPSampleTrustProxyControlsIPHeaderTrust(t *testing.T) {
 	whoami := func(addr string, headers map[string]string) string {
 		t.Helper()
 		req, err := http.NewRequest(http.MethodGet, "http://"+addr+"/whoami", nil)
@@ -2221,6 +2266,10 @@ func TestHTTPClientGateIsIndependent(t *testing.T) {
 // this test is what would have caught the bug had it existed sooner, and
 // guards against regressing it.
 func TestHTTPJSONSampleParsesRequestBodies(t *testing.T) {
+	onEachBackend(t, testHTTPJSONSampleParsesRequestBodies)
+}
+
+func testHTTPJSONSampleParsesRequestBodies(t *testing.T) {
 	addr, cmd, stderr := startHTTPSampleOnFreePort(t, "http_json")
 	defer func() {
 		_ = cmd.Process.Kill()
@@ -2285,6 +2334,10 @@ func TestHTTPJSONSampleParsesRequestBodies(t *testing.T) {
 // sample code (there's no way for a .caja script to act as a slow client);
 // it has to be driven from the Go test via a raw socket.
 func TestHTTPTimeoutsSampleClosesSlowClientConnection(t *testing.T) {
+	onEachBackend(t, testHTTPTimeoutsSampleClosesSlowClientConnection)
+}
+
+func testHTTPTimeoutsSampleClosesSlowClientConnection(t *testing.T) {
 	addr, cmd, stderr := startHTTPSampleOnFreePort(t, "http_timeouts")
 	defer func() {
 		_ = cmd.Process.Kill()
@@ -2342,6 +2395,10 @@ func TestHTTPTimeoutsSampleClosesSlowClientConnection(t *testing.T) {
 // wrongly (that registering both would conflict, or that the wildcard would
 // shadow the literal), so worth a direct regression check.
 func TestHTTPRoutingSampleMultiValueAndWildcards(t *testing.T) {
+	onEachBackend(t, testHTTPRoutingSampleMultiValueAndWildcards)
+}
+
+func testHTTPRoutingSampleMultiValueAndWildcards(t *testing.T) {
 	addr, cmd, stderr := startHTTPSampleOnFreePort(t, "http_routing")
 	defer func() {
 		_ = cmd.Process.Kill()
@@ -2405,6 +2462,10 @@ func TestHTTPRoutingSampleMultiValueAndWildcards(t *testing.T) {
 // a 404 for a missing file within the mount, and a literal API route
 // registered on the same router still working alongside the static mount.
 func TestHTTPStaticSampleServesFiles(t *testing.T) {
+	onEachBackend(t, testHTTPStaticSampleServesFiles)
+}
+
+func testHTTPStaticSampleServesFiles(t *testing.T) {
 	addr, cmd, stderr := startHTTPSampleOnFreePort(t, "http_static")
 	defer func() {
 		_ = cmd.Process.Kill()
@@ -2646,6 +2707,10 @@ func startFakeUpstreamServer(t *testing.T) {
 }
 
 func TestHTTPClientSampleRelaysGetRequest(t *testing.T) {
+	onEachBackend(t, testHTTPClientSampleRelaysGetRequest)
+}
+
+func testHTTPClientSampleRelaysGetRequest(t *testing.T) {
 	startFakeUpstreamServer(t)
 	addr, cmd, stderr := startHTTPSampleOnFreePort(t, "http_client")
 	defer func() {
@@ -2668,6 +2733,10 @@ func TestHTTPClientSampleRelaysGetRequest(t *testing.T) {
 }
 
 func TestHTTPClientSampleRelaysPostWithJSONBody(t *testing.T) {
+	onEachBackend(t, testHTTPClientSampleRelaysPostWithJSONBody)
+}
+
+func testHTTPClientSampleRelaysPostWithJSONBody(t *testing.T) {
 	startFakeUpstreamServer(t)
 	addr, cmd, stderr := startHTTPSampleOnFreePort(t, "http_client")
 	defer func() {
@@ -2694,6 +2763,10 @@ func TestHTTPClientSampleRelaysPostWithJSONBody(t *testing.T) {
 // unbound port specifically to exercise Client's fail-open nullable path
 // (a refused connection must return nil, not crash the handler).
 func TestHTTPClientSampleFailsOpenOnUnreachableHost(t *testing.T) {
+	onEachBackend(t, testHTTPClientSampleFailsOpenOnUnreachableHost)
+}
+
+func testHTTPClientSampleFailsOpenOnUnreachableHost(t *testing.T) {
 	addr, cmd, stderr := startHTTPSampleOnFreePort(t, "http_client")
 	defer func() {
 		_ = cmd.Process.Kill()

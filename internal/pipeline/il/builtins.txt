@@ -33,6 +33,18 @@ date.year(Date) -> Number
 
 doc.write(String, String) -> Nothing needs fs
 
+; A router and a client can't be made or read in another way. The compiler puts
+; the middleware around the handlers, and then serves those.
+http.newRouter() -> Router needs http
+http.route(Router, String, String, fn(http.Request) -> http.Response) -> Nothing needs http
+http.folder(Router, String, String) -> Nothing needs http
+http.use(Router, fn(fn(http.Request) -> http.Response) -> fn(http.Request) -> http.Response) -> Nothing needs http
+http.handlers(Router) -> [fn(http.Request) -> http.Response] needs http
+http.middleware(Router) -> [fn(fn(http.Request) -> http.Response) -> fn(http.Request) -> http.Response] needs http
+http.serve(Router, Number, [fn(http.Request) -> http.Response]) -> Nothing needs http
+http.newClient(String, map[String]String) -> Client needs http
+http.send(Client, String, String, String) -> http.Response? needs http
+
 http.parseJSON(String) -> map[String]Any
 http.toJSON(T) -> String
 

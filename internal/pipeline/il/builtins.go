@@ -19,7 +19,8 @@ import (
 //go:embed builtins.txt
 var builtinTable string
 
-// signature is the type of a built-in. Its named types are type variables.
+// signature is the type of a built-in. Its named types are type variables,
+// except for the structs of the http module, whose names have a dot.
 type signature struct {
 	Parameters []Type
 	Result     Type
@@ -104,8 +105,17 @@ func (p *signatureParser) typ() Type {
 		return Map{key, p.typ()}
 	} else {
 		switch word := p.word(); Basic(word) {
-		case Number, String, Boolean, Date, Instant, Duration, Any, Nothing:
+		case Number, String, Boolean, Date, Instant, Duration, Any, Nothing, Router, Client:
 			typ = Basic(word)
+		case "fn":
+			p.expect("(")
+			var parameters []Type
+			for !p.eat(")") {
+				parameters = append(parameters, p.typ())
+				p.eat(",")
+			}
+			p.expect("->")
+			return NewCallable(parameters, p.typ())
 		default:
 			typ = Named(word)
 		}
@@ -119,11 +129,16 @@ func (p *signatureParser) typ() Type {
 // variables says what the type variables of a signature stand for.
 type typeVariables map[Named]Type
 
+func isStruct(name Named) bool { return strings.Contains(string(name), ".") }
+
 // substitute replaces the type variables in a type. It fails if one isn't
 // known yet.
 func (v typeVariables) substitute(typ Type) (Type, bool) {
 	switch t := typ.(type) {
 	case Named:
+		if isStruct(t) {
+			return t, true
+		}
 		found, ok := v[t]
 		return found, ok
 	case Array:
@@ -142,7 +157,7 @@ func (v typeVariables) substitute(typ Type) (Type, bool) {
 func (v typeVariables) infer(wanted, given Type) {
 	switch w := wanted.(type) {
 	case Named:
-		if _, known := v[w]; !known {
+		if _, known := v[w]; !known && !isStruct(w) {
 			v[w] = given
 		}
 	case Array:
@@ -194,7 +209,7 @@ func (g *generator) builtin(module, function string, given []ast.Expression, tar
 		}
 	}
 	candidates, ok := signatures()[name]
-	if !ok {
+	if !ok && name != "http.listen" {
 		g.unsupported(name)
 	}
 	container, _ := g.symbolOf(first(given))
@@ -204,6 +219,10 @@ func (g *generator) builtin(module, function string, given []ast.Expression, tar
 		if arguments[i] == "" {
 			g.unsupported("using the result of a function that returns nothing")
 		}
+	}
+	if name == "http.listen" {
+		arguments[0], arguments[1] = g.ensure(arguments[0], Router), g.ensure(arguments[1], Number)
+		return g.emitCall("call", Call("@"+g.listenFunction().Name, arguments), Nothing, target)
 	}
 	if m, ok := withoutNil(container).(*symbol.MapSymbol); ok && name == "map.keys" {
 		if key, ok := g.typeFor(m.Key).(Named); ok {
@@ -238,6 +257,10 @@ func (g *generator) builtinParameter(module, function string, index int, contain
 			return container
 		}
 		return parameter
+	case *symbol.MapSymbol:
+		if len(found.TypeParameters) == 0 {
+			return parameter
+		}
 	}
 	return nil
 }
@@ -259,6 +282,11 @@ func (g *generator) callBuiltin(name string, s signature, arguments []string, ta
 	if s.Effect != "" {
 		instruction = "sys"
 		g.needs[s.Effect] = true
+		if s.Effect == "http" {
+			// The runtime makes and reads both, so it wants to know them.
+			g.httpStruct("Request")
+			g.httpStruct("Response")
+		}
 	}
 	result, _ := variables.substitute(s.Result)
 	return g.emitCall(instruction, Call(name, arguments), result, target)
@@ -272,6 +300,9 @@ func (g *generator) builtinValue(module, name string, target func(Type) string) 
 		return register
 	}
 	fullName := module + "." + name
+	if fullName == "http.listen" {
+		return g.closure(g.listenFunction(), nil, target)
+	}
 	functions, _, _ := symbol.GetStandardModule(module)
 	_, hasType := functions[name].(*symbol.FunctionSymbol)
 	candidates := signatures()[fullName]
@@ -412,10 +443,7 @@ func (g *generator) httpStruct(name string) Named {
 	if typ, ok := g.httpStructs[name]; ok {
 		return typ
 	}
-	if g.httpModule == "" {
-		g.httpModule = unique(g.moduleNames, "http")
-	}
-	typ := Named(g.httpModule + "." + name)
+	typ := Named("http." + name)
 	g.httpStructs[name] = typ
 	g.structs[typ] = map[string]Type{}
 	_, types, _ := symbol.GetStandardModule("http")

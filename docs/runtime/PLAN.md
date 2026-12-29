@@ -106,7 +106,7 @@ Can be done before or alongside phase 4.
 In three parts, each with its own commit:
 
 1. **Files, clock and export (done):** `doc.write`, `log.export`, `time.now`, `time.since`, `date.today`, `math.rand`. Then `@caja/ui`, `@caja/js` and `@caja/siriguela` must build the `web-app` template.
-2. **HTTP:** server, routing, static files, middleware, timeouts, client.
+2. **HTTP (done, except for a clean stop on a signal):** server, routing, static files, middleware, timeouts, client.
 3. **Limiters:** rate, concurrency and Redis-backed distributed limits.
 
 **Done when** the existing HTTP tests pass against the IL backend, and the `web-app` template produces the same files from both backends apart from the listed differences.

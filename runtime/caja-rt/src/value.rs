@@ -12,6 +12,7 @@ use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
+use crate::http::client::Client;
 use crate::number::Number;
 use crate::time::{Date, Duration, Instant};
 use crate::trap::Failure;
@@ -37,6 +38,8 @@ pub enum Value {
     Cell(Rc<Cell>),
     Active(Rc<Active>),
     Task(Rc<Task>),
+    Router(Rc<Router>),
+    Client(Rc<Client>),
 }
 
 /// Ordered as maps are read and printed: numbers by value, then strings by
@@ -109,6 +112,17 @@ pub struct Task {
     state: RefCell<TaskState>,
     /// Whether a failure has been raised in a task that waited.
     pub is_noticed: std::cell::Cell<bool>,
+    _live: Live,
+}
+
+/// What an `http.Router` stands for. Everything that has it adds to the same
+/// one.
+#[derive(Debug)]
+pub struct Router {
+    pub routes: RefCell<Vec<Route>>,
+    /// The path and the folder.
+    pub folders: RefCell<Vec<(Rc<str>, Rc<str>)>>,
+    pub middleware: RefCell<Vec<Value>>,
     _live: Live,
 }
 
@@ -191,6 +205,8 @@ impl Value {
             Value::Closure(_) => "a function",
             Value::Cell(_) | Value::Active(_) => "a variable",
             Value::Task(_) => "a task",
+            Value::Router(_) => "a router",
+            Value::Client(_) => "a client",
         }
     }
 
@@ -199,7 +215,11 @@ impl Value {
         self.is_container()
             || matches!(
                 self,
-                Value::Closure(_) | Value::Cell(_) | Value::Active(_) | Value::Task(_)
+                Value::Closure(_)
+                    | Value::Cell(_)
+                    | Value::Active(_)
+                    | Value::Task(_)
+                    | Value::Router(_)
             )
     }
 
@@ -237,6 +257,39 @@ impl Task {
             TaskState::Done(result) => result.take(),
             _ => None,
         }
+    }
+}
+
+/// The method, the path and the function.
+pub type Route = (Rc<str>, Rc<str>, Value);
+
+impl Router {
+    pub fn new() -> Rc<Router> {
+        Rc::new(Router {
+            routes: RefCell::default(),
+            folders: RefCell::default(),
+            middleware: RefCell::default(),
+            _live: Live::new(),
+        })
+    }
+
+    /// The function of each route.
+    pub fn handlers(&self) -> Vec<Value> {
+        let routes = self.routes.borrow();
+        routes
+            .iter()
+            .map(|(_, _, handler)| handler.clone())
+            .collect()
+    }
+
+    /// Empties it, giving every function it held.
+    fn take(&mut self) -> impl Iterator<Item = Value> + use<> {
+        let routes = self
+            .routes
+            .take()
+            .into_iter()
+            .map(|(_, _, handler)| handler);
+        routes.chain(self.middleware.take())
     }
 }
 
@@ -329,6 +382,12 @@ impl Drop for Task {
     }
 }
 
+impl Drop for Router {
+    fn drop(&mut self) {
+        release(self.take());
+    }
+}
+
 /// Drops values without recursing: whatever a container that is about to go
 /// holds is moved out of it first.
 fn release(values: impl Iterator<Item = Value>) {
@@ -379,6 +438,11 @@ fn empty(mut value: Value, pending: &mut Vec<Value>) {
                 keep(&mut task.take().into_iter());
             }
         }
+        Value::Router(router) => {
+            if let Some(router) = Rc::get_mut(router) {
+                keep(&mut router.take());
+            }
+        }
         _ => {}
     }
 }
@@ -407,7 +471,12 @@ impl Hash for Value {
         while let Some(value) = pending.pop() {
             std::mem::discriminant(value).hash(state);
             match value {
-                Value::Unset | Value::Nil | Value::Cell(_) | Value::Active(_) => {}
+                Value::Unset
+                | Value::Nil
+                | Value::Cell(_)
+                | Value::Active(_)
+                | Value::Router(_)
+                | Value::Client(_) => {}
                 Value::Task(task) => task.number.hash(state),
                 Value::Number(number) => number.hash(state),
                 Value::Boolean(boolean) => boolean.hash(state),
@@ -475,6 +544,8 @@ fn same_level<'a>(a: &'a Value, b: &'a Value, pending: &mut Vec<(&'a Value, &'a 
         (Value::Cell(a), Value::Cell(b)) => Rc::ptr_eq(a, b),
         (Value::Active(a), Value::Active(b)) => Rc::ptr_eq(a, b),
         (Value::Task(a), Value::Task(b)) => Rc::ptr_eq(a, b),
+        (Value::Router(a), Value::Router(b)) => Rc::ptr_eq(a, b),
+        (Value::Client(a), Value::Client(b)) => Rc::ptr_eq(a, b),
         _ => false,
     }
 }
@@ -518,6 +589,8 @@ impl fmt::Display for Value {
                 Value::Closure(closure) => write!(f, "fn {}", closure.name)?,
                 Value::Cell(_) | Value::Active(_) => f.write_str("<variable>")?,
                 Value::Task(_) => f.write_str("task")?,
+                Value::Router(_) => f.write_str("router")?,
+                Value::Client(_) => f.write_str("client")?,
                 Value::Array(array) => {
                     f.write_str("[")?;
                     for (index, item) in array.items.iter().enumerate() {
