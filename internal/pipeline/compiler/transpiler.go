@@ -1068,7 +1068,9 @@ func Transpile(program *ast.Program, a *analyzer.Analyzer, opts TranspileOptions
 
 		if opts.PrintResult && i == len(program.Statements)-1 {
 			if exprStmt, ok := stmt.(*ast.ExpressionStatement); ok {
-				if sym, ok := a.GetSymbol(exprStmt.Expression); ok && !isNothingReturnType(sym) {
+				// An if is a statement in Go, so it has no value to print.
+				_, isIf := exprStmt.Expression.(*ast.IfExpression)
+				if sym, ok := a.GetSymbol(exprStmt.Expression); ok && !isIf && !isNothingReturnType(sym) {
 					ctx.usedModules["print_result"] = true
 					enableValueFormatting(ctx)
 					bodyBuf.WriteString(lineDirective(ctx.CurrentSourceFile, statementLine(stmt)))
@@ -2420,7 +2422,8 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 			if builtinModules[modSym.Name()] {
 				return transpileBuiltinProperty(modSym.Name(), e.Property.Value, ctx)
 			} else if modSym.FilePath != "" {
-				return sanitizeIdentifier(modSym.FilePath) + "_" + e.Property.Value, nil
+				name := sanitizeIdentifier(modSym.FilePath) + "_" + e.Property.Value
+				return name, nil
 			}
 		}
 		if enumSym, ok := objSym.(*symbol.EnumSymbol); ok {

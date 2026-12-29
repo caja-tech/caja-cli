@@ -816,3 +816,22 @@ await shown
 [INFO] show 1
 [INFO] show 1`)
 }
+
+// BUG-24.
+func TestScriptThatEndsInAnIf(t *testing.T) {
+	expectOutput(t, `import "log"
+let x = 1
+if (x > 0) {
+	log.info("in", x)
+	return x
+}
+`, "[INFO] in 1\n")
+	expectOutput(t, `import "log"
+let x = 1
+if (x > 1) {
+	log.info("big", x)
+} else {
+	log.info("small", x)
+}
+`, "[INFO] small 1\n")
+}
