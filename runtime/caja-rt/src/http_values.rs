@@ -62,7 +62,7 @@ pub fn response(ty: &Rc<StructType>, response: Response) -> Value {
 
 /// The response to a request that a limiter refuses, or nil.
 pub fn refusal(ty: &Rc<StructType>, decision: &Decision) -> Value {
-    let Some(body) = decision.refusal else {
+    let Some(body) = &decision.refusal else {
         return Value::Nil;
     };
     let refused = Response {
@@ -89,7 +89,7 @@ pub fn with_headers(mut response: Value, decision: &Decision) -> Value {
     for (name, value) in &decision.headers {
         let is_same = |key: &Key| matches!(key, Key::String(k) if k.eq_ignore_ascii_case(name));
         entries.retain(|key, _| !is_same(key));
-        entries.insert(Key::String((*name).into()), text(value));
+        entries.insert(Key::String(name.as_ref().into()), text(value));
     }
     response
 }

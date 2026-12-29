@@ -10,15 +10,17 @@ use std::time::Instant;
 use crate::builtins::{map_key, position};
 use crate::host::Host;
 use crate::http::client::Client;
-use crate::http::limits::{Limiter, Pass};
+use crate::http::limits::{Decision, Limiter, Pass};
 use crate::http::routes::Routes;
 use crate::http::{Event, Network, Request, Response, server};
 use crate::http_values;
+use crate::json;
 use crate::number::Number;
 use crate::program::{
     Arithmetic, Comparison, Function, HttpTypes, Op, Program, Register, Source, Step, SystemCall,
 };
-use crate::scheduler::{Context, Role, Scheduler, Stage, Stream, TURN};
+use crate::recording::{Answer, Call, Tape};
+use crate::scheduler::{Context, Reply, Role, Scheduler, Stage, Stream, TURN};
 use crate::trace::Tracer;
 pub use crate::trap::Trap;
 use crate::trap::{Calls, Failure};
@@ -112,6 +114,8 @@ pub fn run_traced<'a>(
     tracer: Option<Tracer<'a>>,
 ) -> Result<Option<Value>, Trap> {
     let entry = &program.functions[program.entry];
+    let mut others = Scheduler::default();
+    others.is_replay = host.is_replay();
     let mut machine = Machine {
         program,
         host,
@@ -120,7 +124,7 @@ pub fn run_traced<'a>(
         now: new_context(entry, Vec::new(), Role::Main),
         contexts: 0,
         tracer: tracer.map(Box::new),
-        others: Scheduler::default(),
+        others,
         turn: TURN,
         transfers: 0,
         raised: None,
@@ -129,6 +133,7 @@ pub fn run_traced<'a>(
         actives: 0,
         network: Network::default(),
         servers: Vec::new(),
+        requests: 0,
         given_up: None,
         sending: HashMap::new(),
     };
@@ -150,6 +155,7 @@ fn new_context(function: &Function, mut registers: Vec<Value>, role: Role) -> Co
         },
         role,
         number: 0,
+        request: 0,
     }
 }
 
@@ -194,6 +200,8 @@ struct Machine<'a> {
     network: Network,
     /// `None` for one that has stopped.
     servers: Vec<Option<Server>>,
+    /// How many requests there were.
+    requests: u64,
     /// Why the program ends, although its tasks could go on.
     given_up: Option<Failure>,
     /// Where the answers go to what the program asked for over the network, by
@@ -285,13 +293,17 @@ impl<'a> Machine<'a> {
                 Err(message) => {
                     self.trace(|tracer, now| tracer.failed(now, &message));
                     let failure = self.describe_failure(message);
+                    if self.replay_problem().is_some() {
+                        return Err(failure);
+                    }
                     let task = match &self.now.role {
                         Role::Main => return Err(failure),
                         Role::Task(task) => task.clone(),
                         Role::Stage(stream, _) => stream.task.clone(),
                         Role::Request(reply) => {
                             // One bad request must not end the server.
-                            refuse(reply, failure);
+                            let reply = reply.clone();
+                            self.refuse(&reply, failure);
                             self.go_on()?;
                             continue;
                         }
@@ -309,22 +321,14 @@ impl<'a> Machine<'a> {
     fn go_on(&mut self) -> Result<(), Failure> {
         self.turn = TURN;
         loop {
-            self.receive();
+            self.receive(false);
             if let Some(failure) = self.given_up.take() {
                 return Err(failure);
             }
             let serves = self.servers.iter().any(Option::is_some);
             let uses_network = serves || !self.sending.is_empty();
-            if uses_network {
-                let limit = self.others.time_to_wait(self.transfers);
-                if limit.is_none_or(|limit| !limit.is_zero()) {
-                    let start = Instant::now();
-                    self.network.wait(limit);
-                    self.others.pass(start.elapsed(), self.transfers);
-                    if self.network.has_event() {
-                        continue;
-                    }
-                }
+            if uses_network && self.wait() {
+                continue;
             }
             if let Some(next) = self.others.next(self.transfers) {
                 self.now = next;
@@ -332,6 +336,9 @@ impl<'a> Machine<'a> {
             }
             if !uses_network {
                 break;
+            }
+            if let Some(Tape::Replay(replayer)) = &mut self.host.tape {
+                replayer.check_idle();
             }
         }
         if let Some(main) = self.others.take_main() {
@@ -343,9 +350,54 @@ impl<'a> Machine<'a> {
         Err(self.describe_failure(message.to_string()))
     }
 
-    /// Handles everything that came from the network.
-    fn receive(&mut self) {
-        while let Some(event) = self.network.take() {
+    /// Waits until a task can go on, or something arrives. True if something
+    /// did.
+    fn wait(&mut self) -> bool {
+        if let Some(Tape::Replay(replayer)) = &mut self.host.tape {
+            let is_idle = !self.others.has_ready(self.transfers);
+            let Some((waited, arrived)) = replayer.wait(is_idle) else {
+                return false;
+            };
+            self.others.pass(waited, self.transfers);
+            return arrived;
+        }
+        let limit = self.others.time_to_wait(self.transfers);
+        if limit.is_some_and(|limit| limit.is_zero()) {
+            return false;
+        }
+        let start = Instant::now();
+        self.network.wait(limit);
+        let waited = start.elapsed();
+        self.others.pass(waited, self.transfers);
+        let arrived = self.network.has_event();
+        if let Some(Tape::Record(recorder)) = &mut self.host.tape {
+            recorder.waited(waited, arrived);
+        }
+        arrived
+    }
+
+    /// Takes the next thing that came from the network, or from a recording.
+    fn arrival(&mut self, is_running: bool) -> Option<Event> {
+        let live = self.network.take();
+        let Some(tape) = &mut self.host.tape else {
+            return live;
+        };
+        let is_idle = !is_running && !self.others.has_ready(self.transfers);
+        tape.arrival(live, is_idle)
+    }
+
+    /// Why the replay can't go on, if there is one.
+    fn replay_problem(&self) -> Option<&str> {
+        self.host.tape.as_ref()?.stopped()
+    }
+
+    /// Handles everything that came from the network. Nothing else from outside
+    /// can change which task runs next.
+    fn receive(&mut self, is_running: bool) {
+        if let Some(tape) = &mut self.host.tape {
+            tape.look();
+        }
+        while let Some(event) = self.arrival(is_running) {
             match event {
                 Event::Request {
                     server,
@@ -382,6 +434,11 @@ impl<'a> Machine<'a> {
                 }
             }
         }
+        if let Some(message) = self.replay_problem() {
+            let message = message.to_string();
+            let calls = Calls::default();
+            self.given_up = Some(Failure { message, calls });
+        }
     }
 
     fn http_types(&self) -> &'a HttpTypes {
@@ -390,7 +447,12 @@ impl<'a> Machine<'a> {
     }
 
     /// Adds a task that answers a request.
-    fn accept(&mut self, server: usize, route: usize, request: Request, reply: Sender<Response>) {
+    fn accept(&mut self, server: usize, route: usize, request: Request, sender: Sender<Response>) {
+        self.requests += 1;
+        let reply = Reply {
+            number: self.requests,
+            sender,
+        };
         let Some(server) = &self.servers[server] else {
             // It came too late. Without a reply, the connection closes.
             return;
@@ -401,7 +463,7 @@ impl<'a> Machine<'a> {
         let function = &self.program.functions[handler.function];
         if let Err(message) = self.check_room(function) {
             let calls = Calls::default();
-            return refuse(&reply, Failure { message, calls });
+            return self.refuse(&reply, Failure { message, calls });
         }
         let request = http_values::request(&self.http_types().request, request);
         let mut arguments = vec![request];
@@ -409,15 +471,34 @@ impl<'a> Machine<'a> {
         self.start(function, arguments, Role::Request(reply));
     }
 
-    fn reply(&self, reply: &Sender<Response>, result: Option<Value>) {
+    fn reply(&mut self, reply: &Reply, result: Option<Value>) {
         match http_values::read_response(&result.unwrap_or(Value::Nil)) {
-            // It fails if the client is gone, which is fine.
-            Ok(response) => drop(reply.send(response)),
+            Ok(response) => self.respond(reply, response),
             Err(message) => {
                 let calls = Calls::default();
-                refuse(reply, Failure { message, calls });
+                self.refuse(reply, Failure { message, calls });
             }
         }
+    }
+
+    fn respond(&mut self, reply: &Reply, response: Response) {
+        if let Some(tape) = &mut self.host.tape {
+            tape.respond(reply.number, &response);
+        }
+        // It fails if the client is gone, which is fine.
+        let _ = reply.sender.send(response);
+    }
+
+    /// Reports what went wrong with a request, and tells the client that
+    /// something did.
+    fn refuse(&mut self, reply: &Reply, failure: Failure) {
+        eprintln!("{}", failure.into_trap());
+        let response = Response {
+            status: 500,
+            headers: Vec::new(),
+            body: "internal server error\n".to_string(),
+        };
+        self.respond(reply, response);
     }
 
     /// The first failure that no task has seen.
@@ -444,6 +525,7 @@ impl<'a> Machine<'a> {
             },
             role: Role::Main,
             number: 0,
+            request: 0,
         };
         std::mem::replace(&mut self.now, nothing)
     }
@@ -462,6 +544,10 @@ impl<'a> Machine<'a> {
         let mut context = new_context(function, arguments, role);
         self.contexts += 1;
         context.number = self.contexts;
+        context.request = match &context.role {
+            Role::Request(reply) => reply.number,
+            _ => self.now.request,
+        };
         self.trace(|tracer, now| tracer.started(now, &context));
         self.others.add(context);
     }
@@ -511,7 +597,7 @@ impl<'a> Machine<'a> {
         }
         loop {
             if self.turn == 0 {
-                self.receive();
+                self.receive(true);
                 if self.given_up.is_some() || self.others.has_ready(self.transfers) {
                     let context = self.pause();
                     self.others.add(context);
@@ -756,6 +842,7 @@ impl<'a> Machine<'a> {
                     self.deliver(Destination::Update(Box::new(update)), Some(value))?;
                 }
                 Op::System(_, SystemCall::Sleep, arguments) => {
+                    self.act(SystemCall::Sleep, arguments, |_| Ok(()))?;
                     let Value::Duration(duration) = self.get(arguments[0]) else {
                         unreachable!("the verifier checks the type of every operand");
                     };
@@ -789,8 +876,7 @@ impl<'a> Machine<'a> {
                     };
                     let (limiter, key) = (limiter.clone(), key.clone());
                     let number = self.others.next_number();
-                    let pass = limiter.admit(&key, number, self.network.sender());
-                    let Some(pass) = pass else {
+                    let Some(pass) = self.admit(&limiter, &key, number, arguments)? else {
                         self.sending.insert(number, *d);
                         let context = self.pause();
                         self.others.wait_for(number, context);
@@ -1112,6 +1198,137 @@ impl<'a> Machine<'a> {
 
     /// The result is nil for a call that returns nothing.
     fn system(&mut self, call: SystemCall, arguments: &[Register]) -> Result<Value, String> {
+        use SystemCall::{LogError, LogExport, LogInfo, LogWarn, Now, Random, Since, Today};
+        match call {
+            _ if self.host.tape.is_none() => self.perform(call, arguments),
+            LogInfo | LogWarn | LogError | LogExport | SystemCall::WriteFile => {
+                self.act(call, arguments, |machine| {
+                    machine.perform(call, arguments).map(drop)
+                })?;
+                Ok(Value::Nil)
+            }
+            Now | Today | Since | Random => {
+                let answer = self.ask(call, arguments, None, |machine| {
+                    machine.perform(call, arguments).map(Answer::Value)
+                })?;
+                let Answer::Value(value) = answer else {
+                    unreachable!("a recording has the answer that the call needs");
+                };
+                Ok(value)
+            }
+            // They only build something for the program.
+            _ => self.perform(call, arguments),
+        }
+    }
+
+    /// Asks the world outside for something, or the recording. The number is
+    /// for an answer that comes later.
+    fn ask(
+        &mut self,
+        call: SystemCall,
+        arguments: &[Register],
+        number: Option<u64>,
+        live: impl FnOnce(&mut Self) -> Result<Answer, String>,
+    ) -> Result<Answer, String> {
+        if self.host.tape.is_none() {
+            return live(self);
+        }
+        let asked = self.describe_call(call, arguments);
+        if let Some(Tape::Replay(replayer)) = &mut self.host.tape {
+            return replayer.ask(&asked, number);
+        }
+        let answer = live(self);
+        if let Some(Tape::Record(recorder)) = &mut self.host.tape {
+            let number = number.filter(|_| matches!(answer, Ok(Answer::Later)));
+            recorder.call(&asked, number, &answer);
+        }
+        answer
+    }
+
+    /// Does something outside that has no answer. In a replay, it is up to
+    /// `live` to leave that out.
+    fn act(
+        &mut self,
+        call: SystemCall,
+        arguments: &[Register],
+        live: impl FnOnce(&mut Self) -> Result<(), String>,
+    ) -> Result<(), String> {
+        if self.host.tape.is_none() {
+            return live(self);
+        }
+        let done = self.describe_call(call, arguments);
+        let result = live(self);
+        match &mut self.host.tape {
+            Some(Tape::Replay(replayer)) => result.and(replayer.act(&done)),
+            Some(Tape::Record(recorder)) => {
+                let answer = result.clone().map(|()| Answer::Value(Value::Nil));
+                recorder.call(&done, None, &answer);
+                result
+            }
+            None => result,
+        }
+    }
+
+    /// Describes a call for a recording.
+    fn describe_call(&self, call: SystemCall, arguments: &[Register]) -> Call {
+        let text = |index: usize| self.get(arguments[index]).to_string();
+        let arguments = match call {
+            SystemCall::LogExport => {
+                let value = self.get(arguments[0]);
+                vec![json::write(value).unwrap_or_else(|_| value.to_string())]
+            }
+            // The routes are the program's own, and a request names its route.
+            SystemCall::Serve => vec![text(1)],
+            SystemCall::Admit => vec![text(1)],
+            // Without the client's headers, which can hold keys.
+            SystemCall::Send => {
+                let Value::Client(client) = self.get(arguments[0]) else {
+                    unreachable!("the verifier checks the type of every operand");
+                };
+                vec![text(1), client.url(self.string(arguments[2])), text(3)]
+            }
+            _ => (0..arguments.len()).map(text).collect(),
+        };
+        // A function without lines was made by the compiler.
+        let mut frames = std::iter::once(&self.now.frame).chain(self.now.callers.iter().rev());
+        let location = frames.find_map(|f| f.function.location(f.position.saturating_sub(1)));
+        let place = match location {
+            Some(location) => {
+                format!("{}:{}", self.program.files[location.file], location.line)
+            }
+            None => self.now.frame.function.name.to_string(),
+        };
+        Call {
+            call,
+            arguments,
+            place,
+            request: self.now.request,
+        }
+    }
+
+    /// Lets a limiter decide. `None` if the decision comes later.
+    fn admit(
+        &mut self,
+        limiter: &Rc<Limiter>,
+        key: &Rc<str>,
+        number: u64,
+        arguments: &[Register],
+    ) -> Result<Option<Pass>, String> {
+        if let Limiter::Concurrency(_) = **limiter {
+            // It only depends on the program and its requests.
+            return Ok(limiter.admit(key, number, self.network.sender()));
+        }
+        let answer = self.ask(SystemCall::Admit, arguments, Some(number), |machine| {
+            let pass = limiter.admit(key, number, machine.network.sender());
+            Ok(pass.map_or(Answer::Later, |pass| Answer::Decision(pass.decision)))
+        })?;
+        Ok(match answer {
+            Answer::Decision(decision) => Some(Decision::into(decision)),
+            _ => None,
+        })
+    }
+
+    fn perform(&mut self, call: SystemCall, arguments: &[Register]) -> Result<Value, String> {
         let host = &mut self.host;
         let get =
             |index: usize| &self.now.registers[self.now.frame.base + arguments[index] as usize];
@@ -1212,20 +1429,34 @@ impl<'a> Machine<'a> {
             return Err("a server needs one function for each route".to_string());
         }
         let handlers = handlers.items.clone();
-        let port = self.host.port(self.number(arguments[1]))?;
-        server::listen(port, routes, self.servers.len(), self.network.sender())?;
+        if let Some(tape) = &mut self.host.tape {
+            let names = routes.routes.iter();
+            let names = names.map(|route| format!("{} {}", route.method, route.pattern.text()));
+            tape.serve(names.collect());
+        }
+        let port = self.number(arguments[1]);
+        self.ask(SystemCall::Serve, arguments, None, |machine| {
+            let port = machine.host.port(port)?;
+            let index = machine.servers.len();
+            server::listen(port, routes, index, machine.network.sender())?;
+            Ok(Answer::Value(Value::Nil))
+        })?;
         self.servers.push(Some(Server { handlers, number }));
         Ok(())
     }
 
     /// Sends a request to another server. Its arguments are a client, the
     /// method, the path and the body.
-    fn send(&self, number: u64, arguments: &[Register]) -> Result<(), String> {
-        let Value::Client(client) = self.get(arguments[0]) else {
-            unreachable!("the verifier checks the type of every operand");
-        };
-        let [method, path, body] = [1, 2, 3].map(|index| self.string(arguments[index]));
-        client.send(method, path, body, number, self.network.sender())
+    fn send(&mut self, number: u64, arguments: &[Register]) -> Result<(), String> {
+        self.ask(SystemCall::Send, arguments, Some(number), |machine| {
+            let Value::Client(client) = machine.get(arguments[0]) else {
+                unreachable!("the verifier checks the type of every operand");
+            };
+            let [method, path, body] = [1, 2, 3].map(|index| machine.string(arguments[index]));
+            client.send(method, path, body, number, machine.network.sender())?;
+            Ok(Answer::Later)
+        })
+        .map(drop)
     }
 
     /// Describes an error with the active calls, innermost first. If it comes
@@ -1253,18 +1484,6 @@ impl<'a> Machine<'a> {
         calls.extend(std::iter::once(&self.now.frame).chain(callers), describe);
         Failure { message, calls }
     }
-}
-
-/// Reports what went wrong with a request, and tells the client that something
-/// did.
-fn refuse(reply: &Sender<Response>, failure: Failure) {
-    eprintln!("{}", failure.into_trap());
-    // It fails if the client is gone, which is fine.
-    let _ = reply.send(Response {
-        status: 500,
-        headers: Vec::new(),
-        body: "internal server error\n".to_string(),
-    });
 }
 
 fn number(value: &Value) -> Number {

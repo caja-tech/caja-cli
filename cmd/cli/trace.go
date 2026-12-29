@@ -19,6 +19,21 @@ func addTraceFlags(cmd *cobra.Command) {
 	flags.String("trace-limit", "", "The highest number of events (default 10000, or 200000 with --explain)")
 }
 
+// addRecordFlags adds the flags that keep what a program learns from outside,
+// and that run it with that again.
+func addRecordFlags(cmd *cobra.Command) {
+	cmd.Flags().String("record", "", "File to keep what the program learns from outside, such as the time and answers from the network. It can include private data")
+	cmd.Flags().String("replay", "", "Run with what this file from --record has, and touch nothing outside. Exits with 3 if anything is different")
+	cmd.MarkFlagsMutuallyExclusive("record", "replay")
+}
+
+// debugOptions returns the options for all flags in this file.
+func debugOptions(cmd *cobra.Command) ilruntime.Options {
+	record, _ := cmd.Flags().GetString("record")
+	replay, _ := cmd.Flags().GetString("replay")
+	return ilruntime.Options{Trace: traceOptions(cmd), Record: record, Replay: replay}
+}
+
 func traceOptions(cmd *cobra.Command) ilruntime.Trace {
 	get := func(name string) string {
 		value, _ := cmd.Flags().GetString(name)

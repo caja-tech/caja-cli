@@ -1,7 +1,6 @@
 package main
 
 import (
-	"caja-cli/internal/ilruntime"
 	"caja-cli/internal/project"
 	"fmt"
 
@@ -35,13 +34,18 @@ func NewRunCmd() (*cobra.Command, error) {
 			if err != nil {
 				return fmt.Errorf("failed to retrieve 'export' flag: %w", err)
 			}
-			return runIL(filePath, ilruntime.Options{ExportPath: exportPath, Trace: traceOptions(cmd)})
+			options := debugOptions(cmd)
+			options.ExportPath = exportPath
+			return runIL(filePath, options)
 		},
 	}
 
 	cmd.Flags().StringP("file", "f", "", "File path of the script to run")
 	cmd.Flags().StringP("export", "e", "", "File name to export log values to (e.g. data.csv)")
 	addTraceFlags(cmd)
+	addRecordFlags(cmd)
+	// A replay writes no files.
+	cmd.MarkFlagsMutuallyExclusive("replay", "export")
 
 	return cmd, nil
 }

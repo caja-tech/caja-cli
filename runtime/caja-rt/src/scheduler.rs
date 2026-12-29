@@ -28,6 +28,16 @@ pub struct Context<'a> {
     pub role: Role,
     /// Its place among all tasks, by when they started. The program itself is 0.
     pub number: u64,
+    /// The request that it works for, or 0.
+    pub request: u64,
+}
+
+/// Where the response to a request goes.
+#[derive(Clone)]
+pub struct Reply {
+    /// Requests count from 1.
+    pub number: u64,
+    pub sender: Sender<Response>,
 }
 
 /// What a task's result is for.
@@ -38,7 +48,7 @@ pub enum Role {
     /// It is what a stage makes of one element.
     Stage(Rc<Stream>, usize),
     /// It answers a request to a server.
-    Request(Sender<Response>),
+    Request(Reply),
 }
 
 impl Context<'_> {
@@ -68,6 +78,8 @@ pub struct Scheduler<'a> {
     waiting: HashMap<u64, Vec<Context<'a>>>,
     /// By deadline on the program's clock, and then by when they began.
     sleepers: BTreeMap<(i128, u64), Sleeper<'a>>,
+    /// A replay has nothing to wait for.
+    pub is_replay: bool,
     /// What the clock gained by going straight to a deadline.
     skipped: i128,
     /// How many tasks and sleepers there were.
@@ -178,7 +190,7 @@ impl<'a> Scheduler<'a> {
                     break;
                 }
                 let sleeper = entry.remove();
-                if !sleeper.context.is_cancelled() {
+                if !sleeper.context.is_cancelled() && !self.is_replay {
                     let passed = sleeper.since.elapsed();
                     std::thread::sleep(sleeper.duration.saturating_sub(passed));
                 }

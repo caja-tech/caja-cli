@@ -260,6 +260,20 @@ impl Instant {
         text.push('Z');
         text
     }
+
+    /// Reads what `to_rfc3339` writes.
+    pub fn from_rfc3339(text: &str) -> Option<Instant> {
+        let (date, time) = text.strip_suffix('Z')?.split_once('T')?;
+        let (time, fraction) = time.split_once('.').unwrap_or((time, "0"));
+        let mut seconds = i128::from(Date::parse(date)?.0) * 24 * 60 * 60;
+        for (part, unit) in time.splitn(3, ':').zip([60 * 60, 60, 1]) {
+            seconds += digits(part)? * unit;
+        }
+        if fraction.len() > 9 {
+            return None;
+        }
+        Instant::from_unix(seconds, digits(&format!("{fraction:0<9}"))?).ok()
+    }
 }
 
 impl fmt::Display for Instant {
@@ -463,4 +477,26 @@ fn read_pattern(pattern: &str) -> Result<Vec<Piece>> {
         return Err(invalid());
     }
     Ok(pieces)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_instants_back() {
+        let first = i128::from(FIRST_DAY) * DAY;
+        for nanoseconds in [0, 1, -1, 1_798_564_644_120_000_000, first] {
+            let instant = Instant::new(nanoseconds).unwrap();
+            assert_eq!(Instant::from_rfc3339(&instant.to_rfc3339()), Some(instant));
+        }
+        for text in [
+            "",
+            "2026-12-28",
+            "2026-12-28T10:00:00",
+            "2026-12-28T10:x:00Z",
+        ] {
+            assert_eq!(Instant::from_rfc3339(text), None, "{text}");
+        }
+    }
 }

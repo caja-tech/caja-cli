@@ -13,6 +13,7 @@ pub mod interpreter;
 pub mod json;
 pub mod number;
 pub mod program;
+pub mod recording;
 mod scheduler;
 pub mod syntax;
 pub mod time;

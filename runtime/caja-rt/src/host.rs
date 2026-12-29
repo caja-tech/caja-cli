@@ -9,6 +9,7 @@ use std::time::{self, SystemTime};
 
 use crate::json;
 use crate::number::Number;
+use crate::recording::Tape;
 use crate::time::Instant;
 use crate::value::Value;
 
@@ -27,6 +28,8 @@ pub struct Host<'a> {
     started: Option<(Instant, time::Instant)>,
     /// The state of the random numbers.
     random: Option<u64>,
+    /// Where the program's questions and their answers go to, or come from.
+    pub(crate) tape: Option<&'a mut Tape>,
 }
 
 impl<'a> Host<'a> {
@@ -37,6 +40,7 @@ impl<'a> Host<'a> {
             export_file: None,
             started: None,
             random: None,
+            tape: None,
         }
     }
 
@@ -47,6 +51,15 @@ impl<'a> Host<'a> {
         }
     }
 
+    pub fn with_tape(self, tape: Option<&'a mut Tape>) -> Host<'a> {
+        Host { tape, ..self }
+    }
+
+    /// Whether everything outside only comes from a recording.
+    pub fn is_replay(&self) -> bool {
+        matches!(self.tape, Some(Tape::Replay(_)))
+    }
+
     pub fn log(&mut self, level: &str, message: &Value, value: &Value) -> Result<()> {
         writeln!(self.output, "[{level}] {message} {value}").map_err(cannot_print)
     }
@@ -54,9 +67,10 @@ impl<'a> Host<'a> {
     /// Prints a value as JSON, and adds it to the CSV file. Rows are written one
     /// by one, so the file has all of them even if the program fails later.
     pub fn export(&mut self, value: &Value) -> Result<()> {
+        let is_replay = self.is_replay();
         let text = json::write(value)?;
         writeln!(self.output, "{text}").map_err(cannot_print)?;
-        let Some(path) = &self.export_path else {
+        let Some(path) = self.export_path.as_ref().filter(|_| !is_replay) else {
             return Ok(());
         };
         let write = |file: &mut Option<File>| {
@@ -117,6 +131,9 @@ impl<'a> Host<'a> {
 
     /// Writes a text file, with the folders it needs.
     pub fn write_file(&mut self, path: &str, text: &str) -> Result<()> {
+        if self.is_replay() {
+            return Ok(());
+        }
         let path = Path::new(path);
         let write = || {
             if let Some(folder) = path.parent() {

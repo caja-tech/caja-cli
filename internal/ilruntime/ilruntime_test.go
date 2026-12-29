@@ -60,14 +60,15 @@ func TestRun(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 		err := Run("a.cajail", Options{
 			Args: []string{"--flag", "two words"}, Dir: dir, ExportPath: "data.csv",
-			Trace: Trace{Format: "json", Explain: "text", File: "a trace", Only: "f", Limit: "5"},
+			Trace:  Trace{Format: "json", Explain: "text", File: "a trace", Only: "f", Limit: "5"},
+			Record: "a record", Replay: "a replay",
 			Stdin: strings.NewReader("input"), Stdout: &stdout, Stderr: &stderr,
 		})
 		return stdout.String(), stderr.String(), err
 	}
 
 	stdout, stderr, err := run(`printf '%s|' "$@" "$(pwd -P)" "$CAJA_EXPORT_PATH"; cat; echo oops >&2`)
-	if err != nil || stdout != "--trace=json|--explain=text|--trace-file=a trace|--trace-only=f|--trace-limit=5|"+file+"|--flag|two words|"+dir+"|data.csv|input" || stderr != "oops\n" {
+	if err != nil || stdout != "--trace=json|--explain=text|--trace-file=a trace|--trace-only=f|--trace-limit=5|--record=a record|--replay=a replay|"+file+"|--flag|two words|"+dir+"|data.csv|input" || stderr != "oops\n" {
 		t.Errorf("got %q, %q, %v", stdout, stderr, err)
 	}
 	for script, want := range map[string]int{"exit 3": 3, "kill -TERM $$": 143} {

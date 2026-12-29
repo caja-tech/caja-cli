@@ -30,6 +30,16 @@ caja run -f <file.caja>
 
 Both contain the values that a program handles, **including passwords and personal data**. Look at them before you share them.
 
+- `--record <path>` (Optional): Keep everything that the script learns from outside: the time, random numbers, and what comes from the network.
+- `--replay <path>` (Optional): Run the script with what was recorded instead. It writes no files, sends no requests and doesn't wait.
+
+```bash
+caja run -f report.caja --record monday.cajarec
+caja run -f report.caja --replay monday.cajarec --trace
+```
+
+This repeats a failure that happened once, or shows what a change to the script makes different. The exit code is 3 if anything is. `caja start` and `caja listen` have both options too. A recording holds requests, answers and logs, so keep it as safe as those.
+
 ### 2. Check what a Script Touches
 Show each line of a script, and of the modules it imports, that does or learns something outside of the script. It doesn't run the script.
 

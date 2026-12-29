@@ -35,6 +35,11 @@ impl Client {
         })
     }
 
+    pub fn url(&self, endpoint: &str) -> String {
+        let base = self.base.strip_suffix('/').unwrap_or(&self.base);
+        format!("{base}/{}", endpoint.strip_prefix('/').unwrap_or(endpoint))
+    }
+
     /// Sends a request. The answer comes as an event with this number.
     pub fn send(
         &self,
@@ -44,8 +49,7 @@ impl Client {
         number: u64,
         events: Sender<Event>,
     ) -> Result<(), String> {
-        let base = self.base.strip_suffix('/').unwrap_or(&self.base);
-        let url = format!("{base}/{}", endpoint.strip_prefix('/').unwrap_or(endpoint));
+        let url = self.url(endpoint);
         let headers = self.headers.clone();
         let (method, body) = (method.to_string(), body.to_string());
         let run = move || {

@@ -69,12 +69,18 @@ func freePort(t *testing.T) int {
 
 func start(t *testing.T, folder, source string, environment ...string) *server {
 	t.Helper()
+	return startWith(t, folder, source, nil, environment...)
+}
+
+// startWith is start with options for the runtime.
+func startWith(t *testing.T, folder, source string, options []string, environment ...string) *server {
+	t.Helper()
 	stderr, err := os.Create(filepath.Join(t.TempDir(), "stderr"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	port := freePort(t)
-	command := exec.Command(runtimetest.Build(t), compile(t, folder, source))
+	command := exec.Command(runtimetest.Build(t), append(options, compile(t, folder, source))...)
 	command.Dir, command.Stderr = folder, stderr
 	command.Env = append(os.Environ(), fmt.Sprintf("%s=%d", ilruntime.PortVariable, port))
 	command.Env = append(command.Env, environment...)

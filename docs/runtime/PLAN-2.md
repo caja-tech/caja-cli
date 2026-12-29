@@ -2,7 +2,7 @@
 
 This continues [PLAN.md](PLAN.md), whose phases 0 to 8 are implemented. It covers trace mode, `caja check`, record and replay, multi-threading, binary IL and a JIT. The rules of the first plan still apply: one phase at a time, each with its own commit, `IL.md` changes in the same commit, and a phase is done when its "Done when" list passes.
 
-**Status:** phases 9 and 10 are implemented. The rest is proposed.
+**Status:** phases 9, 10 and 11 are implemented. The rest is proposed.
 
 ## Overview
 
@@ -120,15 +120,16 @@ It makes a run that depends on the time, chance or a network repeatable, for thr
 How it works:
 
 - The file is JSON lines: first the versions of the runtime and the IL, and a hash of the program, then each `sys` call with its arguments and result.
-- A replay does nothing outside: no file is written and no request is sent. It still prints what the program logs, and compares it and the written files with the recording.
+- A replay does nothing outside: no file is written and no request is sent. It still prints what the program logs, and compares it and the written files with the recording. It reports a difference and goes on, because no answer depends on it.
 - If the program asks for something else than the recording has, it stops and shows both, with the line. A changed program can be replayed as long as it asks for the same things.
+- Exit code 3 means that something was different.
 - `time.sleep` doesn't wait in a replay.
 - For a server, the requests come from the recording, and the answers are compared.
 
 To get right:
 
 - All `sys` calls must go through one place in the runtime. That is the first step.
-- **When** something arrived matters too, because it decides which task runs next. The recording needs the count of jumps and calls at that moment, and the time that the scheduler added while it waited (`Scheduler::pass`).
+- **When** something arrived matters too, because it decides which task runs next. The recording has the count of how often the program had looked for events, and the time that the scheduler added while it waited (`Scheduler::pass`).
 - Limiters read the clock themselves. Their decisions must be recorded.
 - Files that `router.static` serves never reach Caja code, so they aren't recorded. The documentation must say so.
 - A recording holds bodies and headers, which can be secret. Only the owner may read the file, and the client's own headers are left out.

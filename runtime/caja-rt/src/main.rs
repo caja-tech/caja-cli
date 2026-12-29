@@ -7,6 +7,7 @@ use caja_rt::bundle;
 use caja_rt::host::Host;
 use caja_rt::interpreter::{self, Limits};
 use caja_rt::program::Program;
+use caja_rt::recording::{Recorder, Replayer, Tape};
 use caja_rt::syntax::IL_VERSION;
 use caja_rt::trace::{Format, Tracer};
 use caja_rt::verify;
@@ -15,8 +16,17 @@ use caja_rt::verify;
 /// invalid. Code 1 is for programs that trap.
 const EXIT_NOT_RUN: u8 = 2;
 
+/// Exit code when a replay was different, or a recording isn't complete.
+const EXIT_DIFFERENT: u8 = 3;
+
 /// Names the CSV file for `log.export`. `caja run --export` sets it.
 const EXPORT_VARIABLE: &str = "CAJA_EXPORT_PATH";
+
+/// The release sets the version that caja has.
+const VERSION: &str = match option_env!("CAJA_VERSION") {
+    Some(version) => version,
+    None => "dev",
+};
 
 const USAGE: &str = "usage: caja-rt [options] <file.cajail> | --version
 options:
@@ -25,19 +35,23 @@ options:
                           only what led to each logged value and to a failure
   --trace-file=<path>     where to, instead of standard error
   --trace-only=<name>     only what happens in this function
-  --trace-limit=<count>   how many events at most";
+  --trace-limit=<count>   how many events at most
+  --record=<path>         keep what the program learns from outside
+  --replay=<path>         run with what was recorded instead";
 
-/// What the options about traces ask for.
+/// What the options ask for.
 #[derive(Default)]
-struct TraceOptions {
+struct Options {
     /// And whether to explain instead of writing everything.
     format: Option<(Format, bool)>,
     file: Option<PathBuf>,
     only: Option<String>,
     limit: Option<u64>,
+    record: Option<PathBuf>,
+    replay: Option<PathBuf>,
 }
 
-impl TraceOptions {
+impl Options {
     fn read(&mut self, option: &str) -> Result<(), String> {
         match option.split_once('=').unwrap_or((option, "")) {
             (name @ ("--trace" | "--explain"), format) => {
@@ -60,6 +74,8 @@ impl TraceOptions {
             }
             ("--trace-file", path) if !path.is_empty() => self.file = Some(path.into()),
             ("--trace-only", name) if !name.is_empty() => self.only = Some(name.into()),
+            ("--record", path) if !path.is_empty() => self.record = Some(path.into()),
+            ("--replay", path) if !path.is_empty() => self.replay = Some(path.into()),
             ("--trace-limit", count) => match count.parse() {
                 Ok(limit) => self.limit = Some(limit),
                 Err(_) => return Err(format!("--trace-limit is no whole number: '{count}'")),
@@ -67,6 +83,21 @@ impl TraceOptions {
             _ => return Err(format!("unknown option '{option}'\n{USAGE}")),
         }
         Ok(())
+    }
+
+    /// Opens the recording, if there is one for this text of a program.
+    fn tape(&self, text: &str) -> Result<Option<Tape>, String> {
+        match (&self.record, &self.replay) {
+            (Some(_), Some(_)) => Err("use either --record or --replay".to_string()),
+            (Some(path), None) => {
+                Recorder::create(path, text, VERSION).map(|r| Some(Tape::Record(r)))
+            }
+            (None, Some(path)) => {
+                let replayer = Replayer::open(path, text, VERSION)?;
+                Ok(Some(Tape::Replay(Box::new(replayer))))
+            }
+            (None, None) => Ok(None),
+        }
     }
 
     fn tracer<'a>(&self, program: &'a Program) -> Result<Option<Tracer<'a>>, String> {
@@ -105,7 +136,7 @@ impl TraceOptions {
 fn main() -> ExitCode {
     match bundle::program() {
         // An executable from `caja build`. All arguments are the program's.
-        Ok(Some(text)) => return run("this program", &text, &TraceOptions::default()),
+        Ok(Some(text)) => return run("this program", &text, &Options::default()),
         Ok(None) => {}
         Err(error) => {
             eprintln!("error: this program is damaged: {error}");
@@ -114,7 +145,7 @@ fn main() -> ExitCode {
     }
     // The options of the runtime come before the file. The arguments after it
     // belong to the program, and nothing reads them yet.
-    let mut options = TraceOptions::default();
+    let mut options = Options::default();
     let mut arguments = std::env::args_os().skip(1);
     let first = loop {
         let Some(argument) = arguments.next() else {
@@ -133,9 +164,7 @@ fn main() -> ExitCode {
         }
     };
     if first == "--version" {
-        // The release sets the version that caja has.
-        let version = option_env!("CAJA_VERSION").unwrap_or("dev");
-        println!("caja-rt {version} (IL {IL_VERSION})");
+        println!("caja-rt {VERSION} (IL {IL_VERSION})");
         return ExitCode::SUCCESS;
     }
     match std::fs::read_to_string(&first) {
@@ -148,7 +177,7 @@ fn main() -> ExitCode {
 }
 
 /// Runs the text of a program. The name is for errors in the text itself.
-fn run(name: &str, text: &str, options: &TraceOptions) -> ExitCode {
+fn run(name: &str, text: &str, options: &Options) -> ExitCode {
     let loaded = match options.format {
         Some(_) => verify::load_for_trace(text),
         None => verify::load(text),
@@ -160,8 +189,11 @@ fn run(name: &str, text: &str, options: &TraceOptions) -> ExitCode {
             return ExitCode::from(EXIT_NOT_RUN);
         }
     };
-    let tracer = match options.tracer(&program) {
-        Ok(tracer) => tracer,
+    let opened = options
+        .tracer(&program)
+        .and_then(|tracer| Ok((tracer, options.tape(text)?)));
+    let (tracer, mut tape) = match opened {
+        Ok(opened) => opened,
         Err(error) => {
             eprintln!("error: {error}");
             return ExitCode::from(EXIT_NOT_RUN);
@@ -169,12 +201,18 @@ fn run(name: &str, text: &str, options: &TraceOptions) -> ExitCode {
     };
     let mut output = std::io::stdout().lock();
     let export = std::env::var_os(EXPORT_VARIABLE).filter(|path| !path.is_empty());
-    let host = Host::new(&mut output).with_export(export.map(PathBuf::from));
-    match interpreter::run_traced(&program, host, Limits::default(), tracer) {
-        Ok(_) => ExitCode::SUCCESS,
-        Err(trap) => {
-            eprintln!("{trap}");
-            ExitCode::FAILURE
-        }
+    let host = Host::new(&mut output)
+        .with_export(export.map(PathBuf::from))
+        .with_tape(tape.as_mut());
+    let result = interpreter::run_traced(&program, host, Limits::default(), tracer);
+    let failure = result.err();
+    if let Some(trap) = &failure {
+        eprintln!("{trap}");
+    }
+    let message = failure.as_ref().map(|trap| trap.message.as_str());
+    match tape.map(|mut tape| tape.finish(message)) {
+        Some(false) => ExitCode::from(EXIT_DIFFERENT),
+        _ if failure.is_some() => ExitCode::FAILURE,
+        _ => ExitCode::SUCCESS,
     }
 }

@@ -36,6 +36,10 @@ enum Relation {
 }
 
 impl Pattern {
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
     pub fn parse(text: &str) -> Result<Pattern, String> {
         let invalid = |reason: &str| Err(format!("invalid path '{text}': {reason}"));
         let Some(path) = text.strip_prefix('/') else {

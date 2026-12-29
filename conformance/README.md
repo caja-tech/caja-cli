@@ -22,11 +22,12 @@ go test ./conformance -run 'TestPrograms/numbers'
 | `samples_test.go` | Runs every sample, except that it only compiles the ones that need a server |
 | `fixes_test.go` | One test for each bug in [fixes](../fixes), with the program inside the test |
 | `samples_http_test.go`, `http_test.go`, `webapp_test.go` | Servers, clients, web apps and the `@caja/js` package |
+| `replay_test.go` | Recordings of servers, and of programs that changed since |
 
 ## Rules
 
 - **Write expectations by hand from [IL.md](../docs/runtime/IL.md).** Copying what the runtime prints only proves that it agrees with itself.
-- Every program also runs with `--trace` and with `--explain`, which must not change what it does.
+- Every program also runs with `--trace` and with `--explain`, which must not change what it does. It is also recorded and replayed, and both runs must have the same trace.
 - A program must give the same result every time: no current time, random numbers or network.
 - What needs the network is tested in `http_test.go`, with servers on this machine.
 

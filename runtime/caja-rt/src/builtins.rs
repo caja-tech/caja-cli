@@ -24,35 +24,43 @@ pub fn signatures() -> HashMap<String, Vec<Signature>> {
     found
 }
 
+const SYSTEM_CALLS: [(&str, SystemCall); 25] = [
+    ("log.info", SystemCall::LogInfo),
+    ("log.warn", SystemCall::LogWarn),
+    ("log.error", SystemCall::LogError),
+    ("log.export", SystemCall::LogExport),
+    ("time.now", SystemCall::Now),
+    ("time.since", SystemCall::Since),
+    ("time.sleep", SystemCall::Sleep),
+    ("date.today", SystemCall::Today),
+    ("math.rand", SystemCall::Random),
+    ("doc.write", SystemCall::WriteFile),
+    ("http.newRouter", SystemCall::NewRouter),
+    ("http.route", SystemCall::AddRoute),
+    ("http.folder", SystemCall::AddFolder),
+    ("http.use", SystemCall::AddMiddleware),
+    ("http.handlers", SystemCall::Handlers),
+    ("http.middleware", SystemCall::Middleware),
+    ("http.serve", SystemCall::Serve),
+    ("http.newClient", SystemCall::NewClient),
+    ("http.send", SystemCall::Send),
+    ("http.limitRate", SystemCall::LimitRate),
+    ("http.limitConcurrency", SystemCall::LimitConcurrency),
+    ("http.limitSharedRate", SystemCall::LimitSharedRate),
+    ("http.admit", SystemCall::Admit),
+    ("http.refusal", SystemCall::Refusal),
+    ("http.finish", SystemCall::Finish),
+];
+
 pub fn system_call(name: &str) -> Option<SystemCall> {
-    Some(match name {
-        "log.info" => SystemCall::LogInfo,
-        "log.warn" => SystemCall::LogWarn,
-        "log.error" => SystemCall::LogError,
-        "log.export" => SystemCall::LogExport,
-        "time.now" => SystemCall::Now,
-        "time.since" => SystemCall::Since,
-        "time.sleep" => SystemCall::Sleep,
-        "date.today" => SystemCall::Today,
-        "math.rand" => SystemCall::Random,
-        "doc.write" => SystemCall::WriteFile,
-        "http.newRouter" => SystemCall::NewRouter,
-        "http.route" => SystemCall::AddRoute,
-        "http.folder" => SystemCall::AddFolder,
-        "http.use" => SystemCall::AddMiddleware,
-        "http.handlers" => SystemCall::Handlers,
-        "http.middleware" => SystemCall::Middleware,
-        "http.serve" => SystemCall::Serve,
-        "http.newClient" => SystemCall::NewClient,
-        "http.send" => SystemCall::Send,
-        "http.limitRate" => SystemCall::LimitRate,
-        "http.limitConcurrency" => SystemCall::LimitConcurrency,
-        "http.limitSharedRate" => SystemCall::LimitSharedRate,
-        "http.admit" => SystemCall::Admit,
-        "http.refusal" => SystemCall::Refusal,
-        "http.finish" => SystemCall::Finish,
-        _ => return None,
-    })
+    let mut calls = SYSTEM_CALLS.iter();
+    calls.find(|(n, _)| *n == name).map(|(_, call)| *call)
+}
+
+pub fn system_name(call: SystemCall) -> &'static str {
+    let mut calls = SYSTEM_CALLS.iter();
+    let found = calls.find(|(_, c)| *c == call);
+    found.expect("the table has all of them").0
 }
 
 /// A function that takes these arguments. It owns them, so that it can change

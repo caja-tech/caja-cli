@@ -1,6 +1,7 @@
 //! Limits how many requests of the same kind a server handles. A program gives
 //! each request a key that says what kind it is.
 
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -55,12 +56,12 @@ pub struct Shared {
 }
 
 /// What a limiter says about a request.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Decision {
     /// The text for the client, if the request is refused.
-    pub refusal: Option<&'static str>,
+    pub refusal: Option<Cow<'static, str>>,
     /// For the response, whatever the decision.
-    pub headers: Vec<(&'static str, String)>,
+    pub headers: Vec<(Cow<'static, str>, String)>,
 }
 
 /// A request that went through a limiter.
@@ -178,16 +179,16 @@ impl Drop for Place {
 /// The headers of both limiters that count requests over time.
 fn rate_decision(limit: u128, left: u128, reset: u128, retry: Option<u128>) -> Decision {
     let mut headers = vec![
-        ("X-RateLimit-Limit", limit.to_string()),
-        ("X-RateLimit-Remaining", left.to_string()),
-        ("X-RateLimit-Reset", reset.to_string()),
+        ("X-RateLimit-Limit".into(), limit.to_string()),
+        ("X-RateLimit-Remaining".into(), left.to_string()),
+        ("X-RateLimit-Reset".into(), reset.to_string()),
     ];
     if let Some(retry) = retry {
         // With 0, a client would try again at once.
-        headers.push(("Retry-After", retry.max(1).to_string()));
+        headers.push(("Retry-After".into(), retry.max(1).to_string()));
     }
     Decision {
-        refusal: retry.map(|_| "too many requests"),
+        refusal: retry.map(|_| "too many requests".into()),
         headers,
     }
 }
@@ -222,10 +223,10 @@ impl Concurrency {
         }
         let left = self.most.saturating_sub(count + 1);
         Decision {
-            refusal: is_full.then_some("too many concurrent requests"),
+            refusal: is_full.then_some("too many concurrent requests".into()),
             headers: vec![
-                ("X-Concurrency-Limit", self.most.to_string()),
-                ("X-Concurrency-Remaining", left.to_string()),
+                ("X-Concurrency-Limit".into(), self.most.to_string()),
+                ("X-Concurrency-Remaining".into(), left.to_string()),
             ],
         }
     }

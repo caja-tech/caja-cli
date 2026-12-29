@@ -569,3 +569,33 @@ A failure uses the values that the failed instruction reads. A task that fails b
 `--trace-only` leaves out events, but not what led to them. The events to remember are limited to 200,000, or to `--trace-limit`. After that, nothing more is explained, and a line says so.
 
 A trace or an explanation shows the values the program handles, **including passwords and personal data**. Treat it like the data itself.
+
+## 16. Recordings
+
+`--record=<path>` keeps everything that a program learns from outside, and `--replay=<path>` runs it again with that. A replay takes nothing from outside and changes nothing there: it reads no clock, writes no file, opens no port, sends no request and doesn't wait. It only prints what the program logs, and the trace if there is one.
+
+A recording has a JSON object on each line. The first one names the form of the file, the version of the runtime, and a hash of the program:
+
+```
+{"caja_recording":1,"runtime":"1.4.0","program":"6504fb7f15e51c2c"}
+{"call":"math.rand","place":"p.caja:8","arguments":[],"result":"0.486636848632881075"}
+{"call":"log.info","place":"p.caja:16","arguments":["a","0.486636848632881075"]}
+{"event":"end"}
+```
+
+- **Questions** have an answer from outside: `time.now`, `time.since`, `date.today`, `math.rand`, `http.send`, `http.serve`, and `http.admit` of a limiter that counts requests over time. `result` is what the call gave. `error` is there instead if it failed. If the answer comes later, `id` says which event has it.
+- **Actions** have no answer: `log.*`, `doc.write` and `time.sleep`.
+- A call that is a part of answering a request has its number in `request`. Requests count from 1.
+- **Events** are `request`, `response`, `answer` (without a response if there was none), `decision` (of a shared limiter), `stopped` (a server), `wait` (how long no task could run) and `end`, with the `error` that ended the program. `look` counts how often the program had looked for events. That says exactly when something arrived.
+- The other `sys` calls, such as `http.route`, only build something inside of the program, so they aren't recorded.
+
+Each line is written at once. If the program is killed, everything until then can be replayed.
+
+**Differences.** A program that hasn't changed does exactly the same again. After a change, or with another version of the runtime, only the order counts: of the requests, and of the calls that belong to the same one. Something arrives when the program has nothing else to do, or asks a question that came later. Then:
+
+- If it asks another question than the recorded one, or with other arguments, the replay stops and shows both. The answer would be to something else.
+- If it does something else, answers a request in another way, or ends in another way, that goes to standard error, and the replay goes on. Of `log`, `doc` and `time`, only the first difference of each is shown, for the program itself and for each request.
+
+A replay ends with exit code 3 if anything was different, and otherwise like the program: 0, or 1 for a trap. Code 3 also says that a recording couldn't be written completely.
+
+**What a recording doesn't have:** files that `router.static` sends, because the program never sees them, and the headers of `http.newClient`, because they often hold keys. It does have the text of requests, responses, files and logs, **including passwords and personal data**. On macOS and Linux, only its owner can read the file.

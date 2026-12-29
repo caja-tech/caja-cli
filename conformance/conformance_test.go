@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"caja-cli/internal/file"
@@ -211,22 +212,52 @@ func checkEffects(t *testing.T, base, path string, module *il.Module) {
 	}
 }
 
+// checkReplay records a run and replays it. The two must do the same down to
+// each step, but the replay must write no files. It returns the recording.
+func checkReplay(t *testing.T, path string) string {
+	t.Helper()
+	recording := filepath.Join(t.TempDir(), "recording")
+	run := func(options ilruntime.Options) (string, string) {
+		var stdout, stderr bytes.Buffer
+		options.Dir, options.Stdout, options.Stderr = t.TempDir(), &stdout, &stderr
+		options.ExportPath = "export.csv"
+		options.Trace = ilruntime.Trace{Format: "json", File: filepath.Join(t.TempDir(), "trace")}
+		err := ilruntime.Run(path, options)
+		trace, _ := readOptional(t, options.Trace.File)
+		return fmt.Sprintf("%v\n%s%s%s", err, &stdout, &stderr, trace), options.Dir
+	}
+	recorded, _ := run(ilruntime.Options{Record: recording})
+	replayed, folder := run(ilruntime.Options{Replay: recording})
+	if recorded != replayed {
+		t.Errorf("a replay is different\n--- recorded\n%s--- replayed\n%s", recorded, replayed)
+	}
+	if files, err := os.ReadDir(folder); err != nil || len(files) > 0 {
+		t.Errorf("a replay wrote %v (%v)", files, err)
+	}
+	text, _ := readOptional(t, recording)
+	return text
+}
+
 // TestPrograms runs every program, and checks that they use every built-in.
 func TestPrograms(t *testing.T) {
 	t.Setenv(ilruntime.PathVariable, runtimetest.Build(t))
 	dir := t.TempDir()
-	var modules strings.Builder
+	var lock sync.Mutex
+	var modules, recordings strings.Builder
 	// A group, so that the parallel programs end before t.Setenv is undone.
 	t.Run("programs", func(t *testing.T) {
 		for _, base := range programs(t) {
 			name := filepath.ToSlash(base)
 			t.Run(name, func(t *testing.T) {
+				t.Parallel()
 				program, analyzed := parse(t, base+file.EXTENSION)
 				module, err := il.Generate(program, analyzed)
 				if err != nil {
 					t.Fatal(err)
 				}
+				lock.Lock()
 				modules.WriteString(module.String())
+				lock.Unlock()
 				path := filepath.Join(dir, strings.ReplaceAll(name, "/", "-")+file.IL_EXTENSION)
 				if err := os.WriteFile(path, []byte(module.String()), 0644); err != nil {
 					t.Fatal(err)
@@ -239,12 +270,24 @@ func TestPrograms(t *testing.T) {
 				isRepeatable := il.IsRepeatable(module.Uses())
 				checkTrace(t, base, ".trace", ilruntime.Trace{Format: "text"}, isRepeatable, path, stdout.String(), stderr.String(), err)
 				checkTrace(t, base, ".explain", ilruntime.Trace{Explain: "text"}, isRepeatable, path, stdout.String(), stderr.String(), err)
+				recording := checkReplay(t, path)
+				lock.Lock()
+				recordings.WriteString(recording)
+				lock.Unlock()
 				if t.Failed() {
 					t.Logf("IL:\n%s", module)
 				}
 			})
 		}
 	})
+	for _, name := range []string{
+		"date.today", "doc.write", "http.admit", "log.error", "log.export", "log.info", "log.warn",
+		"math.rand", "time.now", "time.since", "time.sleep",
+	} {
+		if !strings.Contains(recordings.String(), `{"call":"`+name+`"`) {
+			t.Errorf("no recording has %s", name)
+		}
+	}
 	table, _ := readOptional(t, filepath.Join("..", "internal", "pipeline", "il", "builtins.txt"))
 	for line := range strings.Lines(table) {
 		name, _, ok := strings.Cut(line, "(")

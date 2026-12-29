@@ -83,7 +83,10 @@ type Options struct {
 	// Port replaces the one that a server chooses, unless it is 0.
 	Port int
 	// Trace writes down what the program does, if one of its formats is set.
-	Trace          Trace
+	Trace Trace
+	// Record is a file for what the program learns from outside, and Replay one
+	// to take that from instead. They are relative to Dir. Set at most one.
+	Record, Replay string
 	Stdin          io.Reader
 	Stdout, Stderr io.Writer
 }
@@ -116,6 +119,18 @@ func (t Trace) arguments() []string {
 	return arguments
 }
 
+// arguments returns the options for the runtime.
+func (o Options) arguments() []string {
+	arguments := o.Trace.arguments()
+	if o.Record != "" {
+		arguments = append(arguments, "--record="+o.Record)
+	}
+	if o.Replay != "" {
+		arguments = append(arguments, "--replay="+o.Replay)
+	}
+	return arguments
+}
+
 // Run runs an IL file and waits for it to end. It returns an *ExitError if the
 // program ran but failed.
 func Run(file string, options Options) error {
@@ -130,7 +145,7 @@ func Run(file string, options Options) error {
 	if path, err = filepath.Abs(path); err != nil {
 		return err
 	}
-	cmd := exec.Command(path, slices.Concat(options.Trace.arguments(), []string{file}, options.Args)...)
+	cmd := exec.Command(path, slices.Concat(options.arguments(), []string{file}, options.Args)...)
 	cmd.Dir = options.Dir
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = options.Stdin, options.Stdout, options.Stderr
 	cmd.Env = cmd.Environ()
