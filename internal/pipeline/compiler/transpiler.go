@@ -1661,6 +1661,10 @@ func transpileStatement(stmt ast.Statement, ctx *transpileContext) (string, erro
 			buf.WriteString("\t")
 			buf.WriteString(code)
 			buf.WriteString("\n")
+			if name := declaredName(bstmt); name != nil && code != "" && innerGenericOf(name, ctx) == nil {
+				// Go rejects a variable that nothing uses.
+				buf.WriteString(fmt.Sprintf("\t_ = %s\n", prefixIdentifier(ctx, name.Value)))
+			}
 		}
 		buf.WriteString("}")
 		return buf.String(), nil
@@ -3136,4 +3140,15 @@ func prefixIdentifier(ctx *transpileContext, name string) string {
 		}
 	}
 	return goName(name)
+}
+
+// declaredName returns the name that a let or const statement declares, or nil.
+func declaredName(statement ast.Statement) *ast.Identifier {
+	switch s := statement.(type) {
+	case *ast.LetStatement:
+		return s.Name
+	case *ast.ConstStatement:
+		return s.Name
+	}
+	return nil
 }

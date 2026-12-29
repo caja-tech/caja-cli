@@ -1468,3 +1468,24 @@ log.info("memo", [inMemo(1), inMemo(5)])
 outer(2)
 `, "the type parameter 'T' of 'inner' has the name of one around it")
 }
+
+// BUG-45.
+func TestUnusedVariableInAFunction(t *testing.T) {
+	expectOutput(t, `import "log"
+import "array"
+let f = fn(n: Number) -> Number {
+	let xs = [n]
+	let ys = array.push(move xs, 2)
+	const zero = 0
+	let active count = 1
+	let inc = fn(v: Number) -> Number { return v + 1 }
+	let cached = memo fn(v: Number) -> Number { return v }
+	let same = fn<T>(v: T) -> T { return v }
+	if (n > 0) {
+		let inner = n
+	}
+	return n
+}
+log.info("f", f(1))
+`, "[INFO] f 1")
+}
