@@ -1075,3 +1075,80 @@ open(Box::<Number> { value: 1 })
 		t.Error("a Box<Number> was accepted as a Box<String>")
 	}
 }
+
+// BUG-33.
+func TestNullableOfATypeParameter(t *testing.T) {
+	expectOutput(t, `import "log"
+import "array"
+type Point struct {
+	x Number
+}
+type Opt<T> struct {
+	value T?
+}
+let orElse = fn<T>(o: Opt<T>, other: T) -> T {
+	if (o.value == nil) { return other }
+	return other
+}
+let some = fn<T>(v: T) -> Opt<T> { return Opt::<T> { value: v } }
+let none = fn<T>() -> Opt<T> { return Opt::<T> { value: nil } }
+let get = fn<T>(o: Opt<T>) -> T? { return o.value }
+let maybe = fn<T>(v: T?, use: Boolean) -> T? {
+	if (use) { return v }
+	return nil
+}
+let n = 5
+let number = Opt::<Number> { value: n }
+log.info("literal", Opt::<Number> { value: 5 }.value)
+log.info("number", number.value)
+number.value = 6
+log.info("written", number.value)
+number.value = nil
+log.info("nil", number.value)
+let point = Opt::<Point> { value: Point { x: 1 } }
+log.info("struct", point.value?.x)
+let copy = point
+copy.value?.x = 7
+log.info("copies", point.value?.x)
+log.info("copies", copy.value?.x)
+copy.value = nil
+copy.value?.x = 8
+log.info("struct nil", copy.value == nil)
+log.info("struct", point.value == nil)
+log.info("some", some(Point { x: 2 }).value?.x)
+log.info("some", some("a").value)
+log.info("none", none::<Point>().value?.x)
+log.info("none", none::<Number>().value)
+log.info("get", get(point)?.x)
+log.info("get", get(some(3)))
+log.info("argument", maybe(4, true))
+log.info("argument", maybe(Point { x: 4 }, true)?.x)
+log.info("argument", maybe(Point { x: 4 }, false)?.x)
+log.info("or", orElse(point, Point { x: 9 }).x)
+let list = some([1, 2])
+let other = list
+other.value = [3]
+log.info("array", other.value)
+log.info("array", list.value)
+`, `[INFO] literal 5
+[INFO] number 5
+[INFO] written 6
+[INFO] nil nil
+[INFO] struct 1
+[INFO] copies 1
+[INFO] copies 7
+[INFO] struct nil true
+[INFO] struct false
+[INFO] some 2
+[INFO] some a
+[INFO] none nil
+[INFO] none nil
+[INFO] get 1
+[INFO] get 3
+[INFO] argument 4
+[INFO] argument 4
+[INFO] argument nil
+[INFO] or 9
+[INFO] array [3]
+[INFO] array [1, 2]`)
+}

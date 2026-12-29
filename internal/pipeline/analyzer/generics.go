@@ -2,6 +2,7 @@ package analyzer
 
 import (
 	"caja-cli/internal/pipeline/analyzer/symbol"
+	"caja-cli/internal/pipeline/ast"
 	"fmt"
 	"maps"
 )
@@ -69,10 +70,13 @@ func inferTypes(expected symbol.Symbol, actual symbol.Symbol, inferred map[strin
 	}
 
 	// Basic types, Nullable, etc... just pass as they are if no generics inside.
-	// For nullable, we unwrap if both are nullable
+	// A plain value can stand for a nullable one, but nil says nothing.
 	if expNull, ok := expected.(*symbol.NullableSymbol); ok {
 		if actNull, ok := actual.(*symbol.NullableSymbol); ok {
 			return inferTypes(expNull.Underlying, actNull.Underlying, inferred)
+		}
+		if _, isNil := actual.(*symbol.NullSymbol); !isNil {
+			return inferTypes(expNull.Underlying, actual, inferred)
 		}
 	}
 
@@ -85,6 +89,20 @@ func substituteTypes(target symbol.Symbol, inferred map[string]symbol.Symbol) sy
 		return target
 	}
 	return substituteTypesWithVisited(target, inferred, make(map[symbol.Symbol]symbol.Symbol))
+}
+
+// GenericCall holds the types that a call gives to a generic function.
+type GenericCall struct {
+	Function      *symbol.FunctionSymbol // as it is declared
+	TypeArguments []symbol.Symbol
+	ParamTypes    []symbol.Symbol // with the type arguments in them
+}
+
+// GetGenericCall returns the types of a call, if it is one to a generic
+// function.
+func (a *Analyzer) GetGenericCall(call *ast.CallExpression) (GenericCall, bool) {
+	types, ok := a.genericCalls[call]
+	return types, ok
 }
 
 // instantiate replaces the type parameters of function in part, one of its own

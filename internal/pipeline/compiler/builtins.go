@@ -614,6 +614,30 @@ type cajaContainer interface {
 }
 `)
 
+	if ctx.usedModules["nullable"] {
+		buf.WriteString(`
+func cajaSome[T any](v T) *T { return &v }
+
+// cajaNest and cajaFlatten convert between a nullable value and a T? of
+// something generic whose T can be nil by itself. In Go the second is a pointer
+// to the first, except for nil.
+func cajaNest[T any](v T) *T {
+	if rv := reflect.ValueOf(&v).Elem(); rv.IsNil() {
+		return nil
+	}
+	return &v
+}
+
+func cajaFlatten[T any](v *T) T {
+	if v == nil {
+		var none T
+		return none
+	}
+	return *v
+}
+`)
+	}
+
 	if ctx.usedModules["async_panic_guard"] {
 		buf.WriteString(`
 // A panic inside a spawned goroutine (stream-pipe stage, join call, async
@@ -687,6 +711,13 @@ func cajaShare[T cajaSharable](v T) T {
 func cajaShareGeneric[T any](v T) T {
 	if s, ok := any(v).(cajaSharable); ok {
 		s.cajaSetShared()
+	}
+	return v
+}
+
+func cajaShareNullable[T any](v *T) *T {
+	if v != nil {
+		cajaShareGeneric(*v)
 	}
 	return v
 }

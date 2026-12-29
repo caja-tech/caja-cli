@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"caja-cli/internal/pipeline/analyzer"
@@ -127,4 +128,130 @@ func isTopLevel(name *ast.Identifier, a *analyzer.Analyzer) bool {
 	token, _, ok := a.GetDefinition(name)
 	global, isGlobal := a.GlobalScope()[name.Value]
 	return ok && isGlobal && global.DefinitionToken == token
+}
+
+// A `T?` in something generic is a *T in Go. Outside of it, where T is known,
+// that may not be how a nullable T is written: nil fits in the pointer of a
+// struct, so a `Point?` is a *Point and not a **Point. The functions below
+// convert between the two.
+
+func isNullableGeneric(sym symbol.Symbol) bool {
+	nullable, ok := sym.(*symbol.NullableSymbol)
+	if !ok {
+		return false
+	}
+	_, ok = nullable.Underlying.(*symbol.GenericSymbol)
+	return ok
+}
+
+// isNested reports whether something declared as a `T?` has a pointer more in
+// Go than the type it has outside, actual.
+func isNested(declared, actual symbol.Symbol, ctx *transpileContext) bool {
+	if !isNullableGeneric(declared) {
+		return false
+	}
+	nullable, ok := symbol.WithoutActive(actual).(*symbol.NullableSymbol)
+	return ok && ctx.mapSymbolToGoType(nullable) == ctx.mapSymbolToGoType(nullable.Underlying)
+}
+
+// nestNullable converts code, a value of the type actual, to its form in
+// something generic that declares it as declared.
+func nestNullable(code string, declared, actual symbol.Symbol, ctx *transpileContext) string {
+	if code == "nil" || !isNested(declared, actual, ctx) {
+		return code
+	}
+	enableNullable(ctx)
+	return fmt.Sprintf("cajaNest[%s](%s)", ctx.mapSymbolToGoType(actual), code)
+}
+
+// flattenNullable is the opposite of nestNullable.
+func flattenNullable(code string, declared, actual symbol.Symbol, ctx *transpileContext) string {
+	if !isNested(declared, actual, ctx) {
+		return code
+	}
+	enableNullable(ctx)
+	return fmt.Sprintf("cajaFlatten(%s)", code)
+}
+
+// makeNullable converts code, a value of the type given, to the nullable type
+// wanted if Go writes that as a pointer to a plain value.
+func makeNullable(code string, given, wanted symbol.Symbol, ctx *transpileContext) string {
+	nullable, ok := wanted.(*symbol.NullableSymbol)
+	if !ok || code == "nil" || given == nil {
+		return code
+	}
+	given = symbol.WithoutActive(given)
+	if _, ok := given.(*symbol.NullableSymbol); ok {
+		return code
+	}
+	goType := ctx.mapSymbolToGoType(nullable.Underlying)
+	if ctx.mapSymbolToGoType(given) != goType || ctx.mapSymbolToGoType(nullable) != "*"+goType {
+		return code
+	}
+	enableNullable(ctx)
+	return fmt.Sprintf("cajaSome[%s](%s)", goType, code)
+}
+
+func enableNullable(ctx *transpileContext) {
+	ctx.usedModules["nullable"] = true
+	ctx.usedModules["reflect"] = true
+}
+
+// genericFieldType returns the type of a field as the generic struct declares
+// it, or nil if the struct isn't generic.
+func genericFieldType(object symbol.Symbol, name string) symbol.Symbol {
+	if def := symbol.StructDefinition(withoutNil(object)); def != nil && def.Generic != nil {
+		return def.Generic.Fields[name].Type
+	}
+	return nil
+}
+
+func hasNestedNullable(object symbol.Symbol, name string, ctx *transpileContext) bool {
+	if !isNested(genericFieldType(object, name), fieldType(object, name), ctx) {
+		return false
+	}
+	enableNullable(ctx)
+	return true
+}
+
+// needsTypeArguments reports whether Go has to be told the type arguments of a
+// call, because it can't find them or would find others.
+func needsTypeArguments(call *ast.CallExpression, generic analyzer.GenericCall, ctx *transpileContext) bool {
+	if len(call.TypeArguments) > 0 {
+		return true
+	}
+	params := generic.Function.ParamTypes()
+	for i, param := range params {
+		if i < len(generic.ParamTypes) && isNullableGeneric(param) {
+			return true
+		}
+	}
+	for _, name := range generic.Function.TypeParameters {
+		if !slices.ContainsFunc(params, func(param symbol.Symbol) bool { return mentions(param, name) }) {
+			return true
+		}
+	}
+	return false
+}
+
+// mentions reports whether a type has the type parameter name in it.
+func mentions(sym symbol.Symbol, name string) bool {
+	has := func(part symbol.Symbol) bool { return mentions(part, name) }
+	switch s := sym.(type) {
+	case *symbol.GenericSymbol:
+		return s.Name == name
+	case *symbol.NullableSymbol:
+		return has(s.Underlying)
+	case *symbol.ArraySymbol:
+		return has(s.ElementSymbol())
+	case *symbol.MapSymbol:
+		return has(s.Key) || has(s.Value)
+	case *symbol.FunctionSymbol:
+		return slices.ContainsFunc(s.ParamTypes(), has) || has(s.ReturnType())
+	case *symbol.StructDefSymbol:
+		return slices.ContainsFunc(s.InstantiatedTypes, has)
+	case *symbol.StructInstanceSymbol:
+		return has(s.Def)
+	}
+	return false
 }

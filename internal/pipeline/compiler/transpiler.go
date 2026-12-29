@@ -300,6 +300,16 @@ func ensureUnshared(expr ast.Expression, ctx *transpileContext, buf *bytes.Buffe
 		}
 		exportedName := strings.ToUpper(e.Property.Value[:1]) + e.Property.Value[1:]
 		fieldExpr := fmt.Sprintf("%s.%s", parent, exportedName)
+		if objSym, _ := a.GetSymbol(e.Object); hasNestedNullable(objSym, e.Property.Value, ctx) {
+			// A copy of the object has the same pointer here, so the pointer
+			// must be replaced as well.
+			value := fmt.Sprintf("(*%s)", fieldExpr)
+			if isSharableSymbol(withoutNil(fieldType(objSym, e.Property.Value))) {
+				ctx.usedModules["cow_shared"] = true
+				buf.WriteString(fmt.Sprintf("if %s.cajaShared {\n%s = cajaNest(%s.cajaClone())\n}\n", value, fieldExpr, value))
+			}
+			return value, nil
+		}
 		if sym, ok := a.GetSymbol(e); ok && isSharableSymbol(sym) {
 			ctx.usedModules["cow_shared"] = true
 			buf.WriteString(fmt.Sprintf("if %s.cajaShared {\n%s = %s.cajaClone()\n}\n", fieldExpr, fieldExpr, fieldExpr))
@@ -427,6 +437,9 @@ func guardSafeWrite(objects []ast.Expression, code string, ctx *transpileContext
 		path, err := ensureUnshared(object, ctx, &bytes.Buffer{})
 		if err != nil {
 			return "", err
+		}
+		if pointer, isNested := strings.CutPrefix(path, "(*"); isNested {
+			path = fmt.Sprintf("cajaFlatten(%s)", strings.TrimSuffix(pointer, ")"))
 		}
 		checks[i] = path + " != nil"
 	}
@@ -770,6 +783,9 @@ func maybeShareValue(sourceExpr ast.Expression, code string, ctx *transpileConte
 	}
 
 	ctx.usedModules["cow_shared"] = true
+	if isGeneric && isNullableGeneric(sym) {
+		return fmt.Sprintf("cajaShareNullable(%s)", code)
+	}
 	if isGeneric {
 		// Whether it can be shared is only known for the type it stands for.
 		return fmt.Sprintf("cajaShareGeneric(%s)", code)
@@ -1628,6 +1644,8 @@ func transpileStatement(stmt ast.Statement, ctx *transpileContext) (string, erro
 			return "", err
 		}
 
+		val = nestNullable(val, genericFieldType(objSym, s.Property.Value), fieldType(objSym, s.Property.Value), ctx)
+
 		if modSym, ok := objSym.(*symbol.ModuleSymbol); ok && modSym.FilePath != "" {
 			return fmt.Sprintf("%s_%s = %s", sanitizeIdentifier(modSym.FilePath), s.Property.Value, val), nil
 		}
@@ -1696,7 +1714,7 @@ func transpileStatement(stmt ast.Statement, ctx *transpileContext) (string, erro
 				receiverType = fmt.Sprintf("%s[%s]", baseName, strings.Join(names, ", "))
 			}
 			buf.WriteString(fmt.Sprintf("type %s struct {\n", structName))
-			var sharableFieldNames, genericFieldNames []string
+			var sharableFieldNames, genericFieldNames, nullableFieldNames []string
 			sym, ok := a.GetSymbol(s)
 			if ok {
 				if structDef, isStruct := sym.(*symbol.StructDefSymbol); isStruct {
@@ -1713,6 +1731,8 @@ func transpileStatement(stmt ast.Statement, ctx *transpileContext) (string, erro
 							sharableFieldNames = append(sharableFieldNames, exportedName)
 						} else if _, isGeneric := fieldSym.Type.(*symbol.GenericSymbol); isGeneric {
 							genericFieldNames = append(genericFieldNames, exportedName)
+						} else if isNullableGeneric(fieldSym.Type) {
+							nullableFieldNames = append(nullableFieldNames, exportedName)
 						}
 					}
 				}
@@ -1746,6 +1766,9 @@ func transpileStatement(stmt ast.Statement, ctx *transpileContext) (string, erro
 				// Whether a type parameter stands for something shared is only
 				// known once the struct is instantiated.
 				cascade.WriteString(fmt.Sprintf("\tif v, ok := any(s.%s).(cajaSharable); ok {\n\t\tv.cajaSetShared()\n\t}\n", fieldName))
+			}
+			for _, fieldName := range nullableFieldNames {
+				cascade.WriteString(fmt.Sprintf("\tcajaShareNullable(s.%s)\n", fieldName))
 			}
 			buf.WriteString(fmt.Sprintf(`
 func (s *%s) cajaSetShared() {
@@ -1844,7 +1867,7 @@ func transpileValue(expr ast.Expression, ctx *transpileContext, expectedType str
 	if uncheckedConstraint(itemType(given), itemType(target)) != nil {
 		return "", fmt.Errorf("line %d: %s can't be used as %s, because its items were not checked", ast.StartToken(expr).Line, given, target)
 	}
-	return val, nil
+	return makeNullable(val, given, target, ctx), nil
 }
 
 // uncheckedConstraint returns the constraint a value of the type given has to
@@ -2107,6 +2130,7 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 			if err != nil {
 				return "", err
 			}
+			valStr = nestNullable(valStr, genericFieldType(sym, name), fieldType(sym, name), ctx)
 			exportedName := strings.ToUpper(name[:1]) + name[1:]
 			buf.WriteString(fmt.Sprintf("%s: %s,\n", exportedName, valStr))
 		}
@@ -2407,7 +2431,7 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 			// codegen the direct/qualified call form for that function
 			// already uses, with the receiver spliced in as argument 0.
 			if modulePath, isUFCS := a.GetUFCSModulePath(prop); isUFCS {
-				return transpileUFCSCall(modulePath, prop, e.Arguments, ctx)
+				return transpileUFCSCall(modulePath, e, prop, ctx)
 			}
 		} else if ident, ok := e.Function.(*ast.Identifier); ok {
 			importedMod := a.GetImportedModule(ident)
@@ -2424,23 +2448,11 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 			fn = "fmt.Println"
 		}
 
-		if len(e.TypeArguments) > 0 {
-			var typeArgsGo []string
-			for _, t := range e.TypeArguments {
-				if sym, ok := ctx.analyzer.GetGlobalType(t); ok {
-					typeArgsGo = append(typeArgsGo, ctx.mapSymbolToGoType(sym))
-				} else {
-					typeArgsGo = append(typeArgsGo, "any")
-				}
-			}
-			fn = fmt.Sprintf("%s[%s]", fn, strings.Join(typeArgsGo, ", "))
-		}
-
 		callArgs := e.Arguments
 		if resolved, ok := a.GetResolvedCallArguments(e); ok {
 			callArgs = resolved
 		}
-		return transpileCallWithArgs(fn, e.Function, callArgs, ctx)
+		return transpileCallWithArgs(fn, e, e.Function, callArgs, ctx)
 	case *ast.PropertyExpression:
 		objSym, _ := a.GetSymbol(e.Object)
 		if modSym, ok := objSym.(*symbol.ModuleSymbol); ok {
@@ -2509,13 +2521,14 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 			}
 
 			if !fieldIsValueType {
-				return fmt.Sprintf(`func(obj %s) %s { if obj != nil { return obj.%s }; return nil }(%s)`, objType, propType, prop, obj), nil
+				field := flattenNullable("obj."+prop, genericFieldType(objSym, e.Property.Value), fieldType(objSym, e.Property.Value), ctx)
+				return fmt.Sprintf(`func(obj %s) %s { if obj != nil { return %s }; return nil }(%s)`, objType, propType, field, obj), nil
 			} else {
 				return fmt.Sprintf(`func(obj %s) %s { if obj != nil { v := obj.%s; return &v }; return nil }(%s)`, objType, propType, prop, obj), nil
 			}
 		}
 
-		return fmt.Sprintf("%s.%s", obj, prop), nil
+		return flattenNullable(fmt.Sprintf("%s.%s", obj, prop), genericFieldType(objSym, e.Property.Value), fieldType(objSym, e.Property.Value), ctx), nil
 	case *ast.FunctionLiteral:
 		sym, _ := a.GetSymbol(e)
 		fnSym, _ := sym.(*symbol.FunctionSymbol)
@@ -3039,16 +3052,32 @@ func sanitizeIdentifier(path string) string {
 // symbol is the function called. It shares the per-argument logic used by every
 // non-builtin call path: the generic function-call codegen and UFCS calls
 // routed to a real module's function or a same-file top-level function.
-func transpileCallWithArgs(fn string, callee ast.Expression, args []ast.Expression, ctx *transpileContext) (string, error) {
+func transpileCallWithArgs(fn string, call *ast.CallExpression, callee ast.Expression, args []ast.Expression, ctx *transpileContext) (string, error) {
 	calleeSym, _ := ctx.analyzer.GetSymbol(callee)
 	function, _ := calleeSym.(*symbol.FunctionSymbol)
+	generic, isGeneric := ctx.analyzer.GetGenericCall(call)
 	argStrs := make([]string, len(args))
 	for i, arg := range args {
-		argStr, err := transpileValue(arg, ctx, "", parameterType(function, i))
+		target := parameterType(function, i)
+		if isGeneric && i < len(generic.ParamTypes) {
+			target = generic.ParamTypes[i]
+		}
+		argStr, err := transpileValue(arg, ctx, "", target)
 		if err != nil {
 			return "", err
 		}
-		argStrs[i] = argStr
+		argStrs[i] = nestNullable(argStr, parameterType(function, i), target, ctx)
+	}
+	if isGeneric {
+		if needsTypeArguments(call, generic, ctx) {
+			typeArgs := make([]string, len(generic.TypeArguments))
+			for i, typeArg := range generic.TypeArguments {
+				typeArgs[i] = ctx.mapSymbolToGoType(typeArg)
+			}
+			fn = fmt.Sprintf("%s[%s]", fn, strings.Join(typeArgs, ", "))
+		}
+		result, _ := ctx.analyzer.GetSymbol(call)
+		return flattenNullable(fmt.Sprintf("%s(%s)", fn, strings.Join(argStrs, ", ")), generic.Function.ReturnType(), result, ctx), nil
 	}
 	return fmt.Sprintf("%s(%s)", fn, strings.Join(argStrs, ", ")), nil
 }
@@ -3073,15 +3102,15 @@ func transpileCallWithArgs(fn string, callee ast.Expression, args []ast.Expressi
 //     transpiling the entry script under a non-empty CurrentModulePath (the
 //     entry script is transpiled like any other module), so a bare name is
 //     NOT always correct here.
-func transpileUFCSCall(modulePath string, prop *ast.PropertyExpression, callArgs []ast.Expression, ctx *transpileContext) (string, error) {
-	args := append([]ast.Expression{prop.Object}, callArgs...)
+func transpileUFCSCall(modulePath string, call *ast.CallExpression, prop *ast.PropertyExpression, ctx *transpileContext) (string, error) {
+	args := append([]ast.Expression{prop.Object}, call.Arguments...)
 	if modulePath == "" {
-		return transpileCallWithArgs(prefixIdentifier(ctx, prop.Property.Value), prop.Property, args, ctx)
+		return transpileCallWithArgs(prefixIdentifier(ctx, prop.Property.Value), call, prop.Property, args, ctx)
 	}
 	if builtinModules[modulePath] {
 		return transpileBuiltinCall(modulePath, prop.Property.Value, args, ctx)
 	}
-	return transpileCallWithArgs(sanitizeIdentifier(modulePath)+"_"+prop.Property.Value, prop.Property, args, ctx)
+	return transpileCallWithArgs(sanitizeIdentifier(modulePath)+"_"+prop.Property.Value, call, prop.Property, args, ctx)
 }
 
 func prefixIdentifier(ctx *transpileContext, name string) string {

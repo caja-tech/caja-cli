@@ -41,6 +41,7 @@ type Analyzer struct {
 	memoBindingAllowed  bool
 	topLevelAwaitAsync  map[ast.Node]bool
 	resolvedCallArgs    map[*ast.CallExpression][]callArgSource
+	genericCalls        map[*ast.CallExpression]GenericCall
 	// typeDeclarations remembers where each named type was declared, giving
 	// go-to-definition on a type reference something to point at. Keyed by name
 	// rather than threaded through declareType because generic parameters and
@@ -104,6 +105,7 @@ func New(globalEnv *environment.Environment) *Analyzer {
 		streamStageTypes:       make(map[*ast.StreamPipeExpression]symbol.Symbol),
 		topLevelAwaitAsync:     make(map[ast.Node]bool),
 		resolvedCallArgs:       make(map[*ast.CallExpression][]callArgSource),
+		genericCalls:           make(map[*ast.CallExpression]GenericCall),
 		typeDeclarations:       make(map[string]typeDeclSite),
 		wildcardTypes:          make(map[string][]string),
 		importedTypes:          make(map[string]bool),
@@ -2286,6 +2288,17 @@ func (a *Analyzer) analyzeCallExpression(n *ast.CallExpression) symbol.Symbol {
 				a.reportError(n.Token, fmt.Sprintf("type error: argument %d expected %s, got %s", i+1, finalExpected.String(), argSymbol.String()))
 			}
 		}
+	}
+
+	if len(fnSymbol.TypeParameters) > 0 {
+		call := GenericCall{Function: fnSymbol}
+		for _, param := range fnSymbol.TypeParameters {
+			call.TypeArguments = append(call.TypeArguments, instantiate(symbol.NewGenericSymbol(param), fnSymbol, inferredTypes))
+		}
+		for _, param := range fnSymbol.ParamTypes() {
+			call.ParamTypes = append(call.ParamTypes, instantiate(param, fnSymbol, inferredTypes))
+		}
+		a.genericCalls[n] = call
 	}
 
 	if fnSymbol.ReturnType() != nil {
