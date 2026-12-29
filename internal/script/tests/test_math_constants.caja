@@ -1,3 +1,4 @@
+import "log"
 import "math"
 
-return math.PI
+log.info("result", math.PI)

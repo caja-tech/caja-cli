@@ -21,7 +21,7 @@ const entryName = "main"
 // maxDigits is how many significant digits a Number keeps.
 const maxDigits = 34
 
-// UnsupportedError reports a language feature this backend can't compile yet.
+// UnsupportedError reports a language feature that has no IL yet.
 type UnsupportedError struct {
 	Feature string
 	File    string
@@ -29,10 +29,10 @@ type UnsupportedError struct {
 }
 
 func (e *UnsupportedError) Error() string {
-	return fmt.Sprintf("not supported by the IL backend yet: %s (%s:%d)", e.Feature, e.File, e.Line)
+	return fmt.Sprintf("not supported yet: %s (%s:%d)", e.Feature, e.File, e.Line)
 }
 
-// SourceError reports a problem in the program that only this backend checks.
+// SourceError reports a problem in the program that only the generator checks.
 type SourceError struct {
 	Message string
 	File    string
@@ -1331,11 +1331,12 @@ func (g *generator) returnValue(value ast.Expression) {
 			return
 		}
 	}
-	register := g.evaluateAs(value, g.current.result, "")
-	if register == "" || g.current.function.Result == Nothing {
+	if g.current.function.Result == Nothing {
+		g.evaluate(value, "")
 		g.returnNothing()
 		return
 	}
+	register := g.evaluateAs(value, g.current.result, "")
 	g.emit("ret", Register(g.ensure(register, g.current.function.Result)))
 }
 
@@ -1386,7 +1387,7 @@ func (g *generator) evaluateAs(n ast.Expression, wanted symbol.Symbol, destinati
 	}
 	typ := g.typeFor(wanted)
 	if typ == Nothing {
-		return g.evaluate(n, destination)
+		g.unsupported("using the result of a function that returns nothing")
 	}
 	literal := n
 	if _, done := g.replaced[n]; done {
@@ -1636,6 +1637,9 @@ func (g *generator) mapping(n *ast.MapLiteral, key, value symbol.Symbol, destina
 }
 
 func (g *generator) structure(n *ast.StructLiteral, target func(Type) string) string {
+	if n.StructName == "Nothing" {
+		return "" // like a call of a function without a result
+	}
 	found, _ := g.symbolOf(n)
 	typ, _ := g.typeOf(n).(Named)
 	fields := make([]string, 0, len(n.Fields))

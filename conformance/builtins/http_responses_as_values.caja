@@ -1,0 +1,12 @@
+import "log"
+import "http"
+let show = fn(f: fn(String) -> http.Response) -> String { return http.toJSON(f("x")) }
+log.info("ok", show(http.ok))
+log.info("bad", show(http.badRequest))
+log.info("missing", show(http.notFound))
+log.info("error", show(http.serverError))
+let two = fn(f: fn(Number, String) -> http.Response) -> String { return http.toJSON(f(201, "x")) }
+log.info("text", two(http.text))
+log.info("json", two(http.json))
+let j = http.json
+log.info("json", http.toJSON(j(202, [1, 2])))

@@ -1,4 +1,5 @@
+import "log"
 import "struct_module" as sm
 
 let u = sm.User { name: "Alice", id: 10 }
-return u.id
+log.info("result", u.id)

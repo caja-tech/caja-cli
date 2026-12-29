@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -13,12 +12,11 @@ import (
 	"caja-cli/internal/file"
 	"caja-cli/internal/ilruntime"
 	"caja-cli/internal/ilruntime/runtimetest"
-	"caja-cli/internal/pipeline/compiler"
 	"caja-cli/internal/pipeline/il"
 )
 
 // TestWebAppTemplate builds the project that `caja init --type web-app` makes,
-// which uses all the UI packages, and compares the pages of both backends.
+// which uses all the UI packages.
 func TestWebAppTemplate(t *testing.T) {
 	t.Setenv(ilruntime.PathVariable, runtimetest.Build(t))
 
@@ -30,7 +28,7 @@ func TestWebAppTemplate(t *testing.T) {
 	program, analyzed := parse(t, filepath.Join(project, file.MAIN_FILE))
 
 	// The program writes to dist/ in the folder it starts in.
-	onIL, onGo := t.TempDir(), t.TempDir()
+	output := t.TempDir()
 	module, err := il.Generate(program, analyzed)
 	if err != nil {
 		t.Fatal(err)
@@ -40,39 +38,27 @@ func TestWebAppTemplate(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stderr bytes.Buffer
-	if err := ilruntime.Run(path, ilruntime.Options{Dir: onIL, Stderr: &stderr}); err != nil {
+	if err := ilruntime.Run(path, ilruntime.Options{Dir: output, Stderr: &stderr}); err != nil {
 		t.Fatalf("%v\n%s", err, &stderr)
 	}
 
-	goCode, err := compiler.Transpile(program, analyzed, compiler.TranspileOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	binary := filepath.Join(project, "main.exe")
-	if err := compiler.Compile(goCode, binary, compiler.CompileOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	command := exec.Command(binary)
-	command.Dir = onGo
-	if output, err := command.CombinedOutput(); err != nil {
-		t.Fatalf("%v\n%s", err, output)
-	}
-
-	got, want := readFolder(t, onIL), readFolder(t, onGo)
-	for _, name := range []string{"dist/index.html", "dist/style.css", "dist/sw.js"} {
-		if want[name] == "" {
-			t.Errorf("the template didn't write %s", name)
+	files := readFolder(t, output)
+	for name, texts := range map[string][]string{
+		"dist/index.html":           {"<!doctype html>", "href='style.css'", "href='about.html'", "</html>"},
+		"dist/about.html":           {"<!doctype html>", "</html>"},
+		"dist/style.css":            {"{", "}"},
+		"dist/sw.js":                {"index.html", "about.html", "style.css"},
+		"dist/manifest.webmanifest": {`"name":`, "icon-192.png"},
+	} {
+		for _, text := range texts {
+			if !strings.Contains(files[name], text) {
+				t.Errorf("%s doesn't have %q:\n%s", name, text, files[name])
+			}
 		}
+		delete(files, name)
 	}
-	for name, text := range want {
-		if got[name] != text {
-			t.Errorf("%s differs\n--- Caja runtime\n%s\n--- Go\n%s", name, got[name], text)
-		}
-	}
-	for name := range got {
-		if _, ok := want[name]; !ok {
-			t.Errorf("only the Caja runtime writes %s", name)
-		}
+	for name := range files {
+		t.Errorf("it also wrote %s", name)
 	}
 }
 

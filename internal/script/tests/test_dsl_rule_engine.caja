@@ -1,3 +1,4 @@
+import "log"
 import "array"
 
 # The DSL: builder functions returning immutable structs. A Rule pairs a
@@ -56,4 +57,4 @@ let score = fn(cond: Boolean) -> Number {
 	return 0
 }
 
-return score(r1 == "Bulk Discount") + score(r2 == "Standard")
+log.info("result", score(r1 == "Bulk Discount") + score(r2 == "Standard"))

@@ -3667,7 +3667,7 @@ func TestAsyncAwaitAnalyzer(t *testing.T) {
 			// Deliberately no `await p` barrier before `unwrap p` here: unwrap
 			// is safe to call directly on its own, without any preceding
 			// await. It carries its own synchronization — see
-			// transpileUnwrapExpression, which compiles it to `<-p.done`
+			// the runtime, which waits for the task
 			// before ever reading `p.val` — so there is no race condition to
 			// guard against. `await` is an independent, optional barrier for
 			// a different purpose (e.g. waiting on several tasks before
@@ -3760,7 +3760,7 @@ let x = 1 + unwrap p
 		// explicit let/const types, etc.) blind to the fact that a value was
 		// still an un-unwrapped async handle rather than its eventual value.
 		// That let code like `let p = async computeNum(); let x = p + 1`
-		// type-check as valid Number arithmetic, when the runtime/transpiled
+		// type-check as valid Number arithmetic, when the running
 		// value is actually a task handle — silently bypassing the
 		// synchronization unwrap/await exist to enforce. Fixed by giving
 		// AsyncSymbol its own distinct Type() (environment.ASYNC_OBJ); these
@@ -4229,7 +4229,7 @@ let wait = seconds(2)
 // 'memo'-modified function literal: no generics, must return a value, no
 // function-typed parameters, and 'memo' must be the direct value of a
 // let/const binding. Array/map/struct/nullable-struct parameters are
-// accepted, since the transpiler keys those via a content hash.
+// accepted, since the runtime compares those by content.
 func TestSemanticAnalysisMemoModifier(t *testing.T) {
 	tests := []testScenario{
 		{

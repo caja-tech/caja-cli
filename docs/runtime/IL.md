@@ -489,9 +489,9 @@ The text form used by `text` and `log.*`:
 
 ## 13. Differences from the Go backend
 
-Each difference below was checked by running the current backend, except the ones marked "from the code". They need a changelog entry when IL becomes the default.
+Until the runtime existed, `caja` turned programs into Go. That backend is gone. This is what programs written for it can notice. Each difference was checked by running both, except the ones marked "from the code".
 
-| Case | Go backend today | IL |
+| Case | Go backend | IL |
 |---|---|---|
 | `a + b` with `0.1` and `0.2` in variables | `0.30000000000000004` | `0.3` |
 | `log.info` of `1000000` | `1e+06` | `1000000` |
@@ -537,7 +537,7 @@ Each difference below was checked by running the current backend, except the one
 
 ### Decisions
 
-- **D1. Missing map keys (decided: trap).** On the Go backend, `m["zzz"]` on `map[String]Number` returns `0`. In an oracle that can hide a mistake as a plausible answer, so the IL traps. Programs that rely on the default must check with `map.containsKey` first, or give a fallback with `cast.to`.
+- **D1. Missing map keys (decided: trap).** On the Go backend, `m["zzz"]` on `map[String]Number` returned `0`. In an oracle that could hide a mistake as a plausible answer, so the IL traps. Programs that rely on the default must check with `map.containsKey` first, or give a fallback with `cast.to`.
 - **D2. Date patterns (decided: letters).** `time.format` and `time.parse` use `YYYY-MM-DD` patterns (section 9) instead of Go's reference date (`2006-01-02`), which reads like a real date to anyone who doesn't know Go. Existing calls must be updated.
 
 ## 14. What the verifier checks

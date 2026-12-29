@@ -1,3 +1,4 @@
+import "log"
 import "@caja/nestedimport" as pkg
 
-return pkg.get_value()
+log.info("result", pkg.get_value())

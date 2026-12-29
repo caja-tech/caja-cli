@@ -93,41 +93,6 @@ func substituteTypes(target symbol.Symbol, inferred map[string]symbol.Symbol) sy
 	return substituteTypesWithVisited(target, inferred, make(map[symbol.Symbol]symbol.Symbol))
 }
 
-// GenericCall holds the types that a call gives to a generic function.
-type GenericCall struct {
-	Function      *symbol.FunctionSymbol // as it is declared
-	TypeArguments []symbol.Symbol
-	ParamTypes    []symbol.Symbol // with the type arguments in them
-}
-
-// GetGenericCall returns the types of a call to a generic function, or of the
-// name of one with its type arguments.
-func (a *Analyzer) GetGenericCall(expr ast.Expression) (GenericCall, bool) {
-	types, ok := a.genericCalls[expr]
-	return types, ok
-}
-
-func newGenericCall(function *symbol.FunctionSymbol, inferred map[string]symbol.Symbol) GenericCall {
-	call := GenericCall{Function: function}
-	for _, param := range function.TypeParameters {
-		call.TypeArguments = append(call.TypeArguments, instantiate(symbol.NewGenericSymbol(param), function, inferred))
-	}
-	for _, param := range function.ParamTypes() {
-		call.ParamTypes = append(call.ParamTypes, instantiate(param, function, inferred))
-	}
-	return call
-}
-
-// InferGenericCall returns the types that make a generic function one of the
-// type wanted, or false if that type doesn't tell them all.
-func InferGenericCall(function, wanted *symbol.FunctionSymbol) (GenericCall, bool) {
-	inferred := make(map[string]symbol.Symbol)
-	if err := inferTypes(function, wanted, inferred); err != nil || len(inferred) < len(function.TypeParameters) {
-		return GenericCall{}, false
-	}
-	return newGenericCall(function, inferred), true
-}
-
 // resolveTypeArguments returns the types written for the type parameters of
 // function, which must be as many.
 func (a *Analyzer) resolveTypeArguments(token lexer.Token, function *symbol.FunctionSymbol, names []string) map[string]symbol.Symbol {
@@ -161,7 +126,6 @@ func (a *Analyzer) analyzeGenericIdentifier(n *ast.GenericIdentifier) symbol.Sym
 		return symbol.AnySymbol()
 	}
 	types := a.resolveTypeArguments(n.Token, function, n.TypeArguments)
-	a.genericCalls[n] = newGenericCall(function, types)
 	return substituteTypes(function, types)
 }
 

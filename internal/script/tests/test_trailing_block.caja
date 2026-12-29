@@ -1,3 +1,4 @@
+import "log"
 type Transition struct {
 	label String
 	count Number
@@ -21,4 +22,4 @@ let s = state("Pending") {
 	transition("cancel")
 }
 
-return s.transitions[0].count + s.transitions[1].count
+log.info("result", s.transitions[0].count + s.transitions[1].count)

@@ -16,24 +16,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func addBackendFlag(cmd *cobra.Command) {
-	cmd.Flags().String("backend", "il", "How to compile the script: il, or go for the old backend, which the next release removes")
-}
-
-func usesILBackend(cmd *cobra.Command) (bool, error) {
-	backend, err := cmd.Flags().GetString("backend")
-	if err != nil {
-		return false, fmt.Errorf("failed to retrieve 'backend' flag: %w", err)
-	}
-	switch backend {
-	case "go":
-		return false, nil
-	case "il":
-		return true, nil
-	}
-	return false, fmt.Errorf("unknown backend '%s': expected il or go", backend)
-}
-
 // generateIL compiles a .caja script to IL.
 func generateIL(filePath string) ([]byte, error) {
 	if ext := filepath.Ext(filePath); ext != file.EXTENSION {
@@ -79,23 +61,20 @@ func runIL(filePath string, options ilruntime.Options) error {
 	return runProgram(filePath, program, options)
 }
 
-// buildWebAppOnIL generates a web app's files with the Caja runtime.
-func buildWebAppOnIL(filePath, projectDir string) error {
+// buildWebApp generates a web app's files with the Caja runtime.
+func buildWebApp(filePath, projectDir string) error {
 	if err := runIL(filePath, ilruntime.Options{Dir: projectDir}); err != nil {
 		return err
 	}
 	return copyWebAppAssets(projectDir)
 }
 
-// buildOnIL makes an executable for a script, out of the Caja runtime and the
+// build makes an executable for a script, out of the Caja runtime and the
 // script's IL. A web app has none: its files are the result.
-func buildOnIL(cmd *cobra.Command, filePath string, manifest *project.Manifest) error {
+func build(cmd *cobra.Command, filePath string, manifest *project.Manifest) error {
 	targetOS, _ := cmd.Flags().GetString("os")
 	targetArch, _ := cmd.Flags().GetString("arch")
 	emitIL, _ := cmd.Flags().GetBool("emit-il")
-	if cmd.Flags().Changed("emit-go") {
-		return fmt.Errorf("--emit-go needs --backend go; --emit-il writes the IL")
-	}
 	isWebApp := manifest != nil && manifest.Type == project.TypeWebApp
 	if isWebApp && (targetOS != "" || targetArch != "") {
 		return fmt.Errorf("--os and --arch don't apply to a web app: its files are the same for every system")
@@ -123,7 +102,7 @@ func buildOnIL(cmd *cobra.Command, filePath string, manifest *project.Manifest) 
 		return nil
 	}
 
-	output, targetOS, targetArch, _, err := resolveOutputBin(filePath, targetOS, targetArch, runtime.GOOS, runtime.GOARCH)
+	output, targetOS, targetArch, err := resolveOutputBin(filePath, targetOS, targetArch, runtime.GOOS, runtime.GOARCH)
 	if err != nil {
 		return err
 	}

@@ -1,13 +1,13 @@
 # Caja runtime: implementation plan
 
-The goal is to replace the Go backend with [Caja IL](IL.md) and a Rust runtime, without ever leaving `develop` in a broken state.
+The goal was to replace the Go backend with [Caja IL](IL.md) and a Rust runtime, without ever leaving `develop` in a broken state. All phases are done, except for trying the runtime on Linux, Windows and Intel Macs (phase 7).
 
 ## Rules that keep this under control
 
-1. **The Go backend stays the default until phase 7.** Until then the IL backend is opt-in. Since phase 7 it is the default, and `--backend go` selects the old one.
+1. **The Go backend stayed the default until phase 7.** Phase 8 removed it.
 2. **All phases are built on `feature/caja-runtime`, one at a time.** Each phase ends with its own commit, and the next one starts only when it is done. The branch is merged into `develop` when we decide to, not after every phase.
 3. **A phase is done when its "Done when" list passes**, not when the code is written. The project has no CI yet, so that means running `go test ./...` and, in `runtime/`, `cargo test` and `cargo clippy --all-targets`.
-4. **Unsupported features fail clearly.** The IL generator says `not supported by the IL backend yet: time.now (file:line)`. It never emits wrong IL.
+4. **Unsupported features fail clearly.** The IL generator says `not supported yet: time.now (file:line)`. It never emits wrong IL.
 5. **The spec changes first.** If the code needs to differ from `IL.md`, update `IL.md` in the same commit.
 
 ## Layout
@@ -116,7 +116,7 @@ In three parts, each with its own commit:
 - `caja build` makes one executable from the runtime plus the program's IL. `--emit-il` also writes the `.cajail` file. A web app gets no executable: its files are the result.
 - Cross-compiling picks a prebuilt runtime for the target, from the npm package of the same version. It checks the package's checksum, and keeps the runtime in `~/.caja/runtime`.
 - npm platform packages ship `caja` and `caja-rt` together. The release workflow builds the runtime on each system, and runs a built program there before it publishes anything.
-- Make IL the default. The Go backend stays available as `--backend go` for one release.
+- Make IL the default. The Go backend stays available as `--backend go` for one release. (Phase 8 came before that release, so no release has the option.)
 
 **Tried:** macOS on Apple silicon, where built programs run, pass `codesign --verify --strict`, and can be signed again.
 
@@ -126,9 +126,10 @@ Main risk: macOS on Apple silicon requires signed executables, and adding data t
 
 **Done when** a built program runs on clean macOS, Linux and Windows machines with no Go, Rust or Caja installed, and the changelog lists the differences.
 
-## Phase 8: Clean-up
+## Phase 8: Clean-up (done)
 
 - Remove the Go transpiler, `internal/toolchain`, `--backend` and `--emit-go`.
+- Run the tests of the Go backend on the runtime. They are in `conformance/` now, with its samples.
 - Update every `CLAUDE.md` that describes the Go backend.
 
 **Done when** nothing in the repository downloads or runs a Go toolchain on the user's machine.

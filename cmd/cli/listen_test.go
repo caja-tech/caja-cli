@@ -79,8 +79,8 @@ func TestListenCmd_FileNotFound(t *testing.T) {
 // in the cwd, `caja listen` should find main.caja on its own rather than
 // requiring an explicit --file, matching build/run/serve's auto-discovery.
 // Only the resolution step is exercised here (via an out-of-range port,
-// which fails fast before ever transpiling or binding a socket) — actually
-// starting the server is covered by the http module's own compiler tests.
+// which fails fast before ever running or binding a socket) — actually
+// starting the server is covered by conformance/samples_http_test.go.
 func TestListenCmd_UsesManifestFileWhenNoFileFlag(t *testing.T) {
 	dir := t.TempDir()
 	source := "import \"http\" as http\nhttp.listen(http.newRouter(), 8080)\n"

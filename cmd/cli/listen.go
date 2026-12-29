@@ -3,12 +3,8 @@ package main
 import (
 	"caja-cli/internal/file"
 	"caja-cli/internal/ilruntime"
-	"caja-cli/internal/pipeline/compiler"
 	"caja-cli/internal/project"
-	"caja-cli/internal/script"
 	"fmt"
-	"go/format"
-	"os"
 	"path/filepath"
 
 	"github.com/spf13/cobra"
@@ -20,15 +16,10 @@ import (
 // something this command works around.
 const standardHTTPPort = 80
 
-// NewListenCmd creates and returns the 'listen' command: runs a .caja script
-// (via the same transpile-and-`go run` path as `caja run`) as a persistent
-// HTTP server, letting the invocation itself choose the bind port instead of
-// whatever numeric literal the script passed to http.listen(...). The chosen
-// port is threaded through as the CAJA_HTTP_PORT environment variable, which
-// caja_http_listen (compiler/builtins.go) checks and prefers over its own
-// port argument when set — so the deployment/run environment controls the
-// actual bind port, the same way PORT env vars commonly do in other
-// ecosystems, without needing any new Caja-language syntax.
+// NewListenCmd creates and returns the 'listen' command: it runs a script as an
+// HTTP server, on a port that whoever runs it chooses. The runtime gets that
+// port in CAJA_HTTP_PORT, and prefers it over the one that the script passes to
+// http.listen.
 func NewListenCmd() (*cobra.Command, error) {
 	cmd := &cobra.Command{
 		Use:   "listen",
@@ -63,47 +54,13 @@ func NewListenCmd() (*cobra.Command, error) {
 				return fmt.Errorf("invalid port %d: must be between 1 and 65535", port)
 			}
 
-			if useIL, err := usesILBackend(cmd); err != nil {
-				return err
-			} else if useIL {
-				fmt.Printf("Listening on port %d...\n", port)
-				return runIL(filePath, ilruntime.Options{Port: port})
-			}
-
-			sourceCode, err := os.ReadFile(filePath)
-			if err != nil {
-				return fmt.Errorf("failed to read file '%s': %w", filePath, err)
-			}
-
-			baseDir := filepath.Dir(filePath)
-
-			program, _, a, err := script.ParseWithDir(string(sourceCode), baseDir, filePath)
-			if err != nil {
-				return err
-			}
-
-			goCode, err := compiler.Transpile(program, a, compiler.TranspileOptions{})
-			if err != nil {
-				return fmt.Errorf("transpilation failed: %w", err)
-			}
-
-			formattedCode, err := format.Source([]byte(goCode))
-			if err != nil {
-				// Fall back to unformatted code if formatting fails
-				formattedCode = []byte(goCode)
-			}
-			goCode = string(formattedCode)
-
 			fmt.Printf("Listening on port %d...\n", port)
-
-			extraEnv := []string{fmt.Sprintf("CAJA_HTTP_PORT=%d", port)}
-			return compiler.Run(goCode, extraEnv, os.Stdin, os.Stdout, os.Stderr)
+			return runIL(filePath, ilruntime.Options{Port: port})
 		},
 	}
 
 	cmd.Flags().StringP("file", "f", "", "File path of the http server script to run")
 	cmd.Flags().IntP("port", "p", standardHTTPPort, "Port for the server to listen on")
-	addBackendFlag(cmd)
 
 	return cmd, nil
 }

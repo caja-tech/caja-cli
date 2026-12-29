@@ -168,9 +168,8 @@ func (a *Analyzer) declareImport(name string, sym symbol.Symbol, isConstant bool
 
 // declareWildcardImport registers a name brought in by `import * from mod`.
 // It writes the same entry declareImport does — IsImport plus FilePath are
-// what make codegen work, since the transpiler derives the emitted Go name as
-// sanitizeIdentifier(FilePath) + "_" + name — and additionally tags the entry
-// with the module it came from, so a second wildcard offering the same name
+// what tell the IL generator which module the name belongs to — and
+// additionally tags the entry with the module it came from, so a second wildcard offering the same name
 // can be detected as ambiguous.
 //
 // filePath must be the import specifier (modPath), matching what the
@@ -215,12 +214,6 @@ func (a *Analyzer) markWildcardAmbiguous(name, moduleName string) {
 		a.scopes[i][name] = entry
 		return
 	}
-}
-
-// GetGlobalType retrieves a type from the global type registry, which may be
-// the definition of a generic one
-func (a *Analyzer) GetGlobalType(name string) (symbol.Symbol, bool) {
-	return a.findTypeSymbolInTypesRaw(name)
 }
 
 // markVarMoved marks a variable as moved in its declaration scope.

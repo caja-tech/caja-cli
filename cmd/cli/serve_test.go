@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"caja-cli/internal/ilruntime"
+	"caja-cli/internal/ilruntime/runtimetest"
 	"caja-cli/internal/project"
 	"io"
 	"net"
@@ -33,10 +35,7 @@ func TestServeCmd_MissingFile(t *testing.T) {
 // directory over HTTP — mirroring TestServeCmd_ServesBuiltBrowserPage's
 // approach of fetching over a real, pre-reserved port.
 func TestServeCmd_ServesStaticPageDist(t *testing.T) {
-	onEachBackend(t, testServeCmd_ServesStaticPageDist)
-}
-
-func testServeCmd_ServesStaticPageDist(t *testing.T, backend string) {
+	t.Setenv(ilruntime.PathVariable, runtimetest.Build(t))
 	dir := t.TempDir()
 	source := "import doc\ndoc.write(\"dist/index.html\", \"hello from static-page\")\n"
 	if err := os.WriteFile(filepath.Join(dir, "main.caja"), []byte(source), 0644); err != nil {
@@ -57,7 +56,7 @@ func testServeCmd_ServesStaticPageDist(t *testing.T, backend string) {
 	port := ln.Addr().(*net.TCPAddr).Port
 
 	filePath := filepath.Join(dir, "main.caja")
-	server, url, err := buildWebAppServer(filePath, port, backend == "il")
+	server, url, err := buildWebAppServer(filePath, port)
 	if err != nil {
 		t.Fatalf("buildWebAppServer failed: %v", err)
 	}

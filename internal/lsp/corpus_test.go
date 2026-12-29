@@ -19,8 +19,8 @@ import (
 // against. They are the cheapest broad coverage available: every construct the compiler
 // supports is already written down, in files that are kept working by other suites.
 const (
-	compilerSamplesDir = "../pipeline/compiler/samples"
-	scriptFixturesDir  = "../script/tests"
+	samplesDir        = "../../conformance/samples"
+	scriptFixturesDir = "../script/tests"
 )
 
 type corpusFile struct {
@@ -31,15 +31,15 @@ type corpusFile struct {
 
 func (c corpusFile) uri() lsp.DocumentURI { return lsp.DocumentURI("file://" + c.path) }
 
-// compilerSampleEntries returns the entry script of each compiler sample directory.
+// sampleEntries returns the entry script of each sample directory.
 // Layout is <samples>/<name>/<name>.caja, with any sibling .caja files being modules
 // that the entry imports — opening the entry exercises those through the import path.
-func compilerSampleEntries(t *testing.T) []corpusFile {
+func sampleEntries(t *testing.T) []corpusFile {
 	t.Helper()
 
-	dirs, err := os.ReadDir(compilerSamplesDir)
+	dirs, err := os.ReadDir(samplesDir)
 	if err != nil {
-		t.Fatalf("reading %s: %v", compilerSamplesDir, err)
+		t.Fatalf("reading %s: %v", samplesDir, err)
 	}
 
 	var files []corpusFile
@@ -47,7 +47,7 @@ func compilerSampleEntries(t *testing.T) []corpusFile {
 		if !dir.IsDir() {
 			continue
 		}
-		entry := filepath.Join(compilerSamplesDir, dir.Name(), dir.Name()+".caja")
+		entry := filepath.Join(samplesDir, dir.Name(), dir.Name()+".caja")
 		if _, err := os.Stat(entry); err != nil {
 			continue // a sample whose entry is named differently; not our concern here
 		}
@@ -55,7 +55,7 @@ func compilerSampleEntries(t *testing.T) []corpusFile {
 	}
 
 	if len(files) == 0 {
-		t.Fatalf("no sample entries found under %s", compilerSamplesDir)
+		t.Fatalf("no sample entries found under %s", samplesDir)
 	}
 	return files
 }
@@ -119,14 +119,14 @@ func openCorpusFile(t *testing.T, s *servertest.Harness, f corpusFile) []lsp.Dia
 	return diags
 }
 
-// TestCompilerSamplesProduceNoDiagnostics turns the compiler's sample corpus into a
+// TestSamplesProduceNoDiagnostics turns the sample corpus into a
 // consistency check between the two analysis entry points. Every one of these programs
 // compiles, so the language server — which re-implements the parse-then-analyze sequence
 // rather than calling internal/script — must agree that they are clean. A failure here
 // means the two pipelines have drifted, which is exactly the risk internal/lsp/CLAUDE.md
 // warns about.
-func TestCompilerSamplesProduceNoDiagnostics(t *testing.T) {
-	for _, f := range compilerSampleEntries(t) {
+func TestSamplesProduceNoDiagnostics(t *testing.T) {
+	for _, f := range sampleEntries(t) {
 		t.Run(f.name, func(t *testing.T) {
 			h := NewCajaHandler()
 			s := servertest.New(t, h)
@@ -212,7 +212,7 @@ func TestCorpusPositionSweep(t *testing.T) {
 	// Both corpora are swept. The script fixtures matter most here: they deliberately
 	// include malformed and semantically invalid programs, which is exactly the shape of
 	// buffer the server sees mid-keystroke.
-	files := append(compilerSampleEntries(t), scriptFixtures(t)...)
+	files := append(sampleEntries(t), scriptFixtures(t)...)
 	if testing.Short() {
 		files = files[:min(8, len(files))]
 	}

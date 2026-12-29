@@ -43,7 +43,6 @@ type Analyzer struct {
 	memoBindingAllowed  bool
 	topLevelAwaitAsync  map[ast.Node]bool
 	resolvedCallArgs    map[*ast.CallExpression][]callArgSource
-	genericCalls        map[ast.Expression]GenericCall
 	// typeDeclarations remembers where each named type was declared, giving
 	// go-to-definition on a type reference something to point at. Keyed by name
 	// rather than threaded through declareType because generic parameters and
@@ -108,7 +107,6 @@ func New(globalEnv *environment.Environment) *Analyzer {
 		streamStageTypes:       make(map[*ast.StreamPipeExpression]symbol.Symbol),
 		topLevelAwaitAsync:     make(map[ast.Node]bool),
 		resolvedCallArgs:       make(map[*ast.CallExpression][]callArgSource),
-		genericCalls:           make(map[ast.Expression]GenericCall),
 		typeDeclarations:       make(map[string]typeDeclSite),
 		wildcardTypes:          make(map[string][]string),
 		importedTypes:          make(map[string]bool),
@@ -197,8 +195,7 @@ func (a *Analyzer) GetSymbol(node ast.Node) (symbol.Symbol, bool) {
 // |>>/?>> stage), as computed by analyzeStreamPipeExpression. Unlike
 // GetSymbol on the same node (which, for the outermost stage, reflects the
 // whole expression's array type), this always returns the unwrapped element
-// type at that stage boundary — used by the transpiler to type the Go
-// channel at each point in the generated pipeline.
+// type at that stage boundary.
 func (a *Analyzer) GetStreamStageType(node *ast.StreamPipeExpression) (symbol.Symbol, bool) {
 	sym, ok := a.streamStageTypes[node]
 	return sym, ok
@@ -220,21 +217,17 @@ func (a *Analyzer) AmbiguousWildcardModules(name string) ([]string, bool) {
 // GetResolvedCallArguments retrieves the positionally-resolved argument list
 // for a CallExpression that used named arguments (analyzeCallExpression
 // resolves name: value pairs against the callee's declared parameter order
-// and stores the result here only on full success) -- the compiler consumes
-// this instead of the AST's own Arguments/NamedArguments when emitting Go's
-// positional call syntax.
+// and stores the result here only on full success) -- the IL generator
+// uses this instead of the AST's own Arguments/NamedArguments, because calls
+// in IL are positional.
 func (a *Analyzer) GetResolvedCallArguments(n *ast.CallExpression) ([]ast.Expression, bool) {
 	plan, ok := a.resolvedCallArgs[n]
 	if !ok {
 		return nil, false
 	}
 
-	// Rebuilt from the LIVE AST on every call rather than cached as
-	// expressions, because the pipeline transpilers (stream, safe and join)
-	// inject their per-item variable by swapping Call.Arguments[0] in place
-	// and restoring it afterwards. A snapshot taken during analysis would
-	// still hold the pre-substitution expression and silently drop that
-	// variable from the emitted call.
+	// Read from the AST on every call rather than cached as expressions, so
+	// that a pipe can swap Call.Arguments[0] in place and restore it.
 	args := make([]ast.Expression, len(plan))
 	for slot, src := range plan {
 		switch {
@@ -627,8 +620,8 @@ func (a *Analyzer) analyzeArrayLiteral(n *ast.ArrayLiteral) symbol.Symbol {
 // cannot capture global/module variable") and move-semantics tracking apply
 // to a read inside "${...}" with no special-casing needed here. An embedded
 // expression may resolve to any type (unlike a plain "+" concatenation,
-// which requires both sides to already be String) — the compiler
-// auto-stringifies non-String segments via caja_format_value, matching
+// which requires both sides to already be String) — the program
+// turns the other segments into text when it runs, matching
 // Kotlin's own automatic toString() behavior. Always resolves to STRING_OBJ,
 // same as a plain StringLiteral.
 func (a *Analyzer) analyzeInterpolatedStringLiteral(n *ast.InterpolatedStringLiteral) symbol.Symbol {
@@ -811,11 +804,9 @@ func (a *Analyzer) analyzeFunctionLiteral(n *ast.FunctionLiteral) symbol.Symbol 
 
 // validateMemoFunction enforces the semantic rules for a 'memo'-modified
 // function literal: it must not be generic, must return a value, every
-// parameter must be usable as a cache key (function-typed parameters are
-// rejected — fmt formats a func value as its address, which the transpiler's
-// hashed-key fallback can't use meaningfully; nullable struct parameters are
-// fine, since Go's fmt dereferences struct pointers by content), and 'memo'
-// must appear directly as the value of a let/const binding.
+// parameter must be usable as a cache key (a function-typed one isn't: two
+// functions that do the same are still different values), and 'memo' must
+// appear directly as the value of a let/const binding.
 func (a *Analyzer) validateMemoFunction(n *ast.FunctionLiteral, boundAsLetOrConst bool, paramNames []string, paramTypes []symbol.Symbol, returnType symbol.Symbol) {
 	if !boundAsLetOrConst {
 		a.reportError(n.Token, "semantic error: 'memo' is currently only supported directly on a let/const binding, e.g. let name = memo fn(...) {...}")
@@ -944,9 +935,7 @@ func (a *Analyzer) checkNameAvailable(tok lexer.Token, name string) bool {
 }
 
 // isReactiveCallExpression reports whether expr is a call with at least one
-// `react`-marked argument — mirrors the compiler's reactiveCallInfo (which
-// additionally needs the matched dependency identifiers for codegen; the
-// analyzer only needs the yes/no answer, to require the enclosing `let` be
+// `react`-marked argument — used to require the enclosing `let` be
 // declared `active`).
 func isReactiveCallExpression(expr ast.Expression) bool {
 	callExpr, ok := expr.(*ast.CallExpression)
@@ -1228,7 +1217,7 @@ func (a *Analyzer) analyzeImportStatement(n *ast.ImportStatement) symbol.Symbol 
 			return symbol.AnySymbol()
 		}
 
-		// Cache the parsed AST for the evaluator to reuse
+		// Cache the parsed AST for the IL generator to reuse
 		if a.globalEnv != nil {
 			a.globalEnv.ModuleASTs[modID] = modProgram
 			if a.globalEnv.ModuleFilePaths == nil {
@@ -1397,8 +1386,7 @@ func (a *Analyzer) bindNamedImport(named *ast.Identifier, modSym *symbol.ModuleS
 
 // recordImportedNodeOrigin points the named-import node at where the member
 // it names was actually defined, for go-to-definition (nodeDefinitions) and
-// for the transpiler's cross-module identifier prefixing
-// (nodeImportedFiles). Called for both the value and the type binding of a
+// for the IL generator, which has to find the module (nodeImportedFiles). Called for both the value and the type binding of a
 // name, since an enum is bound as both.
 func (a *Analyzer) recordImportedNodeOrigin(named *ast.Identifier, modSym *symbol.ModuleSymbol) {
 	if defTok, ok := modSym.Definitions[named.Value]; ok {
@@ -1557,8 +1545,8 @@ func (a *Analyzer) analyzeAssignStatement(n *ast.AssignStatement) symbol.Symbol 
 	} else if entry.IsConstant {
 		a.reportError(n.Token, fmt.Sprintf("semantic error: cannot assign to constant variable '%s'", n.Name.Value))
 	} else {
-		// Recorded so the compiler can tell an active target apart from a
-		// plain one (transpileStatement's *ast.AssignStatement case) — this
+		// Recorded so the IL generator can tell an active target apart from
+		// a plain one — this
 		// bypasses a.analyze(n.Name), which would otherwise also run
 		// analyzeIdentifier's purity/moved-variable checks against a write
 		// target, not a read.
@@ -1921,23 +1909,16 @@ func (a *Analyzer) analyzeIdentifier(n *ast.Identifier) symbol.Symbol {
 		}
 		a.nodeDefinitions[n] = entry.DefinitionToken
 		if entry.IsImport && entry.FilePath != "" {
-			// Both maps need this use-site node, for two different transpiler
-			// consumers: GetImportedModule (nodeImportedFiles) drives builtin
-			// dispatch for a bare named-imported builtin call like `max(...)`;
-			// GetDefinition (nodeDefinitionFiles) drives the generic
-			// cross-module identifier prefixing (sanitizeIdentifier(file)+"_"+
-			// name) a named import from a CUSTOM module needs, since that
-			// path isn't a builtin and never goes through GetImportedModule's
-			// dispatch branch.
+			// Both maps need this use-site node: GetImportedModule
+			// (nodeImportedFiles) says which built-in a bare call like
+			// `max(...)` means, and GetDefinition (nodeDefinitionFiles) where
+			// a name from a CUSTOM module is declared.
 			//
 			// nodeDefinitionFiles specifically is skipped for a builtin
 			// module: entry.FilePath there is a synthetic module name
 			// ("math"), not a real file on disk, and GetDefinition is also
 			// what the LSP's go-to-definition uses to build a URI — pointing
-			// it at a nonexistent "math.caja" would be wrong. The compiler
-			// never needs this for builtins anyway, since its own Identifier
-			// case checks GetImportedModule/builtinModules first and only
-			// falls through to GetDefinition for a non-builtin import.
+			// it at a nonexistent "math.caja" would be wrong.
 			if _, _, isBuiltin := symbol.GetStandardModule(entry.FilePath); !isBuiltin {
 				if a.nodeDefinitionFiles == nil {
 					a.nodeDefinitionFiles = make(map[ast.Node]string)
@@ -2338,10 +2319,6 @@ func (a *Analyzer) analyzeCallExpression(n *ast.CallExpression) symbol.Symbol {
 		}
 	}
 
-	if len(fnSymbol.TypeParameters) > 0 {
-		a.genericCalls[n] = newGenericCall(fnSymbol, inferredTypes)
-	}
-
 	if fnSymbol.ReturnType() != nil {
 		return instantiate(fnSymbol.ReturnType(), fnSymbol, inferredTypes)
 	}
@@ -2393,8 +2370,7 @@ func (a *Analyzer) typeEmptyLiteral(expr ast.Expression, wanted symbol.Symbol) s
 // callArgSource records where one parameter slot's argument expression lives
 // in the call's AST: either an index into Arguments (positional) or into
 // NamedArguments. Storing indices rather than the expressions themselves is
-// what lets GetResolvedCallArguments read through to the live AST, which the
-// pipeline transpilers mutate in place.
+// what lets GetResolvedCallArguments read through to the live AST.
 type callArgSource struct {
 	positionalIndex int // -1 when this slot came from a named argument
 	namedIndex      int // -1 when this slot came from a positional argument
@@ -2943,8 +2919,7 @@ func (a *Analyzer) analyzeJoinStage(stage *ast.StreamPipeExpression) symbol.Symb
 	placeholders := make([]*ast.Identifier, n)
 	for i, joinCall := range stage.Join.Calls {
 		// Analyzed via a.analyze (not a.analyzeCallExpression directly) so the
-		// result is cached in nodeSymbols/GetSymbol for the transpiler to
-		// retrieve later when typing each join call's temp variable.
+		// result is cached in nodeSymbols, where GetSymbol finds it.
 		resultSym := a.analyze(joinCall)
 		ph := &ast.Identifier{Value: fmt.Sprintf("_join%d", i)}
 		a.unwrappedPipeArgs[ph] = resultSym

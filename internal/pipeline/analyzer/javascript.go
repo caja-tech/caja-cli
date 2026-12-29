@@ -17,15 +17,12 @@ import (
 // compiler: the analyzer is the one stage every entry point runs — `caja
 // run`, `caja build`, and the LSP's per-keystroke re-analysis — so a
 // malformed script is reported identically by all three, positioned at the
-// call site, alongside every other semantic error. Putting it in the
-// transpiler would have made `caja run` and the editor blind to it.
+// call site, alongside every other semantic error. Putting it in
+// the IL generator would have made the editor blind to it.
 //
-// Why it cannot live in the generated program instead: `caja build` compiles
-// its output as a stdlib-only Go module (compiler.Compile does `go mod init
-// caja_build` with CGO_ENABLED=0 and no dependency resolution at all), so
-// emitted code has no way to import a parser. Validation therefore has to
-// happen while the caja binary itself is still running, which is also why
-// js.raw only accepts a string literal — see analyzeJsRawFunction.
+// Why it cannot live in the running program instead: the runtime has no
+// JavaScript parser, and a mistake should be known before anything runs. That
+// is also why js.raw only accepts a string literal — see analyzeJsRawFunction.
 
 // scriptEndTag is rejected outright in a script payload. Inside an HTML
 // raw-text element the parser ends the element at the first "</script"

@@ -242,8 +242,7 @@ impl Concurrency {
 impl Shared {
     fn ask(&self, key: &str, number: u64, events: Sender<Event>) {
         let (most, window) = (self.most, self.window);
-        // Limiters with other numbers have counts of their own. The Go backend
-        // uses the same names.
+        // Limiters with other numbers have counts of their own.
         let name = format!("caja:ratelimit:{most}:{window}:{key}");
         self.redis.count(name, window, move |count| {
             // A server that can't reach Redis still works, without a limit.

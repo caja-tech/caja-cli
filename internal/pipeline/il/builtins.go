@@ -189,7 +189,7 @@ var mathConstants = map[string]Operand{
 
 // responseStatus holds the helpers that only choose a status.
 var responseStatus = map[string]Operand{
-	"ok": "200", "badRequest": "400", "notFound": "404", "serverError": "500",
+	"http.ok": "200", "http.badRequest": "400", "http.notFound": "404", "http.serverError": "500",
 }
 
 // builtin compiles a call of a built-in.
@@ -201,8 +201,8 @@ func (g *generator) builtin(module, function string, given []ast.Expression, tar
 		return g.evaluate(given[0], target(String))
 	case name == "cast.to":
 		return g.cast(given[0], given[1], target)
-	case name == "http.text" || name == "http.json" || module == "http" && responseStatus[function] != "":
-		return g.response(function, given, target)
+	case isResponse(name):
+		return g.response(name, g.responseArguments(name, given), target)
 	case name == "string.format":
 		if format, ok := given[0].(*ast.StringLiteral); ok && !isValidFormat(format.Value) {
 			g.fail("invalid format '%s': it needs exactly one of %%s, %%v, %%d, %%f and %%t", format.Value)
@@ -415,27 +415,60 @@ func (g *generator) members(name Named) []Named {
 	return []Named{name}
 }
 
-// response compiles the helpers that make an http.Response.
-func (g *generator) response(function string, given []ast.Expression, target func(Type) string) string {
-	var status string
-	if code, ok := responseStatus[function]; ok {
+// isResponse tells whether a built-in makes an http.Response.
+func isResponse(name string) bool {
+	return name == "http.text" || name == "http.json" || responseStatus[name] != ""
+}
+
+// responseArguments evaluates what such a built-in gets.
+func (g *generator) responseArguments(name string, given []ast.Expression) []string {
+	arguments := make([]string, len(given))
+	for i, argument := range given {
+		switch {
+		case i < len(given)-1:
+			arguments[i] = g.operand(argument, Number)
+		case name == "http.json":
+			arguments[i] = g.value(argument)
+		default:
+			arguments[i] = g.operand(argument, String)
+		}
+	}
+	return arguments
+}
+
+// responseFunction makes a function that does what such a built-in does, for a
+// program that uses it as a value.
+func (g *generator) responseFunction(name string) *Function {
+	function := g.addHelper(name, g.httpStruct("Response"))
+	var arguments []string
+	if responseStatus[name] == "" {
+		arguments = append(arguments, g.parameter("status", Number))
+	}
+	body := Type(String)
+	if name == "http.json" {
+		body = Any
+	}
+	arguments = append(arguments, g.parameter("body", body))
+	g.emit("ret", Register(g.response(name, arguments, g.temporary)))
+	g.leave()
+	return function
+}
+
+// response makes an http.Response.
+func (g *generator) response(name string, arguments []string, target func(Type) string) string {
+	status, body := arguments[0], arguments[len(arguments)-1]
+	if code, ok := responseStatus[name]; ok {
 		status = g.newRegister("", Number)
 		g.emit("const", Register(status), code)
-	} else {
-		status = g.operand(given[0], Number)
-		given = given[1:]
 	}
 	typ := g.httpStruct("Response")
 	var headers []string
-	var body string
-	if function == "json" {
-		body = g.callBuiltin("http.toJSON", signatures()["http.toJSON"][0], []string{g.value(given[0])}, g.temporary)
+	if name == "http.json" {
+		body = g.callBuiltin("http.toJSON", signatures()["http.toJSON"][0], []string{body}, g.temporary)
 		name, value := g.newRegister("", String), g.newRegister("", String)
 		g.emit("const", Register(name), Text("Content-Type"))
 		g.emit("const", Register(value), Text("application/json"))
 		headers = []string{"%" + name, value}
-	} else {
-		body = g.operand(given[0], String)
 	}
 	headerMap := g.newRegister("", Map{String, String})
 	g.emit("map", Register(headerMap), Pairs(headers))

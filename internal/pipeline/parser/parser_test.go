@@ -2784,7 +2784,7 @@ func TestMemoModifierErrors(t *testing.T) {
 	}
 }
 
-// TestNumberLiteralKeepsSourceText guards the text the IL backend copies into
+// TestNumberLiteralKeepsSourceText guards the text the IL generator copies into
 // its exact decimals: Value is a float64 and has already lost these digits.
 func TestNumberLiteralKeepsSourceText(t *testing.T) {
 	for _, text := range []string{"9007199254740993", "0.1000000000000000055", "1.50"} {

@@ -25,7 +25,7 @@ All notable changes to the Caja Language and CLI will be documented in this file
 
 ### Changed
 - **Breaking: imports are no longer re-exported.** A module exports only what it declares. To forward a name, declare it (`let registerRoutes = router.registerRoutes`, or `type MyPoint Point` for a type). An imported `enum` cannot be forwarded this way, so import it from the module that declares it.
-- **Breaking: the Caja runtime is the default.** `run`, `build`, `serve` and `listen` use it. `--backend go` still selects the old way, for this release only. Results can differ, and every difference is in [section 13 of IL.md](docs/runtime/IL.md#13-differences-from-the-go-backend). The most important ones:
+- **Breaking: programs run on the Caja runtime.** `run`, `build`, `serve` and `listen` use it. Caja no longer turns programs into Go, or downloads a Go toolchain, and `--emit-go` is gone. Results can differ, and every difference is in [section 13 of IL.md](docs/runtime/IL.md#13-differences-from-the-go-backend). The most important ones:
   - A `Number` is an exact decimal with 34 digits, so `0.1 + 0.2` is `0.3`.
   - Mistakes that gave a wrong value now stop the program with an error: a missing map key, division by zero, a number that isn't whole where one is needed. `cast.to(data["age"], 0)` still gives the fallback for a missing key.
   - `time.format` and `time.parse` use patterns such as `YYYY-MM-DD`.
@@ -40,6 +40,7 @@ All notable changes to the Caja Language and CLI will be documented in this file
   - WebAssembly output and the `browser` module are gone. Use `@caja/ui` with `@caja/js` for behavior in the page.
 
 ### Fixed
+- `http.ok`, `http.notFound` and the other functions that make a response can be used as values.
 - An `active` variable was rejected almost everywhere a plain value is expected: as an argument, in a pipe, in an assignment, as a struct field, and in `return`. A copy of one (`let y = x`) also counted as active.
 - An expression whose value isn't used, such as `a + 1` on its own line, failed in `go build`.
 - A date literal, or a `date.parse` call, anywhere other than a top-level variable failed to build with `undefined: parseDate`.

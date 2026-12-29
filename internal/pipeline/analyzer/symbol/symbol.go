@@ -198,7 +198,7 @@ func GetStandardModule(moduleName string) (map[string]Symbol, map[string]Symbol,
 				// Script is opaque and distinct from String on purpose: if it
 				// were an alias, any String would satisfy a Script parameter and
 				// the validation would be advisory rather than enforced. It
-				// erases to a Go string at codegen (mapSymbolToGoType).
+				// erases to a String when the program runs.
 				"Script": NewBasicSymbol(environment.SCRIPT_OBJ),
 			}, true
 
@@ -211,11 +211,8 @@ func GetStandardModule(moduleName string) (map[string]Symbol, map[string]Symbol,
 // Router is modeled as an opaque struct whose only Caja-visible members are
 // function-typed fields (get/post/put/delete/patch/use) rather than
 // "http.get(router, path, handler)" module-level calls: a call on a
-// struct-field-of-function-type already transpiles correctly today via the
-// generic PropertyExpression/CallExpression codegen path (it capitalizes
-// "get" -> "Get" and emits "router.Get(...)"), so this needs no new
-// dispatch logic in the compiler at all — see compiler/builtins.go's http
-// case for the codegen half of this contract.
+// struct-field-of-function-type needs no rules of its own in the analyzer. The
+// IL generator turns these fields into calls of built-ins (see il/http.go).
 func getHTTPStandardModule(moduleName string) (map[string]Symbol, map[string]Symbol, bool) {
 	numSym := NewBasicSymbol(environment.NUMBER_OBJ)
 	strSym := NewBasicSymbol(environment.STRING_OBJ)
@@ -226,11 +223,8 @@ func getHTTPStandardModule(moduleName string) (map[string]Symbol, map[string]Sym
 	// uses for user-declared `-> Nothing` functions, which has a distinct
 	// Type() of "Nothing" rather than "NULL") — matching log.info/map.delete's
 	// convention. analyzeCallExpression's generic FunctionSymbol path falls
-	// back to AnySymbol() when ReturnType() is nil, and Transpile only
-	// suppresses printing/assigning a statement's result when its resolved
-	// symbol's Type() is exactly NULL_OBJ; either mismatch would make
-	// `caja run` try to print or assign a void call's result and fail to
-	// compile the generated Go.
+	// back to AnySymbol() when ReturnType() is nil, which would let a program
+	// use the result.
 	nothingSym := NewBasicSymbol(environment.NULL_OBJ)
 
 	requestSym := NewStructDefSymbol("Request", nil, map[string]StructFieldSymbol{

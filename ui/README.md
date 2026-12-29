@@ -466,10 +466,9 @@ navLinks(pages, currentPath) -> View          # <nav> of links; the current one 
 htmlDocument(title, stylesheetHref, body) -> String   # "<!doctype html>" + html/head/body, body last (trailing block works)
 ```
 
-Writing is the `doc` builtin module's job, and it must stay in the project's `main.caja`: `caja run`
-refuses any program whose transpiled output calls `doc.write`, and cross-module transpilation
-emits every top-level statement of every import — so a `doc.write` anywhere in this library would
-make every program that imports it un-runnable. The split is one page module per file under
+Writing is the `doc` builtin module's job, and it must stay in the project's `main.caja`: importing
+a module runs its top level, so a `doc.write` anywhere in this library would write files for every
+program that imports it. The split is one page module per file under
 `pages/`, each exporting `let page = definePage(...)`, and a `main.caja` that lists them and loops:
 
 ```caja

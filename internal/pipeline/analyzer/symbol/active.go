@@ -14,11 +14,8 @@ import (
 // there is no "might be missing" case to force a caller to confront, and
 // the whole point is that an active Number keeps behaving like a plain
 // Number in ordinary expressions (arithmetic, being passed to another
-// function, ...). This is safe specifically because the compiler
-// separately guarantees every read gets unwrapped (see
-// transpileExpressionInternal's *ast.Identifier case) — the gap that made
-// forwarding dangerous for Nullable (silent accept + no compiler-side
-// unwrap) doesn't exist here.
+// function, ...). Reading an active variable gives a
+// plain value anyway: analyze returns WithoutActive of its type.
 type ActiveSymbol struct {
 	Underlying Symbol
 }

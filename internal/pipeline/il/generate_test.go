@@ -272,7 +272,9 @@ func TestGenerateKeepsEveryDigit(t *testing.T) {
 
 func TestGenerateRejectsWhatItCannotCompile(t *testing.T) {
 	for source, want := range map[string]string{
-		"import \"date\"\nlet a = date.year\n": "year as a value (pricing.caja:2)",
+		"import \"date\"\nlet a = date.year\n":                 "year as a value (pricing.caja:2)",
+		"let xs = [Nothing {}]\n":                              "using the result of a function that returns nothing (pricing.caja:1)",
+		"let f = fn() -> Nothing { return }\nlet xs = [f()]\n": "using the result of a function that returns nothing (pricing.caja:2)",
 	} {
 		_, err := generate(t, source)
 		var unsupported *il.UnsupportedError

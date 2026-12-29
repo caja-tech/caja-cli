@@ -56,7 +56,7 @@ func TestBasicSymbolEqualsScriptWidening(t *testing.T) {
 
 // TestBasicSymbolScriptIsNotAReferenceType guards the other half of the
 // "a Script is just a string" story. Script erases to a plain Go string at
-// codegen (mapSymbolToGoType), so it must be copied by value like every
+// run time, so it must be copied by value like every
 // other primitive; classifying it as a reference type would put it on the
 // copy-on-write path built for genuinely shared values.
 func TestBasicSymbolScriptIsNotAReferenceType(t *testing.T) {

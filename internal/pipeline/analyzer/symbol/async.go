@@ -23,7 +23,7 @@ type AsyncSymbol struct {
 // those checks would incorrectly accept an un-unwrapped async value
 // wherever its underlying type is expected (e.g. `let p = async computeNum();
 // let x = p + 1` would type-check as valid Number arithmetic, when at
-// runtime/in the transpiled Go it is actually adding to a raw task handle —
+// runtime it is actually adding to a raw task handle —
 // exactly the un-synchronized-access mistake `unwrap`/`await` exist to
 // prevent). Keeping Type() distinct closes that gap everywhere uniformly,
 // without needing to special-case AsyncSymbol in every analyze* function

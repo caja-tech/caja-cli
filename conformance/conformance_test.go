@@ -4,8 +4,6 @@ package conformance
 
 import (
 	"bytes"
-	"errors"
-	"go/format"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -17,23 +15,17 @@ import (
 	"caja-cli/internal/ilruntime/runtimetest"
 	"caja-cli/internal/pipeline/analyzer"
 	"caja-cli/internal/pipeline/ast"
-	"caja-cli/internal/pipeline/compiler"
 	"caja-cli/internal/pipeline/il"
 	"caja-cli/internal/script"
-	"caja-cli/internal/toolchain"
 )
 
 // helperDir holds modules that programs import; they aren't programs.
 const helperDir = "lib"
 
-// TestMain makes the Go backend agree with the other about the time zone, which
-// it takes from the machine.
-func TestMain(m *testing.M) {
-	os.Setenv("TZ", "UTC")
-	os.Exit(m.Run())
-}
+// samplesDir holds longer programs, which other tests run.
+const samplesDir = "samples"
 
-// expectation is what one backend must do with a program.
+// expectation is what a program must do.
 type expectation struct {
 	stdout string
 	// trap lists texts that must all appear on stderr. Empty means the
@@ -77,7 +69,7 @@ func programs(t *testing.T) []string {
 		if err != nil {
 			return err
 		}
-		if d.IsDir() && d.Name() == helperDir {
+		if d.IsDir() && (d.Name() == helperDir || path == samplesDir) {
 			return filepath.SkipDir
 		}
 		if !d.IsDir() && filepath.Ext(path) == file.EXTENSION {
@@ -95,19 +87,13 @@ func programs(t *testing.T) []string {
 }
 
 // TestExpectationsAreComplete catches a program nobody wrote an expectation
-// for, an expectation left behind by a renamed program, and a Go-specific
-// expectation that no longer differs from the shared one.
+// for, and an expectation left behind by a renamed program.
 func TestExpectationsAreComplete(t *testing.T) {
 	known := map[string]bool{}
 	for _, base := range programs(t) {
 		known[base] = true
-		shared, ok := readExpectation(t, base)
-		if !ok {
+		if _, ok := readExpectation(t, base); !ok {
 			t.Errorf("%s%s has no .stdout or .trap file", base, file.EXTENSION)
-		}
-		if goOnly, ok := readExpectation(t, base+".go"); ok &&
-			goOnly.stdout == shared.stdout && strings.Join(goOnly.trap, "\n") == strings.Join(shared.trap, "\n") {
-			t.Errorf("%s has a Go expectation identical to the shared one; delete it", base)
 		}
 	}
 	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
@@ -118,33 +104,13 @@ func TestExpectationsAreComplete(t *testing.T) {
 		if ext != ".stdout" && ext != ".trap" {
 			return nil
 		}
-		if base := strings.TrimSuffix(strings.TrimSuffix(path, ext), ".go"); !known[base] {
+		if base := strings.TrimSuffix(path, ext); !known[base] {
 			t.Errorf("%s belongs to no program", path)
 		}
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
-	}
-}
-
-// TestGoBackend runs every program on the Go backend. A program whose Go
-// behaviour deliberately differs from the IL has .go.stdout / .go.trap files.
-func TestGoBackend(t *testing.T) {
-	// Resolved once up front, so parallel programs can't race to download it.
-	if _, err := toolchain.EnsureToolchain(); err != nil {
-		t.Fatal(err)
-	}
-	for _, base := range programs(t) {
-		t.Run(filepath.ToSlash(base), func(t *testing.T) {
-			t.Parallel()
-			want, ok := readExpectation(t, base+".go")
-			if !ok {
-				want, _ = readExpectation(t, base)
-			}
-			stdout, stderr, runErr := runOnGo(t, base+file.EXTENSION)
-			check(t, want, stdout, stderr, runErr)
-		})
 	}
 }
 
@@ -169,34 +135,8 @@ func check(t *testing.T, want expectation, stdout, stderr string, runErr error) 
 	}
 }
 
-func runOnGo(t *testing.T, path string) (string, string, error) {
-	t.Helper()
-	program, analyzed := parse(t, path)
-	goCode, err := compiler.Transpile(program, analyzed, compiler.TranspileOptions{})
-	if err != nil {
-		t.Fatalf("transpilation failed: %v", err)
-	}
-	formatted, err := format.Source([]byte(goCode))
-	if err != nil {
-		t.Fatalf("generated Go is invalid: %v\n%s", err, goCode)
-	}
-	var stdout, stderr bytes.Buffer
-	err = compiler.Run(string(formatted), nil, nil, &stdout, &stderr)
-	return strings.ReplaceAll(stdout.String(), "\r\n", "\n"), stderr.String(), err
-}
-
-// pendingFile lists the programs that use features the IL backend doesn't have
-// yet. The list may only shrink.
-const pendingFile = "il_pending.txt"
-
-// TestILBackend runs every program on the Caja runtime, except the pending
-// ones, which must fail because of an unsupported feature and nothing else.
-func TestILBackend(t *testing.T) {
-	text, _ := readOptional(t, pendingFile)
-	pending := map[string]bool{}
-	for _, name := range strings.Fields(text) {
-		pending[name] = true
-	}
+// TestPrograms runs every program, and checks that they use every built-in.
+func TestPrograms(t *testing.T) {
 	t.Setenv(ilruntime.PathVariable, runtimetest.Build(t))
 	dir := t.TempDir()
 	var modules strings.Builder
@@ -204,18 +144,9 @@ func TestILBackend(t *testing.T) {
 	t.Run("programs", func(t *testing.T) {
 		for _, base := range programs(t) {
 			name := filepath.ToSlash(base)
-			isPending := pending[name]
-			delete(pending, name)
 			t.Run(name, func(t *testing.T) {
 				program, analyzed := parse(t, base+file.EXTENSION)
 				module, err := il.Generate(program, analyzed)
-				var unsupported *il.UnsupportedError
-				if isPending {
-					if !errors.As(err, &unsupported) {
-						t.Fatalf("remove it from %s: it compiles now, or fails for another reason (%v)", pendingFile, err)
-					}
-					return
-				}
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -234,9 +165,6 @@ func TestILBackend(t *testing.T) {
 			})
 		}
 	})
-	for name := range pending {
-		t.Errorf("%s lists %s, which doesn't exist", pendingFile, name)
-	}
 	table, _ := readOptional(t, filepath.Join("..", "internal", "pipeline", "il", "builtins.txt"))
 	for line := range strings.Lines(table) {
 		name, _, ok := strings.Cut(line, "(")

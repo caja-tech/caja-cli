@@ -1,3 +1,4 @@
+import "log"
 import "array"
 
 # The DSL: a nested workflow/state/transition tree, built entirely from
@@ -84,4 +85,4 @@ let score = fn(cond: Boolean) -> Number {
 	return 0
 }
 
-return score(r1 == "Approved") + score(r2 == "Manager_Review") + score(r3 == "Approved")
+log.info("result", score(r1 == "Approved") + score(r2 == "Manager_Review") + score(r3 == "Approved"))

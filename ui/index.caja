@@ -475,8 +475,7 @@ type View struct {
 # Note the parameter name throughout this file: a View-typed parameter is
 # always `target`, never `view`, because `view` is now the constructor's
 # own name and a parameter would silently shadow it. That shadowing is
-# merely harmless today rather than broken (the cross-module resolution bug
-# in transpiler.go's resolveIdentifierGoName is fixed), but a modifier that
+# harmless today, but a modifier that
 # later needed to build a View of its own would fail in a confusing way,
 # and this file already avoids this class of collision deliberately
 # elsewhere (elementId not id, mainEl not main, option's optionLabel).
@@ -526,9 +525,8 @@ const attr = fn(target: View, name: String, value: String) -> View {
 	# Function parameters are immutable — mutating `target` directly (rather
 	# than a rebound local) is a semantic error, "cannot mutate property/
 	# index of constant variable". Rebind-then-mutate-then-return is the
-	# established pattern for exactly this (see the compiler's own
-	# maybeShareValue/copy-on-write handling, written specifically to cover
-	# it), not a hand-rolled workaround.
+	# established pattern for exactly this: the write copies the value, so
+	# the caller's View stays as it was.
 	let v = target
 	v.attrs = array.push(v.attrs, Attr{name: name, value: value})
 	return v
@@ -550,9 +548,7 @@ const addChild = fn(target: View, child: View) -> View {
 # addChildren folds addChild over an entire [View] array — the first real
 # workout for array recursion in this file beyond a straight walk-and-concat
 # (mapConcat). A pure tail call (`return addChildren(...)` directly, nothing
-# wrapping it), so this compiles as an ordinary self-recursive loop and
-# never needed the non-tail-call self-recursion fix in
-# internal/pipeline/compiler/transpiler.go's selfReferencingFunctionDecl.
+# wrapping it), so it runs in constant stack.
 const addChildren = fn(target: View, children: [View]) -> View {
 	if (array.len(children) == 0) {
 		return target
@@ -658,8 +654,7 @@ const pseudoContent = fn(target: View, value: String) -> View { return style(tar
 #
 # elementId is named elementId, not id: a bare `id` is far too common a
 # local variable name, and a local `let id = ...` shadowing a same-named
-# top-level function in this module is exactly the collision that produces
-# a confusing transpile failure rather than a clean shadow (the same
+# top-level function in this module would be confusing to read (the same
 # reason option()'s second parameter is optionLabel, not label).
 const rtl = fn(target: View) -> View { return attr(target, "dir", "rtl") }
 const ltr = fn(target: View) -> View { return attr(target, "dir", "ltr") }
@@ -867,18 +862,7 @@ const onSlotChange = fn(target: View, program: [JsStmt]) -> View { return on(tar
 #
 # Parameter deliberately isn't named `text` — that name is already taken by
 # the top-level text() component below. A parameter shadowing an unrelated
-# sibling global of the same name used to be a real bug when this file was
-# transpiled as an imported module (not the top-level script): it resolved
-# to the wrong (global) binding, because
-# internal/pipeline/compiler/transpiler.go's resolveIdentifierGoName only
-# checked "does a global with this name exist anywhere" and "is this
-# identifier's own definition in the current module's file," both trivially
-# true for a same-named local too, never that this specific occurrence's
-# resolved definition actually WAS the global's. Fixed there (compare
-# definition tokens, not just names) and covered by
-# TestCrossModuleParameterShadowingSiblingGlobal. Left as `str` here anyway
-# — no reason to keep relying on a name collision now that it's merely
-# harmless instead of broken.
+# sibling global of the same name is allowed, but confusing to read.
 private const escapeHTML = fn(str: String) -> String {
 	let step1 = string.replace(str, "&", "&amp;")
 	let step2 = string.replace(step1, "<", "&lt;")
@@ -1006,10 +990,7 @@ private const renderAttrs = fn(target: View) -> String {
 # body, never a not-yet-declared sibling — so renderToString and a "walk my
 # children and call renderToString on each" helper can't reference each
 # other directly in either declaration order. renderToString instead passes
-# itself in as `render`, a self-reference-as-a-value it's free to make
-# (internal/pipeline/compiler/transpiler.go's selfReferencingFunctionDecl
-# exists specifically to make a self-referencing `let`-bound closure like
-# that actually compile).
+# itself in as `render`, a self-reference-as-a-value it's free to make.
 private const mapConcat = fn(items: [View], render: fn(View) -> String) -> String {
 	if (array.len(items) == 0) {
 		return ""
@@ -1445,9 +1426,8 @@ const footer = fn(children: [View]) -> View {
 	return view(HTMLElement.Footer) |> addChildren(children)
 }
 
-# Named mainEl, not main — "main" is the transpiler's own generated Go
-# entry point name (every compiled program has exactly one func main());
-# a top-level Caja binding named "main" would collide with it.
+# Named mainEl, not main, because "main" is a name that programs are likely
+# to use for something else.
 const mainEl = fn(children: [View]) -> View {
 	return view(HTMLElement.Main) |> addChildren(children)
 }
@@ -1501,11 +1481,8 @@ const radio = fn(name: String, value: String, checked: Boolean) -> View {
 }
 
 # option's second parameter is named optionLabel, not label — label is
-# also a top-level function name in this same file. The cross-module
-# parameter-shadowing bug that made this collision genuinely dangerous
-# (internal/pipeline/compiler/transpiler.go's resolveIdentifierGoName) is
-# fixed now, but there's no reason to lean on that fix when a different
-# name costs nothing.
+# also a top-level function name in this same file, and a different name
+# costs nothing.
 const option = fn(value: String, optionLabel: String, selected: Boolean) -> View {
 	let base = view(HTMLElement.Option) |> attr("value", value)
 	base.text = optionLabel
@@ -1910,7 +1887,7 @@ const combobox = fn(inputPlaceholder: String, datalistId: String, options: [View
 
 # inputOtp ships the static N-single-char-input markup only — ids are
 # "${groupId}-0", "${groupId}-1", ... (a Number auto-stringifies inside
-# string interpolation via the same caja_format_value helper log.info's
+# string interpolation the same way as log.info's
 # own arg formatting uses, so no caller-supplied array of id strings is
 # needed here). Deliberately does NOT implement auto-advance-focus between
 # boxes: that needs an onInput handler that moves focus, which is a few
@@ -2068,11 +2045,9 @@ const tabs = fn(groupName: String, items: [Tab]) -> View {
 # @caja/siriguela's renderPage/siteNav).
 #
 # This package only BUILDS pages; it never writes them. Writing is the
-# `doc` builtin module's job, and it must stay out of this file: `caja run`
-# refuses any program whose transpiled output contains doc.write, and
-# cross-module transpilation emits every top-level statement of every
-# import — so a doc.write anywhere in this library would make every
-# consumer un-runnable. A project's main.caja imports doc, lists its pages,
+# `doc` builtin module's job, and it must stay out of this file:
+# importing a module runs its top level, so a doc.write anywhere in this
+# library would write files for every consumer. A project's main.caja imports doc, lists its pages,
 # and writes htmlDocument(...)'s output itself.
 # ---------------------------------------------------------------------
 

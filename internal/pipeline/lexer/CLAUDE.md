@@ -7,7 +7,7 @@ Turns raw `.caja` source text into a flat stream of tokens. It's the first stage
 ## Integration
 
 - **Imports:** none from this repo — the lexer is a leaf package with no dependency on `ast`, `parser`, or anything downstream.
-- **Depended on by:** `internal/pipeline/parser` (consumes the token stream), `internal/pipeline/modules` (re-lexes each imported `.caja` file from scratch), and indirectly everything above them (`analyzer`, `compiler`, `internal/script`, `internal/lsp`).
+- **Depended on by:** `internal/pipeline/parser` (consumes the token stream), `internal/pipeline/modules` (re-lexes each imported `.caja` file from scratch), and indirectly everything above them (`analyzer`, `il`, `internal/script`, `internal/lsp`).
 
 ## How it works
 

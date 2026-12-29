@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 )
 
@@ -37,46 +36,15 @@ func resolveProjectContext(filePath string) (resolvedFilePath string, manifest *
 	return filepath.Join(cwd, m.EntryOrDefault()), m, nil
 }
 
-// runBuiltBinaryOnce runs a just-compiled generator binary (a static-page
-// project's build output) a single time with its working directory set to
-// workDir, so relative paths passed to doc.write land next to the
-// project's manifest/entry file rather than wherever the caja binary itself
-// happened to be invoked from.
-func runBuiltBinaryOnce(outBin, workDir string) error {
-	cmd := exec.Command(outBin)
-	cmd.Dir = workDir
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("failed to run %s: %w", outBin, err)
-	}
-	return nil
-}
-
 // webAppAssetsDir is the folder a static-page project keeps the files
 // its pages reference (images, documents, ...). It is mirrored into
 // dist/<webAppAssetsDir> on every build so `assets/logo.svg` in a page
 // resolves once dist/ is served.
 const webAppAssetsDir = "assets"
 
-// generateWebApp is the single static-page generation path — `caja
-// build` and `caja serve` both call it, so the two can't drift apart the
-// way they had when each inlined runBuiltBinaryOnce itself. It runs the
-// freshly built generator binary once (its doc.write calls populate dist/)
-// and then mirrors assets/ into dist/assets/.
-//
-// dist/assets is recreated from scratch each time so a deleted or renamed
-// asset doesn't linger. Generated pages are deliberately NOT cleared: they
-// are the script's own doc.write output, not this command's to manage.
-// A project with no assets/ folder at all is left exactly as before.
-func generateWebApp(outBin, projectDir string) error {
-	if err := runBuiltBinaryOnce(outBin, projectDir); err != nil {
-		return err
-	}
-	return copyWebAppAssets(projectDir)
-}
-
 // copyWebAppAssets mirrors a project's assets into its output, if it has any.
+// It makes dist/assets from scratch, so a deleted asset doesn't stay. Pages do
+// stay: the script writes them, so they aren't this command's to manage.
 func copyWebAppAssets(projectDir string) error {
 	src := filepath.Join(projectDir, webAppAssetsDir)
 	if _, err := os.Stat(src); err != nil {

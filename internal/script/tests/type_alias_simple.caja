@@ -1,5 +1,6 @@
+import "log"
 type Money Number
 let add = fn(a: Money, b: Money) -> Money { 
     return a + b 
 }
-return add(10, 5)
+log.info("result", add(10, 5))

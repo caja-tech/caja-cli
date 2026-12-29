@@ -160,10 +160,8 @@ func (a *Analyzer) reportUFCSAmbiguity(n *ast.PropertyExpression, methodName str
 // UFCS (receiver.fn(...) sugar) and, if so, which module owns the matched
 // function: "" for a plain top-level function declared in the same file,
 // otherwise the import path of the module (builtin or real .caja) that
-// exports it. Used by the compiler to route codegen to the right callee (a
-// builtin module dispatcher, a real module's generated Go function, or a
-// same-file top-level function) with the receiver prepended to the argument
-// list.
+// exports it. Used by the IL generator to find the function, which it calls with the
+// receiver before the other arguments.
 func (a *Analyzer) GetUFCSModulePath(n *ast.PropertyExpression) (string, bool) {
 	modulePath, ok := a.ufcsMatches[n]
 	return modulePath, ok
@@ -395,8 +393,7 @@ func (a *Analyzer) reportStructOverloadAmbiguity(n *ast.PropertyExpression, meth
 // it had to analyze to decide (nil when it decided without looking at them,
 // which is the common case).
 //
-// On a UFCS win it records the match so codegen routes through
-// transpileUFCSCall, and restamps the property nodes so the LSP reports the
+// On a UFCS win it records the match for the IL generator, and restamps the property nodes so the LSP reports the
 // winner rather than the field returned provisionally.
 //
 // Every error path returns AnySymbol() after exactly one diagnostic: the

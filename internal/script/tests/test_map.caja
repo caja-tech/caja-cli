@@ -1,4 +1,5 @@
+import "log"
 let d: map[String]Number = {}
 d["a"] = 1
 d["b"] = 2
-return d["a"]
+log.info("result", d["a"])

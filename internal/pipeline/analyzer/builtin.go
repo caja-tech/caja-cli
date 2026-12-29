@@ -110,9 +110,8 @@ func (a *Analyzer) analyzeBuiltinCall(moduleName string, functionName string, n 
 
 // analyzeDocWriteFunction checks the arity and type for doc.write(path,
 // content), which writes content to disk at path (creating parent
-// directories as needed) when the compiled binary runs. Produces no value
-// in the compiler, so this must return NULL_OBJ — see analyzeLogFunction's
-// comment for why.
+// directories as needed) when the program runs. Produces no value, so this
+// must return NULL_OBJ, like analyzeLogFunction.
 func (a *Analyzer) analyzeDocWriteFunction(n *ast.CallExpression) symbol.Symbol {
 	if len(n.Arguments) != 2 {
 		a.reportError(n.Token, fmt.Sprintf("arity error: expected 2 arguments for 'write', got %d", len(n.Arguments)))
@@ -503,12 +502,8 @@ func (a *Analyzer) analyzeMathTwoArgFunction(functionName string, n *ast.CallExp
 }
 
 // analyzeLogFunction checks the arity and type for 2-argument log functions
-// (info/warn/error). These produce no value in the compiler (the only
-// backend that still runs — see GetStandardModule's "-> Nil" label for
-// these), so this must return NULL_OBJ: it previously returned STRING_OBJ,
-// which made `caja run`'s print-last-statement feature wrongly try to treat
-// a trailing `log.info(...)` as a value, generating Go that assigned a
-// void call's result — a compile error.
+// (info/warn/error). These produce no value (see GetStandardModule's "-> Nil"
+// label for them), so this must return NULL_OBJ.
 func (a *Analyzer) analyzeLogFunction(functionName string, n *ast.CallExpression) symbol.Symbol {
 	if len(n.Arguments) != 2 {
 		a.reportError(n.Token, fmt.Sprintf("arity error: expected 2 arguments for '%s', got %d", functionName, len(n.Arguments)))
@@ -526,9 +521,7 @@ func (a *Analyzer) analyzeLogFunction(functionName string, n *ast.CallExpression
 }
 
 // analyzeLogExportFunction checks the arity for the log.export function.
-// Produces no value in the compiler (see analyzeLogFunction's comment —
-// same "-> Nil" label, same reasoning); previously returned AnySymbol(),
-// which isn't NULL_OBJ either and hit the identical print-result bug.
+// Produces no value, like analyzeLogFunction.
 func (a *Analyzer) analyzeLogExportFunction(functionName string, n *ast.CallExpression) symbol.Symbol {
 	if len(n.Arguments) != 1 {
 		a.reportError(n.Token, fmt.Sprintf("arity error: expected 1 argument for '%s', got %d", functionName, len(n.Arguments)))

@@ -1,3 +1,4 @@
+import "log"
 import { add } from "second"
 
-return add(10, 20)
+log.info("result", add(10, 20))

@@ -36,6 +36,7 @@ point = P { n: 5 }
 let active list = [1, 2]
 let active operation = inc
 log.info("used directly", [point.n, list.len(), operation(1), call(operation, 2)])
+log.info("stream", list |>> inc)
 let task = async inc(x)
 let result = unwrap task
 log.info("task", result)

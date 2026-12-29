@@ -127,6 +127,8 @@ func (g *generator) httpHelper(name string) (*Function, bool) {
 	switch {
 	case name == "http.listen":
 		return g.listenFunction(name), true
+	case isResponse(name):
+		return g.responseFunction(name), true
 	case limiters[name] != "":
 		return g.limiterFunction(name), true
 	}

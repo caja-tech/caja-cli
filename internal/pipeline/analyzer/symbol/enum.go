@@ -9,11 +9,9 @@ import (
 // `enum CSSProperty { Padding = "padding", Margin = "margin" }` infers a
 // String backing type). Members maps each member name to its literal value
 // (e.g. "Padding" -> "padding"), used both for member-lookup during
-// analysis and directly by the compiler to emit the member's value at
-// codegen time — an enum has no distinct Go runtime type of its own, it
-// erases to its backing type (see transpiler.go's mapSymbolToGoType, which
-// deliberately has no EnumSymbol case and so falls through to the generic
-// Type()-based switch below).
+// analysis and directly by the IL generator to emit the member's value — an
+// enum has no type of its own when the program runs, it erases to its backing
+// type.
 //
 // The asymmetric subtyping rule that makes this useful — an enum value
 // widens implicitly to its backing type, but a bare backing-type value does

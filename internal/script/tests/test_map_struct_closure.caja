@@ -1,3 +1,4 @@
+import "log"
 import map
 
 type CustomStruct struct {
@@ -18,4 +19,4 @@ let run_test = fn() -> Number {
 	return d[s]
 }
 
-return run_test()
+log.info("result", run_test())

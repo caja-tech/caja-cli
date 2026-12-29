@@ -30,9 +30,8 @@ import (
 	"caja-cli/internal/pipeline/il"
 )
 
-// server is a Caja program that listens on the Caja runtime. The tests of the
-// samples in internal/pipeline/compiler run on both backends; these ones check
-// what section 9 of IL.md adds.
+// server is a Caja program that listens. The tests here check what section 9 of
+// IL.md says; samples_http_test.go has the ones of the samples.
 type server struct {
 	t       *testing.T
 	command *exec.Cmd

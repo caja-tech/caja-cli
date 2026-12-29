@@ -1,3 +1,4 @@
+import "log"
 import { registerRoutes } from "explicit_facade"
 
-return registerRoutes(29)
+log.info("result", registerRoutes(29))
