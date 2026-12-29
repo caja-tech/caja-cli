@@ -565,3 +565,34 @@ log.info("friend", cast.to(ana.friend, ana).name)
 log.info("no friend", cast.to(tom.friend, ana).name)
 `, "[INFO] friend Tom\n[INFO] no friend Ana\n")
 }
+
+// BUG-16.
+func TestCastToText(t *testing.T) {
+	expectOutput(t, `import "log"
+import "cast"
+import "http"
+import "time"
+let data = http.parseJSON("{\"list\": [1, \"b\"], \"none\": null, \"n\": 1.5}")
+log.info("nil", cast.to(nil, "none"))
+log.info("null", cast.to(data["none"], "none"))
+log.info("null to number", cast.to(data["none"], 7))
+log.info("number", cast.to(data["n"], "none"))
+log.info("list", cast.to(data["list"], "none"))
+log.info("array", cast.to([1, 2], "none"))
+log.info("map", cast.to({"a": true}, "none"))
+log.info("duration", cast.to(time.minutes(90), "none"))
+log.info("instant", cast.to(time.parse("2006-01-02 15:04", "2026-12-28 13:40"), "none"))
+let show = fn<T>(value: T) -> String { return cast.to(value, "none") }
+log.info("date", show('2026-12-28') + " " + show("text"))
+`, `[INFO] nil none
+[INFO] null none
+[INFO] null to number 7
+[INFO] number 1.5
+[INFO] list [1, b]
+[INFO] array [1, 2]
+[INFO] map {a: true}
+[INFO] duration 1h30m0s
+[INFO] instant 2026-12-28 13:40:00
+[INFO] date 2026-12-28 text
+`)
+}

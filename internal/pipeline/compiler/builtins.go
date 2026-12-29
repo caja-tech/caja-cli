@@ -350,6 +350,10 @@ func transpileBuiltinCall(module string, fn string, args []ast.Expression, ctx *
 		if fn == "to" {
 			ctx.usedModules["fmt"] = true
 
+			if _, isNil := args[0].(*ast.NilLiteral); isNil {
+				return argStrs[1], nil
+			}
+
 			fallbackSym, _ := ctx.analyzer.GetSymbol(args[1])
 			fallbackType := ""
 			switch args[1].(type) {
@@ -406,6 +410,13 @@ func transpileBuiltinCall(module string, fn string, args []ast.Expression, ctx *
 			switch fallbackType {
 			case "String":
 				result = valStr
+				switch inputType {
+				case "Number", "Boolean", "Date", "String":
+				default:
+					ctx.usedModules["cast_text"] = true
+					enableValueFormatting(ctx)
+					result = fmt.Sprintf("caja_cast_text(%s, %s)", inputExpr, argStrs[1])
+				}
 			case "Number":
 				if inputType == "Number" {
 					result = inputExpr
@@ -2261,6 +2272,21 @@ func caja_flush_export() {
 		buf.WriteString(`
 func caja_print_result(v any) {
 	fmt.Println(caja_format_value(v))
+}
+`)
+	}
+	if ctx.usedModules["cast_text"] {
+		buf.WriteString(`
+// caja_cast_text is cast.to with a String fallback, for a value whose type
+// isn't known until now, or that Go would write in its own way.
+func caja_cast_text(v any, fallback string) string {
+	if v == nil {
+		return fallback
+	}
+	if t, ok := v.(time.Time); ok && t.Location() == cajaDateZone {
+		return t.Format("2006-01-02")
+	}
+	return caja_format_value(v)
 }
 `)
 	}
