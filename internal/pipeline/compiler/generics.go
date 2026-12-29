@@ -9,7 +9,6 @@ import (
 	"caja-cli/internal/pipeline/analyzer"
 	"caja-cli/internal/pipeline/analyzer/symbol"
 	"caja-cli/internal/pipeline/ast"
-	"caja-cli/internal/pipeline/environment"
 	"caja-cli/internal/pipeline/lexer"
 )
 
@@ -528,27 +527,6 @@ func makeNullable(code string, given, wanted symbol.Symbol, ctx *transpileContex
 	}
 	enableNullable(ctx)
 	return fmt.Sprintf("cajaSome[%s](%s)", goType, code)
-}
-
-// needValue returns code, the Go code of expr, for a place that needs the number,
-// string or boolean itself. If the value can be nil, that place stops the
-// program when it is.
-func needValue(code string, expr ast.Expression, ctx *transpileContext) string {
-	sym, ok := ctx.analyzer.GetSymbol(expr)
-	if !ok {
-		return code
-	}
-	sym = symbol.WithoutActive(sym)
-	switch sym.Type() {
-	case environment.NUMBER_OBJ, environment.STRING_OBJ, environment.BOOLEAN_OBJ:
-	default:
-		return code
-	}
-	if !strings.HasPrefix(ctx.mapSymbolToGoType(sym), "*") {
-		return code
-	}
-	enableNullable(ctx)
-	return fmt.Sprintf("cajaNeed(%s)", code)
 }
 
 func enableNullable(ctx *transpileContext) {

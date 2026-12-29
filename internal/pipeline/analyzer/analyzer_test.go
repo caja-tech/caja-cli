@@ -4688,3 +4688,36 @@ func TestTypeArgumentsWithoutACall(t *testing.T) {
 		},
 	})
 }
+
+// BUG-40.
+func TestOperatorsOnAValueThatCanBeNil(t *testing.T) {
+	program := `type Point struct {
+	x Number
+	name String
+	seen Boolean
+}
+let p: Point? = Point { x: 1, name: "a", seen: true }
+let xs = [5, 6]
+let m = {"a": 7}
+let active y = p?.x
+`
+	var scenarios []testScenario
+	for code, message := range map[string]string{
+		"let z = p?.x + 1":               "operator '+' requires a value that can't be nil, got Number?",
+		"let z = 1 - p?.x":               "operator '-' requires a value that can't be nil, got Number?",
+		"let z = -p?.x":                  "operator '-' requires a value that can't be nil, got Number?",
+		"let z = p?.x < 2":               "operator '<' requires a value that can't be nil, got Number?",
+		"let z = p?.name + \"b\"":        "operator '+' requires a value that can't be nil, got String?",
+		"let z = !p?.seen":               "operator '!' requires a value that can't be nil, got Boolean?",
+		"let z = true and p?.seen":       "operator 'and' requires a value that can't be nil, got Boolean?",
+		"let z = y + 1":                  "operator '+' requires a value that can't be nil, got Number?",
+		"if (p?.seen) {\n\tlet z = 1\n}": "condition requires a value that can't be nil, got Boolean?",
+		"let z = xs[p?.x]":               "index requires a value that can't be nil, got Number?",
+		"let z = m[p?.name]":             "index requires a value that can't be nil, got String?",
+		"xs[p?.x] = 1":                   "index requires a value that can't be nil, got Number?",
+	} {
+		scenarios = append(scenarios, testScenario{name: code, input: program + code + "\n", expectedErrors: []string{message}})
+	}
+	scenarios = append(scenarios, testScenario{name: "comparing with nil", input: program + "let z = p?.x == nil\nlet w = p?.x != 1\n"})
+	runTestScenarios(t, scenarios)
+}

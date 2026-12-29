@@ -1967,6 +1967,12 @@ func (a *Analyzer) reportMoveReactConflict(n *ast.PrefixExpression) bool {
 func (a *Analyzer) analyzePrefixExpression(n *ast.PrefixExpression) symbol.Symbol {
 	rightSymbol := a.analyze(n.Right)
 	switch n.Operator {
+	case "!", "-":
+		if a.reportNullable(n.Token, fmt.Sprintf("operator '%s'", n.Operator), rightSymbol) {
+			return symbol.AnySymbol()
+		}
+	}
+	switch n.Operator {
 	case "!":
 		if rightSymbol.Type() != environment.BOOLEAN_OBJ {
 			a.reportError(n.Token, fmt.Sprintf("type error: operator '!' requires a Boolean, got %s", rightSymbol.Type()))
@@ -2025,9 +2031,26 @@ func (a *Analyzer) analyzePrefixExpression(n *ast.PrefixExpression) symbol.Symbo
 
 // analyzeInfixExpression ensures that both the left and right operands
 // are of appropriate types for the given operator.
+// reportNullable reports the first of the values that can be nil, for a place
+// that needs the value itself. Type() doesn't tell the two apart, because a
+// nullable type gives the one of the value.
+func (a *Analyzer) reportNullable(token lexer.Token, place string, values ...symbol.Symbol) bool {
+	for _, value := range values {
+		if nullable, ok := symbol.WithoutActive(value).(*symbol.NullableSymbol); ok {
+			a.reportError(token, fmt.Sprintf("type error: %s requires a value that can't be nil, got %s: use '?>' to call a function with it if there is one", place, nullable))
+			return true
+		}
+	}
+	return false
+}
+
 func (a *Analyzer) analyzeInfixExpression(n *ast.InfixExpression) symbol.Symbol {
 	leftSymbol := a.analyze(n.Left)
 	rightSymbol := a.analyze(n.Right)
+
+	if n.Operator != "==" && n.Operator != "!=" && a.reportNullable(n.Token, fmt.Sprintf("operator '%s'", n.Operator), leftSymbol, rightSymbol) {
+		return symbol.AnySymbol()
+	}
 
 	if leftSymbol.Type() == environment.ANY_OBJ || rightSymbol.Type() == environment.ANY_OBJ {
 		return symbol.NewBasicSymbol(environment.ANY_OBJ)
@@ -2090,7 +2113,9 @@ func (a *Analyzer) analyzeInfixExpression(n *ast.InfixExpression) symbol.Symbol 
 // It returns the type of the consequence branch.
 func (a *Analyzer) analyzeIfExpression(n *ast.IfExpression) symbol.Symbol {
 	condSymbol := a.analyze(n.Condition)
-	if condSymbol.Type() != environment.BOOLEAN_OBJ && condSymbol.Type() != environment.ANY_OBJ {
+	if a.reportNullable(n.Token, "condition", condSymbol) {
+		// already reported
+	} else if condSymbol.Type() != environment.BOOLEAN_OBJ && condSymbol.Type() != environment.ANY_OBJ {
 		a.reportError(n.Token, fmt.Sprintf("type error: condition must be a Boolean, got %s", condSymbol.Type()))
 	}
 
@@ -2487,6 +2512,9 @@ func (a *Analyzer) resolveNamedCallArguments(n *ast.CallExpression, fnSymbol *sy
 func (a *Analyzer) analyzeIndexExpression(n *ast.IndexExpression) symbol.Symbol {
 	leftSym := symbol.WithoutActive(a.analyze(n.Left))
 	indexSym := a.analyze(n.Index)
+	if a.reportNullable(n.Token, "index", indexSym) {
+		indexSym = symbol.AnySymbol()
+	}
 
 	if leftSym.Type() == environment.ARRAY_OBJ {
 		if indexSym.Type() != environment.NUMBER_OBJ && indexSym.Type() != environment.ANY_OBJ {
@@ -2515,6 +2543,9 @@ func (a *Analyzer) analyzeIndexAssignmentStatement(n *ast.IndexAssignmentStateme
 	a.enforcePurity(n.Left, n.Token)
 	leftSym := symbol.WithoutActive(a.analyze(n.Left))
 	idxSym := a.analyze(n.Index)
+	if a.reportNullable(n.Token, "index", idxSym) {
+		idxSym = symbol.AnySymbol()
+	}
 	valSym := a.analyze(n.Value)
 
 	if leftSym.Type() == environment.ARRAY_OBJ {

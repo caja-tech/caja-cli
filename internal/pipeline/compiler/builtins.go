@@ -625,13 +625,6 @@ type cajaContainer interface {
 		buf.WriteString(`
 func cajaSome[T any](v T) *T { return &v }
 
-func cajaNeed[T any](v *T) T {
-	if v == nil {
-		panic("value is nil")
-	}
-	return *v
-}
-
 // cajaNest and cajaFlatten convert between a nullable value and a T? of
 // something generic whose T can be nil by itself. In Go the second is a pointer
 // to the first, except for nil.
