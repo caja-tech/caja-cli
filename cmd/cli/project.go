@@ -1,6 +1,7 @@
 package main
 
 import (
+	"caja-cli/internal/ilruntime"
 	"caja-cli/internal/project"
 	"fmt"
 	"io/fs"
@@ -73,6 +74,20 @@ func generateWebApp(outBin, projectDir string) error {
 	if err := runBuiltBinaryOnce(outBin, projectDir); err != nil {
 		return err
 	}
+	return copyWebAppAssets(projectDir)
+}
+
+// generateWebAppFromIL is generateWebApp for a program compiled to IL.
+func generateWebAppFromIL(ilFile, projectDir string) error {
+	err := ilruntime.Run(ilFile, ilruntime.Options{Dir: projectDir, Stdout: os.Stdout, Stderr: os.Stderr})
+	if err != nil {
+		return fmt.Errorf("failed to run %s: %w", ilFile, err)
+	}
+	return copyWebAppAssets(projectDir)
+}
+
+// copyWebAppAssets mirrors a project's assets into its output, if it has any.
+func copyWebAppAssets(projectDir string) error {
 	src := filepath.Join(projectDir, webAppAssetsDir)
 	if _, err := os.Stat(src); err != nil {
 		if os.IsNotExist(err) {

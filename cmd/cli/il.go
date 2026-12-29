@@ -51,8 +51,9 @@ func writeIL(filePath, output string) error {
 	return os.WriteFile(output, []byte(module.String()), 0644)
 }
 
-// runIL compiles a .caja script and runs it on the Caja runtime.
-func runIL(filePath string) error {
+// runIL compiles a .caja script and runs it on the Caja runtime. exportPath is
+// where the values of log.export go, if anywhere.
+func runIL(filePath, exportPath string) error {
 	dir, err := os.MkdirTemp("", "caja-run-*")
 	if err != nil {
 		return fmt.Errorf("failed to create temp directory: %w", err)
@@ -63,7 +64,9 @@ func runIL(filePath string) error {
 	if err := writeIL(filePath, output); err != nil {
 		return err
 	}
-	return ilruntime.Run(output, nil, os.Stdin, os.Stdout, os.Stderr)
+	return ilruntime.Run(output, ilruntime.Options{
+		ExportPath: exportPath, Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr,
+	})
 }
 
 // NewStartCmd creates the 'start' command, which runs a compiled program on
@@ -78,7 +81,9 @@ func NewStartCmd() (*cobra.Command, error) {
 			if ext := filepath.Ext(args[0]); ext != file.IL_EXTENSION {
 				return fmt.Errorf("invalid file type: expected a %s file, but got '%s'", file.IL_EXTENSION, ext)
 			}
-			return ilruntime.Run(args[0], args[1:], os.Stdin, os.Stdout, os.Stderr)
+			return ilruntime.Run(args[0], ilruntime.Options{
+				Args: args[1:], Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr,
+			})
 		},
 	}
 	// Everything after the file is the program's, even if it looks like a flag.

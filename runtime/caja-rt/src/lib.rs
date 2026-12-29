@@ -4,6 +4,7 @@
 //! and `interpreter::run` runs it.
 
 pub mod builtins;
+pub mod host;
 pub mod interpreter;
 pub mod json;
 pub mod number;

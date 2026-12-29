@@ -226,7 +226,7 @@ func TestILBackend(t *testing.T) {
 					t.Fatal(err)
 				}
 				var stdout, stderr bytes.Buffer
-				err = ilruntime.Run(path, nil, nil, &stdout, &stderr)
+				err = ilruntime.Run(path, ilruntime.Options{Dir: t.TempDir(), Stdout: &stdout, Stderr: &stderr})
 				want, _ := readExpectation(t, base)
 				check(t, want, stdout.String(), stderr.String(), err)
 				if t.Failed() {

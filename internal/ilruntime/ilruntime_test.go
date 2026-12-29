@@ -43,6 +43,14 @@ func TestRun(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the stand-in is a shell script")
 	}
+	file, err := filepath.Abs("a.cajail")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	fake := filepath.Join(t.TempDir(), "fake")
 	t.Setenv(PathVariable, fake)
 	run := func(script string) (string, string, error) {
@@ -50,12 +58,15 @@ func TestRun(t *testing.T) {
 			t.Fatal(err)
 		}
 		var stdout, stderr bytes.Buffer
-		err := Run("a.cajail", []string{"--flag", "two words"}, strings.NewReader("input"), &stdout, &stderr)
+		err := Run("a.cajail", Options{
+			Args: []string{"--flag", "two words"}, Dir: dir, ExportPath: "data.csv",
+			Stdin: strings.NewReader("input"), Stdout: &stdout, Stderr: &stderr,
+		})
 		return stdout.String(), stderr.String(), err
 	}
 
-	stdout, stderr, err := run(`printf '%s|' "$@"; cat; echo oops >&2`)
-	if err != nil || stdout != "a.cajail|--flag|two words|input" || stderr != "oops\n" {
+	stdout, stderr, err := run(`printf '%s|' "$@" "$(pwd -P)" "$CAJA_EXPORT_PATH"; cat; echo oops >&2`)
+	if err != nil || stdout != file+"|--flag|two words|"+dir+"|data.csv|input" || stderr != "oops\n" {
 		t.Errorf("got %q, %q, %v", stdout, stderr, err)
 	}
 	for script, want := range map[string]int{"exit 3": 3, "kill -TERM $$": 143} {

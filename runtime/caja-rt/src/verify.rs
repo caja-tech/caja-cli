@@ -841,9 +841,9 @@ impl<'a> Body<'a> {
         if !self.names.needs.contains(effect) {
             return self.fail(format!("'{name}' needs '.needs {effect}'"));
         }
-        self.call_destination(d, &builtin.result)?;
+        let destination = self.call_destination(d, &builtin.result)?;
         let arguments = builtin.arguments.iter().map(|a| a.register).collect();
-        Ok(Op::System(call, arguments))
+        Ok(Op::System(destination, call, arguments))
     }
 
     fn instruction(&self, name: &str, operands: &[Operand]) -> Result<Op> {
@@ -1273,7 +1273,7 @@ fn accesses(op: &mut Op) -> Accesses<'_> {
             (None, reads.collect(), vec![a])
         }
         Op::TailCall(_, arguments) => (None, vec![], arguments.iter_mut().collect()),
-        Op::System(_, arguments) => (None, arguments.to_vec(), vec![]),
+        Op::System(d, _, arguments) => (*d, arguments.to_vec(), vec![]),
         Op::Jump(_) | Op::Return(None) | Op::Trap(_) => (None, vec![], vec![]),
     };
     Accesses {

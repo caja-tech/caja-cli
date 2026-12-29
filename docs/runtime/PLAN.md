@@ -103,9 +103,9 @@ Can be done before or alongside phase 4.
 
 ## Phase 6: Effects
 
-Split into three pull requests:
+In three parts, each with its own commit:
 
-1. **Files, clock and export:** `doc.write`, `log.export`, `time.now`, `time.since`, `date.today`, `math.rand`. Then `@caja/ui`, `@caja/js` and `@caja/siriguela` must build the `web-app` template.
+1. **Files, clock and export (done):** `doc.write`, `log.export`, `time.now`, `time.since`, `date.today`, `math.rand`. Then `@caja/ui`, `@caja/js` and `@caja/siriguela` must build the `web-app` template.
 2. **HTTP:** server, routing, static files, middleware, timeouts, client.
 3. **Limiters:** rate, concurrency and Redis-backed distributed limits.
 

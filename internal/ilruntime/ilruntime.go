@@ -64,15 +64,42 @@ func checkFile(path string) error {
 	return nil
 }
 
+// ExportVariable names the CSV file that a program adds its log.export values to.
+const ExportVariable = "CAJA_EXPORT_PATH"
+
+// Options says how to run a program. The zero value is a program without
+// arguments, in the current folder.
+type Options struct {
+	Args []string
+	// Dir is the folder that the program starts in.
+	Dir string
+	// ExportPath is a CSV file for the values of log.export, if any. It is
+	// relative to Dir.
+	ExportPath     string
+	Stdin          io.Reader
+	Stdout, Stderr io.Writer
+}
+
 // Run runs an IL file and waits for it to end. It returns an *ExitError if the
 // program ran but failed.
-func Run(file string, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+func Run(file string, options Options) error {
 	path, err := Locate()
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command(path, append([]string{file}, args...)...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
+	// Both would be looked for in Dir otherwise.
+	if file, err = filepath.Abs(file); err != nil {
+		return err
+	}
+	if path, err = filepath.Abs(path); err != nil {
+		return err
+	}
+	cmd := exec.Command(path, append([]string{file}, options.Args...)...)
+	cmd.Dir = options.Dir
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = options.Stdin, options.Stdout, options.Stderr
+	if options.ExportPath != "" {
+		cmd.Env = append(cmd.Environ(), ExportVariable+"="+options.ExportPath)
+	}
 
 	// Leave it to the program to decide what a signal does.
 	signals := make(chan os.Signal, 1)

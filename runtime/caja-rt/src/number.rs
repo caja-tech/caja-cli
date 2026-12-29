@@ -126,6 +126,11 @@ impl Number {
         })
     }
 
+    /// A number with this many decimals, at most 34.
+    pub fn from_decimal(digits: u64, decimals: i32) -> Number {
+        Number::from_exact(false, digits.into(), -decimals).expect("it is far from too large")
+    }
+
     /// Rounds an exact big value. With `more`, the true value is slightly
     /// larger; the value must then have over 34 digits already.
     fn from_big(negative: bool, value: UBig, exponent: i32, more: bool) -> Result<Number> {

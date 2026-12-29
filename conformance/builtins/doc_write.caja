@@ -1,0 +1,7 @@
+import "log"
+import "doc"
+doc.write("a/b/page.html", "<p>é</p>\n")
+doc.write("page.html", "one")
+doc.write("page.html", "two")
+log.info("written", 3)
+doc.write("page.html/inside", "not a folder")

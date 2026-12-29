@@ -119,6 +119,12 @@ func NewBuildCmd() (*cobra.Command, error) {
 				if err := writeIL(filePath, output); err != nil {
 					return err
 				}
+				if manifest != nil && manifest.Type == project.TypeWebApp {
+					if err := generateWebAppFromIL(output, filepath.Dir(filePath)); err != nil {
+						return err
+					}
+					fmt.Printf("Wrote static output to %s\n", filepath.Join(filepath.Dir(filePath), project.OutputDir))
+				}
 				fmt.Printf("Successfully built %s\n", output)
 				return nil
 			}

@@ -27,13 +27,17 @@ date.diffDays(Date, Date) -> Number
 date.month(Date) -> Number
 date.new(Number, Number, Number) -> Date
 date.parse(String) -> Date
+date.today() -> Date needs time
 date.weekday(Date) -> Number
 date.year(Date) -> Number
+
+doc.write(String, String) -> Nothing needs fs
 
 http.parseJSON(String) -> map[String]Any
 http.toJSON(T) -> String
 
 log.error(String, Any) -> Nothing needs log
+log.export(Any) -> Nothing needs log
 log.info(String, Any) -> Nothing needs log
 log.warn(String, Any) -> Nothing needs log
 
@@ -49,6 +53,7 @@ math.log(Number, Number) -> Number
 math.max(Number, Number) -> Number
 math.min(Number, Number) -> Number
 math.pow(Number, Number) -> Number
+math.rand() -> Number needs rand
 math.round(Number) -> Number
 math.sqrt(Number) -> Number
 
@@ -78,8 +83,10 @@ time.milliseconds(Number) -> Duration
 time.minute(Instant) -> Number
 time.minutes(Number) -> Duration
 time.nanosecond(Instant) -> Number
+time.now() -> Instant needs time
 time.parse(String, String) -> Instant?
 time.parseDuration(String) -> Duration?
+time.since(Instant) -> Duration needs time
 time.sleep(Duration) -> Nothing needs time
 time.second(Instant) -> Number
 time.seconds(Number) -> Duration

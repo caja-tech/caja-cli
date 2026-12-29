@@ -29,7 +29,13 @@ pub fn system_call(name: &str) -> Option<SystemCall> {
         "log.info" => SystemCall::LogInfo,
         "log.warn" => SystemCall::LogWarn,
         "log.error" => SystemCall::LogError,
+        "log.export" => SystemCall::LogExport,
+        "time.now" => SystemCall::Now,
+        "time.since" => SystemCall::Since,
         "time.sleep" => SystemCall::Sleep,
+        "date.today" => SystemCall::Today,
+        "math.rand" => SystemCall::Random,
+        "doc.write" => SystemCall::WriteFile,
         _ => return None,
     })
 }

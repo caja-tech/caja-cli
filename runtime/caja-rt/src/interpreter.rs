@@ -6,6 +6,7 @@ use std::io::Write;
 use std::rc::Rc;
 
 use crate::builtins::{map_key, position};
+use crate::host::Host;
 use crate::number::Number;
 use crate::program::{
     Arithmetic, Comparison, Function, Op, Program, Register, Source, Step, SystemCall,
@@ -83,10 +84,19 @@ pub fn run(
     output: &mut dyn Write,
     limits: Limits,
 ) -> Result<Option<Value>, Trap> {
+    run_on(program, Host::new(output), limits)
+}
+
+/// Like `run`, for a program that does more than print.
+pub fn run_on<'a>(
+    program: &'a Program,
+    host: Host<'a>,
+    limits: Limits,
+) -> Result<Option<Value>, Trap> {
     let entry = &program.functions[program.entry];
     let mut machine = Machine {
         program,
-        output,
+        host,
         limits,
         globals: vec![Value::Unset; program.globals.len()],
         now: new_context(entry, Vec::new(), Role::Main),
@@ -127,7 +137,7 @@ enum Stop {
 
 struct Machine<'a> {
     program: &'a Program,
-    output: &'a mut dyn Write,
+    host: Host<'a>,
     limits: Limits,
     globals: Vec<Value>,
     /// The task that is running.
@@ -553,7 +563,7 @@ impl<'a> Machine<'a> {
                     };
                     self.deliver(Destination::Update(Box::new(update)), Some(value))?;
                 }
-                Op::System(SystemCall::Sleep, arguments) => {
+                Op::System(_, SystemCall::Sleep, arguments) => {
                     let Value::Duration(duration) = self.get(arguments[0]) else {
                         unreachable!("the verifier checks the type of every operand");
                     };
@@ -564,7 +574,12 @@ impl<'a> Machine<'a> {
                         return Ok(Stop::Parked);
                     }
                 }
-                Op::System(call, arguments) => self.system(*call, arguments)?,
+                Op::System(d, call, arguments) => {
+                    let result = self.system(*call, arguments)?;
+                    if let Some(d) = d {
+                        self.set(*d, result);
+                    }
+                }
                 Op::Native(d, native, arguments) => {
                     let arguments = self.take_all(arguments);
                     self.set(*d, native(arguments)?);
@@ -855,21 +870,34 @@ impl<'a> Machine<'a> {
         Ok(())
     }
 
-    fn system(&mut self, call: SystemCall, arguments: &[Register]) -> Result<(), String> {
-        let level = match call {
-            SystemCall::LogInfo => "INFO",
-            SystemCall::LogWarn => "WARN",
-            SystemCall::LogError => "ERROR",
+    /// The result is nil for a call that returns nothing.
+    fn system(&mut self, call: SystemCall, arguments: &[Register]) -> Result<Value, String> {
+        let host = &mut self.host;
+        let get =
+            |index: usize| &self.now.registers[self.now.frame.base + arguments[index] as usize];
+        match call {
+            SystemCall::LogInfo => host.log("INFO", get(0), get(1))?,
+            SystemCall::LogWarn => host.log("WARN", get(0), get(1))?,
+            SystemCall::LogError => host.log("ERROR", get(0), get(1))?,
+            SystemCall::LogExport => host.export(get(0))?,
+            SystemCall::Now => return host.now().map(Value::Instant),
+            SystemCall::Today => return Ok(Value::Date(host.now()?.date())),
+            SystemCall::Random => return Ok(Value::Number(host.random())),
+            SystemCall::Since => {
+                let Value::Instant(start) = get(0) else {
+                    unreachable!("the verifier checks the type of every operand");
+                };
+                return Ok(Value::Duration(host.now()?.since(*start)));
+            }
+            SystemCall::WriteFile => {
+                let (Value::String(path), Value::String(text)) = (get(0), get(1)) else {
+                    unreachable!("the verifier checks the type of every operand");
+                };
+                host.write_file(path, text)?;
+            }
             SystemCall::Sleep => unreachable!("execute handles this one"),
-        };
-        let base = self.now.frame.base;
-        let [message, value] = arguments else {
-            unreachable!("the verifier checks the number of arguments");
-        };
-        let message = &self.now.registers[base + *message as usize];
-        let value = &self.now.registers[base + *value as usize];
-        writeln!(self.output, "[{level}] {message} {value}")
-            .map_err(|e| format!("cannot write output: {e}"))
+        }
+        Ok(Value::Nil)
     }
 
     /// Describes an error with the active calls, innermost first. If it comes

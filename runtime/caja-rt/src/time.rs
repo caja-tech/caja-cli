@@ -133,6 +133,11 @@ impl Instant {
             .and_then(Instant::new)
     }
 
+    /// Since 1970.
+    pub fn nanoseconds(self) -> i128 {
+        self.0
+    }
+
     pub fn unix_seconds(self) -> i128 {
         self.0.div_euclid(SECOND)
     }
@@ -141,7 +146,7 @@ impl Instant {
         self.0.div_euclid(SECOND / 1000)
     }
 
-    fn date(self) -> Date {
+    pub fn date(self) -> Date {
         // `new` made sure that it fits.
         Date(self.0.div_euclid(DAY) as i32)
     }

@@ -50,15 +50,16 @@ func NewRunCmd() (*cobra.Command, error) {
 
 			baseDir := filepath.Dir(filePath)
 
+			exportPath, err := cmd.Flags().GetString("export")
+			if err != nil {
+				return fmt.Errorf("failed to retrieve 'export' flag: %w", err)
+			}
 			useIL, err := usesILBackend(cmd)
 			if err != nil {
 				return err
 			}
 			if useIL {
-				if cmd.Flags().Changed("export") {
-					return fmt.Errorf("--export is not supported by the IL backend yet")
-				}
-				return runIL(filePath)
+				return runIL(filePath, exportPath)
 			}
 
 			program, _, a, err := script.ParseWithDir(string(sourceCode), baseDir, filePath)
@@ -82,10 +83,6 @@ func NewRunCmd() (*cobra.Command, error) {
 				return fmt.Errorf("the doc module requires 'caja build' ('caja run' executes inside a temporary directory that's discarded on exit, so anything doc.write wrote would be lost immediately); it can't be used with 'caja run'")
 			}
 
-			exportPath, err := cmd.Flags().GetString("export")
-			if err != nil {
-				return fmt.Errorf("failed to retrieve 'export' flag: %w", err)
-			}
 			var extraEnv []string
 			if exportPath != "" {
 				extraEnv = append(extraEnv, "CAJA_EXPORT_PATH="+exportPath)

@@ -64,7 +64,13 @@ pub enum SystemCall {
     LogInfo,
     LogWarn,
     LogError,
+    LogExport,
+    Now,
+    Since,
     Sleep,
+    Today,
+    Random,
+    WriteFile,
 }
 
 /// An operand whose value ends up somewhere else.
@@ -198,7 +204,7 @@ pub enum Op {
     React(Register, Register, Box<[Register]>),
     ActiveGet(Register, Register),
     ActiveSet(Register, Source),
-    System(SystemCall, Box<[Register]>),
+    System(Option<Register>, SystemCall, Box<[Register]>),
     Native(Register, NativeFunction, Box<[Source]>),
     Array(Register, Box<[Source]>),
     Map(Register, Box<[(Source, Source)]>),

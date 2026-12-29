@@ -279,6 +279,14 @@ Because `Router` and `Client` hold outside state, they are opaque runtime values
 
 A built-in used as a value, as in `let up = string.toUpper`, becomes a function that calls it. That works for the modules whose functions have a type in the compiler: `string`, `array`, `map`, `math` and `http`, but not `date`, `time` or `log`.
 
+### Effects
+
+- `time.now()` never goes back while a program runs, even if somebody changes the clock of the machine. Like every instant, it is in UTC, and so is the day that `date.today()` gives.
+- `math.rand()` gives a number from 0 up to 1, without 1, with 18 decimals. The numbers are different in each run, and not meant for passwords or keys.
+- `doc.write(path, text)` writes a UTF-8 file, and replaces one that exists. It makes the folders it needs. The path is relative to the folder that the program was started in.
+- `log.export(value)` prints a value as JSON, like `http.toJSON`. With `caja run --export data.csv`, or the variable `CAJA_EXPORT_PATH`, it also adds a row to that CSV file: one cell for each element of an array, otherwise a single cell. Cells hold the text form (section 12). The first value replaces an older file. If the program fails later, the rows before that stay.
+- A file that can't be written traps.
+
 ### Text, arrays and maps
 
 - Positions count from 0, and characters are code points. A range includes its start and excludes its end.
@@ -420,7 +428,7 @@ error: division by zero
 
 A stack of more than 21 calls shows the 10 innermost and the 10 outermost. Exit code 2 means that the program never ran: wrong usage, or a missing or invalid file.
 
-The conformance suite fixes the wording of each message: `division by zero`, `number too large`, `result is undefined`, `too many nested calls`, `index out of range`, `index must be a whole number`, `key not found`, `value is nil`, `expected T, found ...`, `a variable is read before it has a value`, `the array is empty`, `expected a whole number, found ...`, `invalid date pattern ...`, `invalid date ...`, `date out of range`, `duration out of range`, `invalid format ...`, `invalid JSON ...`, `a function has no JSON form`, `a task has no JSON form`, `too many tasks`, `every task is waiting for another`.
+The conformance suite fixes the wording of each message: `division by zero`, `number too large`, `result is undefined`, `too many nested calls`, `index out of range`, `index must be a whole number`, `key not found`, `value is nil`, `expected T, found ...`, `a variable is read before it has a value`, `the array is empty`, `expected a whole number, found ...`, `invalid date pattern ...`, `invalid date ...`, `date out of range`, `duration out of range`, `invalid format ...`, `invalid JSON ...`, `a function has no JSON form`, `a task has no JSON form`, `too many tasks`, `every task is waiting for another`, `cannot write '...': ...`.
 
 The verifier reports the IL line instead, because its errors mean a compiler bug or a hand-edited file.
 
@@ -474,6 +482,10 @@ Each difference below was checked by running the current backend, except the one
 | Where an error happened | The line | The line, and the calls that led to it |
 | A task fails while the program waits for another one (from the code) | Stops as soon as that wait ends | Stops at the wait for the failed task, or at the end |
 | `http.toJSON` of a map with number keys | Sorted as text: 10, 2 | Sorted by value: 2, 10 |
+| `date.today()` | Today where the machine is | Today in UTC |
+| `math.rand()` | About 16 digits | 18 decimals |
+| `doc.write` with `caja run` | Refuses to run | Works |
+| `log.export` of an array or a map | `{"Data":[1,2]}` | `[1,2]` |
 | `http.toJSON` of a struct field `Name` | `"name"` | `"Name"` |
 | `http.parseJSON("null")` | An empty map | Trap |
 | The messages of errors in `array.head`, `string.substring` and `http.parseJSON` | Go's | Section 12 |
