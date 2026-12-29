@@ -1372,3 +1372,22 @@ log.info("total", total({"b": 2, "a": 1}))
 [INFO] total 3
 [INFO] total 3`)
 }
+
+// BUG-39.
+func TestMemoKeepsTheResultsOfItsTailCalls(t *testing.T) {
+	expectOutput(t, `import "log"
+let down = memo fn(n: Number) -> Number {
+	log.info("computing", n)
+	if (n == 0) {
+		return 7
+	}
+	return down(n - 1)
+}
+log.info("two", down(2))
+log.info("one", down(1))
+`, `[INFO] computing 2
+[INFO] computing 1
+[INFO] computing 0
+[INFO] two 7
+[INFO] one 7`)
+}

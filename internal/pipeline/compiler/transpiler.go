@@ -1344,24 +1344,17 @@ func transpileMemoBinding(name string, fnLit *ast.FunctionLiteral, ctx *transpil
 		topLevelFileName:          ctx.topLevelFileName,
 		inFunction:                true,
 	}
-	if fnSym != nil {
-		fnCtx.currentFuncName = fnSym.Name
-	}
+	// currentFuncName stays empty: a tail call that jumps back to the start would
+	// leave the results of the calls it replaces out of the cache.
 	if ctx.currentFunctionBody != nil {
 		fnCtx.currentFunctionBody = ctx.currentFunctionBody
 	} else {
 		fnCtx.currentFunctionBody = fnLit.Body
 	}
-	if fnCtx.currentFuncName != "" {
-		fnCtx.inLoop = functionBodyHasSelfTailCall(fnLit.Body, fnCtx.currentFuncName)
-	}
 
 	body, err := transpileStatement(fnLit.Body, fnCtx)
 	if err != nil {
 		return "", err
-	}
-	if fnCtx.hasTailCall {
-		body = fmt.Sprintf("{\nfor %s\n}", body)
 	}
 
 	wrapperName := prefixIdentifier(ctx, name)
