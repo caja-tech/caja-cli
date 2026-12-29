@@ -1714,6 +1714,10 @@ func testHTTPSampleTrustProxyControlsIPHeaderTrust(t *testing.T) {
 // generous (1.1s for a 2 req/s rate, i.e. margin for >2 tokens) to avoid CI
 // flakiness.
 func TestHTTPRateLimitSampleEnforcesLimit(t *testing.T) {
+	onEachBackend(t, testHTTPRateLimitSampleEnforcesLimit)
+}
+
+func testHTTPRateLimitSampleEnforcesLimit(t *testing.T) {
 	addr, cmd, stderr := startHTTPSampleOnFreePort(t, "http_rate_limit")
 	defer func() {
 		_ = cmd.Process.Kill()
@@ -1754,6 +1758,10 @@ func TestHTTPRateLimitSampleEnforcesLimit(t *testing.T) {
 // the one of the four with defined meaning outside a rate-limit context
 // (RFC 7231). samples/http_rate_limit configures rps=2, burst=2.
 func TestHTTPRateLimitSampleSetsRateLimitHeaders(t *testing.T) {
+	onEachBackend(t, testHTTPRateLimitSampleSetsRateLimitHeaders)
+}
+
+func testHTTPRateLimitSampleSetsRateLimitHeaders(t *testing.T) {
 	addr, cmd, stderr := startHTTPSampleOnFreePort(t, "http_rate_limit")
 	defer func() {
 		_ = cmd.Process.Kill()
@@ -1814,6 +1822,10 @@ func TestHTTPRateLimitSampleSetsRateLimitHeaders(t *testing.T) {
 // every other rate-limit test exercises), wrapped by the same
 // http.rateLimiter as /limited.
 func TestHTTPRateLimitSamplePreservesHandlerSetHeaders(t *testing.T) {
+	onEachBackend(t, testHTTPRateLimitSamplePreservesHandlerSetHeaders)
+}
+
+func testHTTPRateLimitSamplePreservesHandlerSetHeaders(t *testing.T) {
 	addr, cmd, stderr := startHTTPSampleOnFreePort(t, "http_rate_limit")
 	defer func() {
 		_ = cmd.Process.Kill()
@@ -1843,17 +1855,18 @@ func TestHTTPRateLimitSamplePreservesHandlerSetHeaders(t *testing.T) {
 
 // TestHTTPConcurrencyLimitSampleCapsInFlightRequests is the end-to-end check
 // for http.concurrencyLimiter: fires several requests at a handler that's
-// deliberately slow (samples/http_concurrency_limit's busyWork -- Caja has
-// no sleep/delay builtin, so a tail-call-optimized countdown is the only way
-// to make a handler take a controllable, real amount of wall-clock time) at
-// once, and confirms the limiter caps how many run concurrently rather than
+// deliberately slow (samples/http_concurrency_limit's /slow sleeps) at once, and confirms the limiter caps how many run concurrently rather than
 // how many run per second. Assertions use safe bounds (never more than the
 // configured max succeed; at least one is rejected) rather than an exact
 // split, since precise goroutine-dispatch timing isn't guaranteed even
-// though the ~500ms busy-work window makes overlap highly reliable in
+// though the 500ms window makes overlap highly reliable in
 // practice. A final request after the batch completes confirms slots are
 // released (not leaked) once their handler returns.
 func TestHTTPConcurrencyLimitSampleCapsInFlightRequests(t *testing.T) {
+	onEachBackend(t, testHTTPConcurrencyLimitSampleCapsInFlightRequests)
+}
+
+func testHTTPConcurrencyLimitSampleCapsInFlightRequests(t *testing.T) {
 	addr, cmd, stderr := startHTTPSampleOnFreePort(t, "http_concurrency_limit")
 	defer func() {
 		_ = cmd.Process.Kill()
@@ -1922,6 +1935,10 @@ func TestHTTPConcurrencyLimitSampleCapsInFlightRequests(t *testing.T) {
 // via an http.Response struct literal (a non-nil, already-populated
 // Headers map) -- covering ensure_headers's other call site.
 func TestHTTPConcurrencyLimitSamplePreservesHandlerSetHeaders(t *testing.T) {
+	onEachBackend(t, testHTTPConcurrencyLimitSamplePreservesHandlerSetHeaders)
+}
+
+func testHTTPConcurrencyLimitSamplePreservesHandlerSetHeaders(t *testing.T) {
 	addr, cmd, stderr := startHTTPSampleOnFreePort(t, "http_concurrency_limit")
 	defer func() {
 		_ = cmd.Process.Kill()
@@ -2042,6 +2059,10 @@ func fakeRedisReadEvalCommand(r *bufio.Reader) error {
 // from the scripted TTL. samples/http_distributed_rate_limit configures
 // maxRequests=3.
 func TestHTTPDistributedRateLimitSampleEnforcesLimitAndSetsHeaders(t *testing.T) {
+	onEachBackend(t, testHTTPDistributedRateLimitSampleEnforcesLimitAndSetsHeaders)
+}
+
+func testHTTPDistributedRateLimitSampleEnforcesLimitAndSetsHeaders(t *testing.T) {
 	redisAddr := startFakeRedisServer(t, []string{
 		"*2\r\n:1\r\n:60\r\n", // count=1, ttl=60 -> allowed (limit is 3)
 		"*2\r\n:4\r\n:37\r\n", // count=4 > limit 3, ttl=37 -> rejected
@@ -2086,6 +2107,10 @@ func TestHTTPDistributedRateLimitSampleEnforcesLimitAndSetsHeaders(t *testing.T)
 // X-RateLimit-* headers are set on a fail-open response (there's no real
 // limiter data to report).
 func TestHTTPDistributedRateLimitSampleFailsOpenWhenRedisUnreachable(t *testing.T) {
+	onEachBackend(t, testHTTPDistributedRateLimitSampleFailsOpenWhenRedisUnreachable)
+}
+
+func testHTTPDistributedRateLimitSampleFailsOpenWhenRedisUnreachable(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("failed to reserve an address: %v", err)
@@ -2122,6 +2147,10 @@ func TestHTTPDistributedRateLimitSampleFailsOpenWhenRedisUnreachable(t *testing.
 // "not configured" (CAJA_REDIS_ADDR unset entirely) shares the exact same
 // fail-open path as "configured but unreachable" -- no special-casing.
 func TestHTTPDistributedRateLimitSampleFailsOpenWhenRedisAddrUnset(t *testing.T) {
+	onEachBackend(t, testHTTPDistributedRateLimitSampleFailsOpenWhenRedisAddrUnset)
+}
+
+func testHTTPDistributedRateLimitSampleFailsOpenWhenRedisAddrUnset(t *testing.T) {
 	addr, cmd, stderr := startHTTPSampleOnFreePort(t, "http_distributed_rate_limit")
 	defer func() {
 		_ = cmd.Process.Kill()

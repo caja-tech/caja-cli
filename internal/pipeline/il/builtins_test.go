@@ -10,8 +10,8 @@ import (
 	"caja-cli/internal/pipeline/environment"
 )
 
-// notInTable holds the built-ins that aren't in builtins.txt: some compile to
-// other instructions, and the rest have an effect that isn't supported yet.
+// notInTable holds the built-ins that aren't in builtins.txt: they compile
+// to other instructions, or to functions around other built-ins.
 var notInTable = map[string]string{
 	"js.raw":                      "a constant",
 	"http.ok":                     "a struct",
@@ -21,15 +21,15 @@ var notInTable = map[string]string{
 	"http.badRequest":             "a struct",
 	"http.serverError":            "a struct",
 	"http.listen":                 "a function around http.serve",
-	"http.rateLimiter":            "later",
-	"http.concurrencyLimiter":     "later",
-	"http.distributedRateLimiter": "later",
+	"http.rateLimiter":            "a function around http.limitRate",
+	"http.concurrencyLimiter":     "a function around http.limitConcurrency",
+	"http.distributedRateLimiter": "a function around http.limitSharedRate",
 }
 
-// notInAnalyzer holds what programs can only use through the functions of a
-// router or a client.
+// notInAnalyzer holds what programs can only use through other functions.
 var notInAnalyzer = []string{
 	"http.route", "http.folder", "http.use", "http.handlers", "http.middleware", "http.serve", "http.send",
+	"http.limitRate", "http.limitConcurrency", "http.limitSharedRate", "http.admit", "http.refusal", "http.finish",
 }
 
 // TestTableMatchesAnalyzer compares the types in builtins.txt with those the

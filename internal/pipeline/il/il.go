@@ -29,6 +29,8 @@ const (
 	Nothing  Basic = "Nothing"
 	Router   Basic = "Router"
 	Client   Basic = "Client"
+	Limiter  Basic = "Limiter"
+	Pass     Basic = "Pass"
 )
 
 type Array struct{ Item Type }

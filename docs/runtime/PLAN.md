@@ -101,13 +101,13 @@ Can be done before or alongside phase 4.
 
 **Done when** the concurrency programs pass, 1,000 repeated runs produce identical output, a task in a long loop doesn't starve the others, and 100,000 waiting tasks run without trouble.
 
-## Phase 6: Effects
+## Phase 6: Effects (done)
 
 In three parts, each with its own commit:
 
 1. **Files, clock and export (done):** `doc.write`, `log.export`, `time.now`, `time.since`, `date.today`, `math.rand`. Then `@caja/ui`, `@caja/js` and `@caja/siriguela` must build the `web-app` template.
 2. **HTTP (done):** server, routing, static files, middleware, timeouts, client.
-3. **Limiters:** rate, concurrency and Redis-backed distributed limits.
+3. **Limiters (done):** rate, concurrency and Redis-backed distributed limits.
 
 **Done when** the existing HTTP tests pass against the IL backend, and the `web-app` template produces the same files from both backends apart from the listed differences.
 

@@ -110,18 +110,104 @@ func (g *generator) memberValue(m member, target func(Type) string) string {
 	return g.closure(function, captured, target)
 }
 
-// listenFunction makes the function for http.listen. It puts the router's
-// middleware around the handler of each route, so that the first one added is
-// the outermost, and serves the result.
-func (g *generator) listenFunction() *Function {
-	if g.listen != nil {
-		return g.listen
+// limiters says which built-in makes the limiter of a function in the http
+// module.
+var limiters = map[string]string{
+	"http.rateLimiter":            "http.limitRate",
+	"http.concurrencyLimiter":     "http.limitConcurrency",
+	"http.distributedRateLimiter": "http.limitSharedRate",
+}
+
+// httpHelper returns the function that does what one of the http module does,
+// if that takes more than a call of a built-in.
+func (g *generator) httpHelper(name string) (*Function, bool) {
+	if helper, ok := g.helpers[name]; ok {
+		return helper, true
 	}
-	function := &Function{Name: unique(g.names, "http.listen"), Result: Nothing}
-	g.listen = function
+	switch {
+	case name == "http.listen":
+		return g.listenFunction(name), true
+	case limiters[name] != "":
+		return g.limiterFunction(name), true
+	}
+	return nil, false
+}
+
+// addHelper starts such a function. The errors of a program don't mention it,
+// unless they happen right there.
+func (g *generator) addHelper(name string, result Type) *Function {
+	function := &Function{Name: unique(g.names, name), Result: result}
+	g.helpers[name] = function
 	g.module.Functions = append(g.module.Functions, function)
 	g.enter(function, nil)
 	g.current.hidden = true
+	return function
+}
+
+// limiterFunction makes the function for a limiter. The program passes the
+// limiter's numbers and the function that gives the key of a request, and gets
+// middleware.
+func (g *generator) limiterFunction(name string) *Function {
+	middleware := signatures()["http.use"][0].Parameters[1].(Callable)
+	function := g.addHelper(name, middleware)
+	limit := signatures()[limiters[name]][0]
+	var numbers []string
+	for i := range limit.Parameters {
+		numbers = append(numbers, g.parameter("n"+string(rune('1'+i)), Number))
+	}
+	handler := middleware.Result.(Callable)
+	key := g.parameter("key", NewCallable(handler.Parameters(), String))
+	limiter := g.callBuiltin(limiters[name], limit, numbers, g.temporary)
+	layer := g.layerFunction(handler, g.typeIn(key))
+	held := []Operand{Register(limiter), Register(key)}
+	g.emit("ret", Register(g.closure(layer, held, g.temporary)))
+	g.leave()
+	return function
+}
+
+// layerFunction makes the middleware that every limiter gives. It holds the
+// limiter and the function for the key.
+func (g *generator) layerFunction(handler Callable, keyType Type) *Function {
+	const name = "http.limit"
+	if helper, ok := g.helpers[name]; ok {
+		return helper
+	}
+	call := func(name string, arguments ...string) string {
+		return g.callBuiltin(name, signatures()[name][0], arguments, g.temporary)
+	}
+	layer := g.addHelper(name, handler)
+	next := g.parameter("next", handler)
+	// Whoever makes the closure fills these in.
+	limiter, key := g.current.capture("limiter", Limiter, ""), g.current.capture("key", keyType, "")
+
+	limited := g.addHelper("http.limited", handler.Result)
+	request := g.parameter("request", handler.Parameters()[0])
+	next = g.current.capture("next", handler, Register(next))
+	limiter = g.current.capture("limiter", Limiter, Register(limiter))
+	key = g.current.capture("key", keyType, Register(key))
+	text, response := g.newRegister("", String), g.newRegister("", handler.Result)
+	g.emit("callv", Register(text), Call("%"+key, []string{request}))
+	pass := call("http.admit", limiter, text)
+	refusal := call("http.refusal", pass)
+	admitted := g.newLabel("admitted")
+	g.emit("brnil", Register(refusal), Target(string(admitted)))
+	g.emit("ret", Register(g.ensure(refusal, handler.Result)))
+	g.place(admitted)
+	g.emit("callv", Register(response), Call("%"+next, []string{request}))
+	g.emit("ret", Register(call("http.finish", pass, response)))
+	captured := g.current.captured
+	g.leave()
+
+	g.emit("ret", Register(g.closure(limited, captured, g.temporary)))
+	g.leave()
+	return layer
+}
+
+// listenFunction makes the function for http.listen. It puts the router's
+// middleware around the handler of each route, so that the first one added is
+// the outermost, and serves the result.
+func (g *generator) listenFunction(name string) *Function {
+	function := g.addHelper(name, Nothing)
 	call := func(name string, arguments ...string) string {
 		return g.callBuiltin(name, signatures()[name][0], arguments, g.temporary)
 	}

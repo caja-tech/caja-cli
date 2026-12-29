@@ -1,18 +1,12 @@
 import "http" as http
+import "time"
 
 let router = http.newRouter()
-
-let busyWork = fn(n: Number) -> Number {
-    if (n <= 0) {
-        return 0
-    }
-    return busyWork(n - 1)
-}
 
 router.get("/slow", http.concurrencyLimiter(2, fn(req: http.Request) -> String {
     return "global"
 })(fn(req: http.Request) -> http.Response {
-    busyWork(200000000)
+    time.sleep(time.milliseconds(500))
     return http.ok("done")
 }))
 

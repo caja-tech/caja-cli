@@ -98,10 +98,12 @@ impl<'a> Scheduler<'a> {
     }
 
     /// Makes the one that waits for this answer ready, and puts the answer in
-    /// its register.
-    pub fn answer(&mut self, number: u64, register: Register, value: Value) {
+    /// its register, if it wants it.
+    pub fn answer(&mut self, number: u64, register: Option<Register>, value: Value) {
         for mut context in self.waiting.remove(&number).into_iter().flatten() {
-            context.registers[context.frame.base + register as usize] = value.clone();
+            if let Some(register) = register {
+                context.registers[context.frame.base + register as usize] = value.clone();
+            }
             self.ready.push_back(context);
         }
     }

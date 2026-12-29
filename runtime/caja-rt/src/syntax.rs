@@ -66,6 +66,8 @@ pub enum Type {
     Task(Rc<Type>),
     Router,
     Client,
+    Limiter,
+    Pass,
 }
 
 impl Type {
@@ -106,6 +108,8 @@ impl fmt::Display for Type {
             Type::Task(inner) => write!(f, "Task<{inner}>"),
             Type::Router => f.write_str("Router"),
             Type::Client => f.write_str("Client"),
+            Type::Limiter => f.write_str("Limiter"),
+            Type::Pass => f.write_str("Pass"),
         }
     }
 }
@@ -462,6 +466,8 @@ impl Cursor {
                 "Any" => Type::Any,
                 "Router" => Type::Router,
                 "Client" => Type::Client,
+                "Limiter" => Type::Limiter,
+                "Pass" => Type::Pass,
                 "Nothing" => Type::Nothing,
                 "fn" => {
                     let parameters = self.list(['(', ')'], |cursor| inner(cursor))?;

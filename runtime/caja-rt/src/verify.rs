@@ -231,6 +231,8 @@ impl<'a> Names<'a> {
             (Type::Any, Type::Duration) => Check::Duration,
             (Type::Any, Type::Router) => Check::Router,
             (Type::Any, Type::Client) => Check::Client,
+            (Type::Any, Type::Limiter) => Check::Limiter,
+            (Type::Any, Type::Pass) => Check::Pass,
             (Type::Any, Type::Array(item)) => Check::Array(inner(&Type::Any, item)?),
             (Type::Any, Type::Map(key, value)) => {
                 Check::Map(inner(&Type::Any, key)?, inner(&Type::Any, value)?)

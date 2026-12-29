@@ -630,3 +630,133 @@ log.info("together", time.toMilliseconds(time.since(start)) < 1200)
 		t.Errorf("without the certificate, got\n%s", got)
 	}
 }
+
+const limitsProgram = `import "http"
+import "array"
+import "time"
+let router = http.newRouter()
+let everyone = fn(req: http.Request) -> String { return "é\r\n" + req.query["key"] }
+let one = http.concurrencyLimiter(1, everyone)
+router.get("/fail", one(fn(req: http.Request) -> http.Response {
+	let none: [String] = []
+	return http.ok(array.head(none))
+}))
+router.get("/wait", one(fn(req: http.Request) -> http.Response {
+	time.sleep(time.milliseconds(400))
+	return http.ok("waited")
+}))
+router.get("/free", fn(req: http.Request) -> http.Response { return http.ok("free") })
+router.get("/shared", http.distributedRateLimiter(5, 60, everyone)(fn(req: http.Request) -> http.Response {
+	return http.ok("shared")
+}))
+http.listen(router, 1)
+`
+
+func TestServerLimitsRequests(t *testing.T) {
+	s := start(t, t.TempDir(), limitsProgram)
+	// A request that fails must not keep its place.
+	for range 3 {
+		s.expect("GET", "/fail?key=a", 500, "internal server error\n")
+	}
+	done := make(chan bool)
+	go func() {
+		s.expect("GET", "/wait?key=a", 200, "waited")
+		close(done)
+	}()
+	time.Sleep(150 * time.Millisecond)
+	s.expect("GET", "/wait?key=a", 429, "too many concurrent requests")
+	s.expect("GET", "/fail?key=b", 500, "internal server error\n")
+	<-done
+	s.expect("GET", "/wait?key=a", 200, "waited")
+}
+
+// TestServerAsksRedis uses a stand-in, which gives one answer and then closes
+// the connection, or keeps it.
+func TestServerAsksRedis(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	type step struct {
+		answer string
+		closes bool
+	}
+	steps, asked := make(chan step, 100), make(chan string, 100)
+	connections := make(chan bool, 100)
+	go func() {
+		for {
+			connection, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			connections <- true
+			go func() {
+				defer connection.Close()
+				buffer := make([]byte, 4096)
+				for {
+					// Each command is small enough for one read.
+					count, err := connection.Read(buffer)
+					if err != nil {
+						return
+					}
+					asked <- string(buffer[:count])
+					step := <-steps
+					if step.answer == "" {
+						time.Sleep(time.Second)
+						return
+					}
+					_, _ = io.WriteString(connection, step.answer)
+					if step.closes {
+						return
+					}
+				}
+			}()
+		}
+	}()
+	s := start(t, t.TempDir(), limitsProgram, "CAJA_REDIS_ADDR="+listener.Addr().String())
+	expect := func(status int, body, remaining string) {
+		t.Helper()
+		response := s.expect("GET", "/shared?key=k", status, body)
+		if got := response.Header.Get("X-RateLimit-Remaining"); got != remaining {
+			t.Errorf("got %q remaining, want %q", got, remaining)
+		}
+	}
+
+	steps <- step{answer: "*2\r\n:1\r\n:60\r\n"}
+	expect(200, "shared", "4")
+	command := <-asked
+	if !strings.HasPrefix(command, "*5\r\n$4\r\nEVAL\r\n") ||
+		!strings.HasSuffix(command, "\r\n$1\r\n1\r\n$25\r\ncaja:ratelimit:5:60:é\r\nk\r\n$2\r\n60\r\n") {
+		t.Errorf("got the command %q", command)
+	}
+	steps <- step{answer: "*2\r\n:6\r\n:7\r\n", closes: true}
+	expect(429, "too many requests", "0")
+	if count := len(connections); count != 1 {
+		t.Errorf("it made %d connections for two requests in a row", count)
+	}
+	// It connects again when Redis has closed the connection.
+	time.Sleep(50 * time.Millisecond)
+	steps <- step{answer: "*2\r\n:2\r\n:60\r\n"}
+	expect(200, "shared", "3")
+
+	// Whatever goes wrong, the request may go on.
+	steps <- step{answer: "-ERR unknown command\r\n"}
+	expect(200, "shared", "")
+	begin := time.Now()
+	steps <- step{}
+	done := make(chan bool)
+	go func() {
+		expect(200, "shared", "")
+		close(done)
+	}()
+	time.Sleep(50 * time.Millisecond)
+	s.expect("GET", "/free", 200, "free")
+	if passed := time.Since(begin); passed > 180*time.Millisecond {
+		t.Errorf("another request had to wait for %v", passed)
+	}
+	<-done
+	if passed := time.Since(begin); passed > 800*time.Millisecond {
+		t.Errorf("it waited %v for Redis", passed)
+	}
+}

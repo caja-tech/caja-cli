@@ -10,6 +10,7 @@ use std::time::Instant;
 use crate::builtins::{map_key, position};
 use crate::host::Host;
 use crate::http::client::Client;
+use crate::http::limits::{Limiter, Pass};
 use crate::http::routes::Routes;
 use crate::http::{Event, Network, Request, Response, server};
 use crate::http_values;
@@ -177,8 +178,9 @@ struct Machine<'a> {
     servers: Vec<Option<Server>>,
     /// Why the program ends, although its tasks could go on.
     given_up: Option<Failure>,
-    /// Where the answers to the requests that the program sent go, by number.
-    sending: HashMap<u64, Register>,
+    /// Where the answers go to what the program asked for over the network, by
+    /// number.
+    sending: HashMap<u64, Option<Register>>,
 }
 
 impl<'a> Machine<'a> {
@@ -207,10 +209,7 @@ impl<'a> Machine<'a> {
     /// The verifier has already checked the type of every operand, so the
     /// other cases of these three can't happen.
     fn number(&self, register: Register) -> Number {
-        match self.get(register) {
-            Value::Number(number) => *number,
-            other => unreachable!("expected a Number, found {other:?}"),
-        }
+        number(self.get(register))
     }
 
     fn boolean(&self, register: Register) -> bool {
@@ -336,6 +335,12 @@ impl<'a> Machine<'a> {
                     let response = response.map(|r| http_values::response(&types.response, r));
                     let response = response.unwrap_or(Value::Nil);
                     self.others.answer(number, register, response);
+                }
+                Event::Decision { number, decision } => {
+                    if let Some(register) = self.sending.remove(&number) {
+                        let pass = Value::Pass(Rc::new(decision.into()));
+                        self.others.answer(number, register, pass);
+                    }
                 }
                 Event::Stopped { server, unfinished } => {
                     if unfinished > 0 {
@@ -720,12 +725,29 @@ impl<'a> Machine<'a> {
                 Op::System(d, SystemCall::Send, arguments) => {
                     let number = self.others.next_number();
                     self.send(number, arguments)?;
-                    if let Some(d) = d {
-                        self.sending.insert(number, *d);
-                    }
+                    self.sending.insert(number, *d);
                     let context = self.pause();
                     self.others.wait_for(number, context);
                     return Ok(Stop::Parked);
+                }
+                Op::System(d, SystemCall::Admit, arguments) => {
+                    let (Value::Limiter(limiter), Value::String(key)) =
+                        (self.get(arguments[0]), self.get(arguments[1]))
+                    else {
+                        unreachable!("the verifier checks the type of every operand");
+                    };
+                    let (limiter, key) = (limiter.clone(), key.clone());
+                    let number = self.others.next_number();
+                    let pass = limiter.admit(&key, number, self.network.sender());
+                    let Some(pass) = pass else {
+                        self.sending.insert(number, *d);
+                        let context = self.pause();
+                        self.others.wait_for(number, context);
+                        return Ok(Stop::Parked);
+                    };
+                    if let Some(d) = d {
+                        self.set(*d, Value::Pass(Rc::new(pass)));
+                    }
                 }
                 Op::System(d, call, arguments) => {
                     let result = self.system(*call, arguments)?;
@@ -1077,7 +1099,30 @@ impl<'a> Machine<'a> {
                 let client = Client::new(base, http_values::read_headers(get(1)))?;
                 return Ok(Value::Client(Rc::new(client)));
             }
-            SystemCall::Sleep | SystemCall::Serve | SystemCall::Send => {
+            SystemCall::LimitRate => {
+                let limiter = Limiter::rate(number(get(0)), number(get(1)))?;
+                return Ok(Value::Limiter(limiter));
+            }
+            SystemCall::LimitConcurrency => {
+                return Ok(Value::Limiter(Limiter::concurrency(number(get(0)))?));
+            }
+            SystemCall::LimitSharedRate => {
+                let limiter = Limiter::shared(number(get(0)), number(get(1)))?;
+                return Ok(Value::Limiter(limiter));
+            }
+            SystemCall::Refusal => {
+                let types = self.http_types();
+                return Ok(http_values::refusal(
+                    &types.response,
+                    &pass(get(0)).decision,
+                ));
+            }
+            SystemCall::Finish => {
+                let pass = pass(get(0));
+                pass.finish();
+                return Ok(http_values::with_headers(get(1).clone(), &pass.decision));
+            }
+            SystemCall::Sleep | SystemCall::Serve | SystemCall::Send | SystemCall::Admit => {
                 unreachable!("execute handles these")
             }
         }
@@ -1155,6 +1200,20 @@ fn refuse(reply: &Sender<Response>, failure: Failure) {
         headers: Vec::new(),
         body: "internal server error\n".to_string(),
     });
+}
+
+fn number(value: &Value) -> Number {
+    match value {
+        Value::Number(number) => *number,
+        other => unreachable!("expected a Number, found {other:?}"),
+    }
+}
+
+fn pass(value: &Value) -> &Pass {
+    match value {
+        Value::Pass(pass) => pass,
+        other => unreachable!("expected a pass, found {other:?}"),
+    }
 }
 
 fn router(value: &Value) -> &Router {

@@ -5,6 +5,8 @@
 
 pub mod client;
 mod files;
+pub mod limits;
+mod redis;
 pub mod routes;
 pub mod server;
 mod stop;
@@ -13,6 +15,8 @@ mod wire;
 use std::collections::VecDeque;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
+
+use limits::Decision;
 
 /// Names and values, in the order they were sent.
 pub type Headers = Vec<(String, String)>;
@@ -50,6 +54,8 @@ pub enum Event {
         number: u64,
         response: Option<Response>,
     },
+    /// What a limiter that asked Redis says about the request with this number.
+    Decision { number: u64, decision: Decision },
     /// The program was asked to stop, so this server takes no more requests.
     /// It gave up waiting for the answers to the unfinished ones.
     Stopped { server: usize, unfinished: usize },

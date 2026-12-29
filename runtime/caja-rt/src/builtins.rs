@@ -45,6 +45,12 @@ pub fn system_call(name: &str) -> Option<SystemCall> {
         "http.serve" => SystemCall::Serve,
         "http.newClient" => SystemCall::NewClient,
         "http.send" => SystemCall::Send,
+        "http.limitRate" => SystemCall::LimitRate,
+        "http.limitConcurrency" => SystemCall::LimitConcurrency,
+        "http.limitSharedRate" => SystemCall::LimitSharedRate,
+        "http.admit" => SystemCall::Admit,
+        "http.refusal" => SystemCall::Refusal,
+        "http.finish" => SystemCall::Finish,
         _ => return None,
     })
 }

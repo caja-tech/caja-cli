@@ -105,7 +105,7 @@ func (p *signatureParser) typ() Type {
 		return Map{key, p.typ()}
 	} else {
 		switch word := p.word(); Basic(word) {
-		case Number, String, Boolean, Date, Instant, Duration, Any, Nothing, Router, Client:
+		case Number, String, Boolean, Date, Instant, Duration, Any, Nothing, Router, Client, Limiter, Pass:
 			typ = Basic(word)
 		case "fn":
 			p.expect("(")
@@ -208,8 +208,9 @@ func (g *generator) builtin(module, function string, given []ast.Expression, tar
 			g.fail("invalid format '%s': it needs exactly one of %%s, %%v, %%d, %%f and %%t", format.Value)
 		}
 	}
+	helper, isHelper := g.httpHelper(name)
 	candidates, ok := signatures()[name]
-	if !ok && name != "http.listen" {
+	if !ok && !isHelper {
 		g.unsupported(name)
 	}
 	container, _ := g.symbolOf(first(given))
@@ -220,9 +221,11 @@ func (g *generator) builtin(module, function string, given []ast.Expression, tar
 			g.unsupported("using the result of a function that returns nothing")
 		}
 	}
-	if name == "http.listen" {
-		arguments[0], arguments[1] = g.ensure(arguments[0], Router), g.ensure(arguments[1], Number)
-		return g.emitCall("call", Call("@"+g.listenFunction().Name, arguments), Nothing, target)
+	if isHelper {
+		for i, parameter := range helper.Parameters {
+			arguments[i] = g.ensure(arguments[i], parameter.Type)
+		}
+		return g.emitCall("call", Call("@"+helper.Name, arguments), helper.Result, target)
 	}
 	if m, ok := withoutNil(container).(*symbol.MapSymbol); ok && name == "map.keys" {
 		if key, ok := g.typeFor(m.Key).(Named); ok {
@@ -300,8 +303,8 @@ func (g *generator) builtinValue(module, name string, target func(Type) string) 
 		return register
 	}
 	fullName := module + "." + name
-	if fullName == "http.listen" {
-		return g.closure(g.listenFunction(), nil, target)
+	if helper, ok := g.httpHelper(fullName); ok {
+		return g.closure(helper, nil, target)
 	}
 	functions, _, _ := symbol.GetStandardModule(module)
 	_, hasType := functions[name].(*symbol.FunctionSymbol)

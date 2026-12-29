@@ -13,6 +13,7 @@ use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
 use crate::http::client::Client;
+use crate::http::limits::{Limiter, Pass};
 use crate::number::Number;
 use crate::time::{Date, Duration, Instant};
 use crate::trap::Failure;
@@ -40,6 +41,8 @@ pub enum Value {
     Task(Rc<Task>),
     Router(Rc<Router>),
     Client(Rc<Client>),
+    Limiter(Rc<Limiter>),
+    Pass(Rc<Pass>),
 }
 
 /// Ordered as maps are read and printed: numbers by value, then strings by
@@ -207,6 +210,8 @@ impl Value {
             Value::Task(_) => "a task",
             Value::Router(_) => "a router",
             Value::Client(_) => "a client",
+            Value::Limiter(_) => "a limiter",
+            Value::Pass(_) => "a pass",
         }
     }
 
@@ -476,7 +481,9 @@ impl Hash for Value {
                 | Value::Cell(_)
                 | Value::Active(_)
                 | Value::Router(_)
-                | Value::Client(_) => {}
+                | Value::Client(_)
+                | Value::Limiter(_)
+                | Value::Pass(_) => {}
                 Value::Task(task) => task.number.hash(state),
                 Value::Number(number) => number.hash(state),
                 Value::Boolean(boolean) => boolean.hash(state),
@@ -546,6 +553,8 @@ fn same_level<'a>(a: &'a Value, b: &'a Value, pending: &mut Vec<(&'a Value, &'a 
         (Value::Task(a), Value::Task(b)) => Rc::ptr_eq(a, b),
         (Value::Router(a), Value::Router(b)) => Rc::ptr_eq(a, b),
         (Value::Client(a), Value::Client(b)) => Rc::ptr_eq(a, b),
+        (Value::Limiter(a), Value::Limiter(b)) => Rc::ptr_eq(a, b),
+        (Value::Pass(a), Value::Pass(b)) => Rc::ptr_eq(a, b),
         _ => false,
     }
 }
@@ -591,6 +600,8 @@ impl fmt::Display for Value {
                 Value::Task(_) => f.write_str("task")?,
                 Value::Router(_) => f.write_str("router")?,
                 Value::Client(_) => f.write_str("client")?,
+                Value::Limiter(_) => f.write_str("limiter")?,
+                Value::Pass(_) => f.write_str("pass")?,
                 Value::Array(array) => {
                     f.write_str("[")?;
                     for (index, item) in array.items.iter().enumerate() {

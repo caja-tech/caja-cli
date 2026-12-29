@@ -59,6 +59,7 @@ func Generate(program *ast.Program, a *analyzer.Analyzer) (module *Module, err e
 		replaced:    map[ast.Expression]string{},
 		elements:    map[ast.Expression]symbol.Symbol{},
 		wrappers:    map[string]*Function{},
+		helpers:     map[string]*Function{},
 		httpStructs: map[string]Named{},
 	}
 	// Generation is deeply recursive and stops at the first problem, so fail
@@ -122,8 +123,8 @@ type generator struct {
 	wrappers map[string]*Function
 	// httpStructs holds the structs of the http module that the program uses.
 	httpStructs map[string]Named
-	// listen is the function for http.listen, if the program uses that.
-	listen  *Function
+	// helpers are the functions that httpHelper has made, by name.
+	helpers map[string]*Function
 	current *body
 }
 

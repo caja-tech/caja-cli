@@ -90,7 +90,11 @@ pub fn write(value: &Value) -> Result<String, String> {
                 rest.push(Part::Text("}"));
             }
             Value::Closure(_) => return Err("a function has no JSON form".to_string()),
-            Value::Task(_) | Value::Router(_) | Value::Client(_) => {
+            Value::Task(_)
+            | Value::Router(_)
+            | Value::Client(_)
+            | Value::Limiter(_)
+            | Value::Pass(_) => {
                 return Err(format!("{} has no JSON form", value.kind()));
             }
             Value::Unset | Value::Cell(_) | Value::Active(_) => {

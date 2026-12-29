@@ -88,6 +88,12 @@ pub enum SystemCall {
     Serve,
     NewClient,
     Send,
+    LimitRate,
+    LimitConcurrency,
+    LimitSharedRate,
+    Admit,
+    Refusal,
+    Finish,
 }
 
 /// An operand whose value ends up somewhere else.
@@ -126,6 +132,8 @@ pub enum Check {
     Duration,
     Router,
     Client,
+    Limiter,
+    Pass,
     Struct(Box<[Rc<StructType>]>),
     Array(Box<Check>),
     /// For the keys and the values.
@@ -153,7 +161,9 @@ impl Check {
             | (Check::Instant, Value::Instant(_))
             | (Check::Duration, Value::Duration(_))
             | (Check::Router, Value::Router(_))
-            | (Check::Client, Value::Client(_)) => true,
+            | (Check::Client, Value::Client(_))
+            | (Check::Limiter, Value::Limiter(_))
+            | (Check::Pass, Value::Pass(_)) => true,
             (Check::Struct(types), Value::Struct(value)) => {
                 types.iter().any(|ty| Rc::ptr_eq(ty, &value.ty))
             }

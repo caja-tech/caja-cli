@@ -272,9 +272,7 @@ func TestGenerateKeepsEveryDigit(t *testing.T) {
 
 func TestGenerateRejectsWhatItCannotCompile(t *testing.T) {
 	for source, want := range map[string]string{
-		"import \"http\"\nlet a = http.rateLimiter\n":                 "http.rateLimiter as a value (pricing.caja:2)",
-		"import { rateLimiter } from \"http\"\nlet a = rateLimiter\n": "http.rateLimiter as a value (pricing.caja:2)",
-		"import \"date\"\nlet a = date.year\n":                        "year as a value (pricing.caja:2)",
+		"import \"date\"\nlet a = date.year\n": "year as a value (pricing.caja:2)",
 	} {
 		_, err := generate(t, source)
 		var unsupported *il.UnsupportedError

@@ -45,6 +45,14 @@ http.serve(Router, Number, [fn(http.Request) -> http.Response]) -> Nothing needs
 http.newClient(String, map[String]String) -> Client needs http
 http.send(Client, String, String, String) -> http.Response? needs http
 
+; A limiter gives a pass for each request, which says whether it may go on.
+http.limitRate(Number, Number) -> Limiter needs http
+http.limitConcurrency(Number) -> Limiter needs http
+http.limitSharedRate(Number, Number) -> Limiter needs http
+http.admit(Limiter, String) -> Pass needs http
+http.refusal(Pass) -> http.Response? needs http
+http.finish(Pass, http.Response) -> http.Response needs http
+
 http.parseJSON(String) -> map[String]Any
 http.toJSON(T) -> String
 

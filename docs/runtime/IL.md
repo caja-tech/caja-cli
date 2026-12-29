@@ -1,6 +1,6 @@
 # Caja IL, version 1
 
-Status: **draft**, implemented up to part 2 of phase 6 of [PLAN.md](PLAN.md): the whole language, and every built-in except the limiters of `http`.
+Status: **draft**, implemented up to phase 6 of [PLAN.md](PLAN.md): the whole language and every built-in.
 
 Caja IL is the typed, human-readable intermediate language between the Caja compiler (Go) and the Caja runtime (Rust).
 
@@ -271,11 +271,11 @@ A built-in is `native` or `sys`, and never both. The split is what makes a progr
 | `time` | `time.now`, `time.since`, `time.sleep`, `date.today` |
 | `rand` | `math.rand` |
 | `fs` | `doc.write` |
-| `http` | Everything a router or a client does; later also the limiters |
+| `http` | Everything a router, a client or a limiter does |
 
 The verifier rejects a `sys` call whose effect isn't listed in `.needs`. Version 1 allows every listed effect; a later version can let the user deny some.
 
-`Router` and `Client` are types of their own, with no fields: only the calls in the section on HTTP below use them. Any other value that has a router shares it. `http.Request` and `http.Response` are ordinary structs, which the compiler declares when a program uses them. A program with `.needs http` must declare both, with exactly the fields in the `http` module, since the runtime makes and reads them. The response helpers (`http.ok`, `http.text`, `http.json`, `http.notFound`, `http.badRequest`, `http.serverError`) compile to a `struct` instruction.
+`Router`, `Client`, `Limiter` and `Pass` are types of their own, with no fields: only the calls in the section on HTTP below use them. Any other value that has a router shares it. `http.Request` and `http.Response` are ordinary structs, which the compiler declares when a program uses them. A program with `.needs http` must declare both, with exactly the fields in the `http` module, since the runtime makes and reads them. The response helpers (`http.ok`, `http.text`, `http.json`, `http.notFound`, `http.badRequest`, `http.serverError`) compile to a `struct` instruction.
 
 A built-in used as a value, as in `let up = string.toUpper`, becomes a function that calls it. That works for the modules whose functions have a type in the compiler: `string`, `array`, `map`, `math` and `http`, but not `date`, `time` or `log`.
 
@@ -296,6 +296,9 @@ A built-in used as a value, as in `let up = string.toUpper`, becomes a function 
 | `router.use(middleware)` | `http.use` |
 | `client.get(path)`, `client.post(path, body)` and the others | `http.send(%client, "GET", %path, %body)`, with an empty body where there is none |
 | `http.listen(router, port)` | A call to `@http.listen`, which the compiler adds. It puts the middleware around each handler, the first one outermost, and passes the result to `http.serve` |
+| `http.rateLimiter(perSecond, burst, key)` | A call to `@http.rateLimiter`, which the compiler adds. It makes a limiter with `http.limitRate`, and returns middleware around it |
+| `http.concurrencyLimiter(most, key)` | The same with `http.limitConcurrency` |
+| `http.distributedRateLimiter(most, seconds, key)` | The same with `http.limitSharedRate` |
 
 **Serving.** `http.serve` starts the server and parks its task until the server stops. Each request is a task of its own (section 10), so one that waits doesn't hold up the others. Sockets are read and written by other threads, which never run Caja code. The variable `CAJA_HTTP_PORT` replaces the port.
 
@@ -309,6 +312,14 @@ A built-in used as a value, as in `let up = string.toUpper`, becomes a function 
 - **Stopping:** on Ctrl+C or `SIGTERM`, a server takes no more connections, and finishes the requests it has. `http.serve` then returns, and the program goes on after `http.listen`. If a request isn't answered after 10 seconds, the program ends with an error instead. A second signal, at least a second after the first, ends it at once, with code 128 plus the signal's number. A program without a server ends at the first signal, as usual.
 
 **Requests.** `http.newClient(url, headers)` traps if the URL isn't `http` or `https`, or a header is invalid. `http.send` parks its task until the answer is there. The result is `nil` if there is no complete answer within 15 seconds, or its certificate isn't valid. Any status is an answer. Up to 10 redirects are followed; a request that goes on to another server doesn't take the client's headers there, since they can hold keys.
+
+**Limiters.** The middleware of a limiter calls `key` with the request, and `http.admit(%limiter, %key)` gives a `Pass`. If `http.refusal(%pass)` isn't `nil`, that is the response, with status 429. Otherwise the handler runs, and `http.finish(%pass, %response)` adds the limiter's headers. Requests with different keys don't affect each other. A limiter used for several routes counts them together.
+
+- `http.limitRate(perSecond, burst)` allows `burst` requests at once, and gives back `perSecond` of them each second, also when that is a fraction. It uses real time.
+- `http.limitConcurrency(most)` allows `most` requests to run at the same time. A request makes room when it ends, even with an error.
+- `http.limitSharedRate(most, seconds)` allows `most` requests from the first one until that many seconds later. Redis keeps the count, at the `host:port` in `CAJA_REDIS_ADDR`, so several servers can share it. The task is parked until the answer is there. If there is none within 200 milliseconds, or no address, the request may go on, and gets no headers. The key in Redis is `caja:ratelimit:most:seconds:key`.
+- **Headers:** `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset` (the seconds until all requests are back), or `X-Concurrency-Limit` and `X-Concurrency-Remaining`. A refusal because of a rate also has `Retry-After`, of at least 1 second.
+- A rate that isn't more than 0 traps, and so does any other number that isn't whole and at least 1.
 
 ### Text, arrays and maps
 
@@ -514,6 +525,7 @@ Each difference below was checked by running the current backend, except the one
 | A response with a status outside 200 to 599 | Sends most of them | Status 500 |
 | A route for `/a/:rest*` next to a folder on `/a/b` | Panics in `http.listen` | The folder goes first |
 | `POST` to a folder | The file | Status 405 |
+| `http.rateLimiter(0, 1, key)`, or a limit such as 1.5 | Accepts it | Trap |
 | The proxy in `HTTP_PROXY`, and HTTP/2 to `https` servers | Used | Not used |
 | `log.export` of an array or a map | `{"Data":[1,2]}` | `[1,2]` |
 | `http.toJSON` of a struct field `Name` | `"name"` | `"Name"` |
