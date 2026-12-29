@@ -217,9 +217,10 @@ func (a *Analyzer) markWildcardAmbiguous(name, moduleName string) {
 	}
 }
 
-// GetGlobalType retrieves a type from the global type registry
+// GetGlobalType retrieves a type from the global type registry, which may be
+// the definition of a generic one
 func (a *Analyzer) GetGlobalType(name string) (symbol.Symbol, bool) {
-	return a.findTypeSymbolInTypes(name)
+	return a.findTypeSymbolInTypesRaw(name)
 }
 
 // markVarMoved marks a variable as moved in its declaration scope.

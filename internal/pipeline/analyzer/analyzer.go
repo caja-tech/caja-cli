@@ -637,7 +637,7 @@ func (a *Analyzer) analyzeMapLiteral(n *ast.MapLiteral) symbol.Symbol {
 			isValidKey := false
 			if keySym.Type() == environment.STRING_OBJ || keySym.Type() == environment.NUMBER_OBJ || keySym.Type() == environment.ANY_OBJ {
 				isValidKey = true
-			} else if structDef := structDefinition(keySym); structDef != nil {
+			} else if structDef := symbol.StructDefinition(keySym); structDef != nil {
 				if keyField, exists := structDef.Fields["key"]; exists {
 					if fnSym, ok := keyField.Type.(*symbol.FunctionSymbol); ok {
 						if fnSym.ReturnType().Type() == environment.STRING_OBJ {
@@ -662,19 +662,6 @@ func (a *Analyzer) analyzeMapLiteral(n *ast.MapLiteral) symbol.Symbol {
 	}
 
 	return symbol.NewMapSymbol(firstKeySymbol, firstValueSymbol)
-}
-
-// structDefinition returns the definition of the struct type sym, or nil if it
-// is something else. A struct literal is an instance, while what a function
-// returns or takes is the definition itself.
-func structDefinition(sym symbol.Symbol) *symbol.StructDefSymbol {
-	switch s := sym.(type) {
-	case *symbol.StructInstanceSymbol:
-		return s.Def
-	case *symbol.StructDefSymbol:
-		return s
-	}
-	return nil
 }
 
 // analyzeFunctionLiteral analyzes a function definition within a new scope,
@@ -2280,14 +2267,9 @@ func (a *Analyzer) analyzeCallExpression(n *ast.CallExpression) symbol.Symbol {
 				}
 			}
 		}
-		for _, param := range fnSymbol.TypeParameters {
-			if _, ok := inferredTypes[param]; !ok {
-				inferredTypes[param] = symbol.AnySymbol()
-			}
-		}
 		for i, arg := range argsToCheck {
 			if i < len(fnSymbol.ParamTypes()) && isEmptyLiteral(arg) {
-				argSymbols[i] = a.typeEmptyLiteral(arg, substituteTypes(fnSymbol.ParamTypes()[i], inferredTypes))
+				argSymbols[i] = a.typeEmptyLiteral(arg, instantiate(fnSymbol.ParamTypes()[i], fnSymbol, inferredTypes))
 			}
 		}
 	} else if len(n.TypeArguments) > 0 {
@@ -2299,17 +2281,15 @@ func (a *Analyzer) analyzeCallExpression(n *ast.CallExpression) symbol.Symbol {
 
 		if i < len(fnSymbol.ParamTypes()) {
 			expectedType := fnSymbol.ParamTypes()[i]
-			// Substitute inferred types
-			finalExpected := substituteTypes(expectedType, inferredTypes)
-
-			if !finalExpected.Equals(argSymbol) {
+			if !instantiate(expectedType, fnSymbol, inferredTypes).Equals(argSymbol) {
+				finalExpected := substituteTypes(expectedType, inferredTypes)
 				a.reportError(n.Token, fmt.Sprintf("type error: argument %d expected %s, got %s", i+1, finalExpected.String(), argSymbol.String()))
 			}
 		}
 	}
 
 	if fnSymbol.ReturnType() != nil {
-		return substituteTypes(fnSymbol.ReturnType(), inferredTypes)
+		return instantiate(fnSymbol.ReturnType(), fnSymbol, inferredTypes)
 	}
 
 	return symbol.AnySymbol()

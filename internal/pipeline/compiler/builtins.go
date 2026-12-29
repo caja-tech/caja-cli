@@ -683,6 +683,13 @@ func cajaShare[T cajaSharable](v T) T {
 	v.cajaSetShared()
 	return v
 }
+
+func cajaShareGeneric[T any](v T) T {
+	if s, ok := any(v).(cajaSharable); ok {
+		s.cajaSetShared()
+	}
+	return v
+}
 `)
 	}
 

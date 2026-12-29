@@ -1015,3 +1015,63 @@ let pick = array.head
 pick = array.last
 `, "line 3: 'pick' is a generic function, so it can't be replaced by another")
 }
+
+// BUG-32.
+func TestGenericFunctionWithAGenericStruct(t *testing.T) {
+	expectOutputOfFiles(t, map[string]string{
+		"lib.caja": "type Box<T> struct {\n\tvalue T\n}\nlet wrap = fn<T>(v: T) -> Box<T> { return Box::<T> { value: v } }\n",
+	}, `import "log"
+import "./lib"
+import { Box } from "./lib"
+type Point struct {
+	x Number
+}
+type Node<T> struct {
+	value T
+	next Node<T>?
+	size Number
+}
+let open = fn<T>(b: Box<T>) -> T { return b.value }
+let second = fn<A, B>(a: Box<A>, b: Box<B>) -> Box<B> { return b }
+let first = fn<T>(bs: [Box<T>]) -> T { return bs[0].value }
+let twice = fn<T>(v: T) -> [T] { return [v, v] }
+let number = Box::<Number> { value: 3 }
+log.info("open", open(number) + 1)
+log.info("module", lib.wrap("a").value)
+log.info("struct", open(lib.wrap(Point { x: 4 })).x)
+log.info("second", second(number, lib.wrap("b")).value)
+log.info("array", first([number]) + 1)
+log.info("nested", lib.wrap(lib.wrap(5)).value.value + 1)
+let last = Node::<Number> { value: 3, next: nil, size: 1 }
+let list = Node::<Number> { value: 1, next: Node::<Number> { value: 2, next: last, size: 2 }, size: 3 }
+log.info("recursive", list.next?.next?.size)
+let point = Point { x: 1 }
+let box = lib.wrap(point)
+let copy = open(box)
+copy.x = 9
+log.info("copies", point.x + box.value.x)
+let points = twice(Point { x: 1 })
+points[0].x = 5
+log.info("copies", points[1].x)
+`, `[INFO] open 4
+[INFO] module a
+[INFO] struct 4
+[INFO] second b
+[INFO] array 4
+[INFO] nested 6
+[INFO] recursive 1
+[INFO] copies 2
+[INFO] copies 1`)
+}
+
+func TestGenericStructsWithOtherTypeArgumentsDiffer(t *testing.T) {
+	dir := t.TempDir()
+	if _, _, _, err := script.ParseWithDir(`type Box<T> struct {
+	value T
+}
+let open = fn(b: Box<String>) -> String { return b.value }
+open(Box::<Number> { value: 1 })
+`, dir, filepath.Join(dir, "main.caja")); err == nil {
+		t.Error("a Box<Number> was accepted as a Box<String>")
+	}
+}

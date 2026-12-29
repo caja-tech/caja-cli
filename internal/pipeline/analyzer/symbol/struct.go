@@ -2,6 +2,7 @@ package symbol
 
 import (
 	"caja-cli/internal/pipeline/environment"
+	"strings"
 )
 
 // StructFieldSymbol represents a single field definition within a struct.
@@ -18,6 +19,39 @@ type StructDefSymbol struct {
 	InstantiatedTypes []Symbol
 	Fields            map[string]StructFieldSymbol
 	FilePath          string
+	// Generic is the definition that this is an instance of, or nil.
+	Generic *StructDefSymbol
+}
+
+// StructDefinition returns the definition of the struct type sym, or nil if it
+// is something else. A struct literal is an instance, while what a function
+// returns or takes is the definition itself.
+func StructDefinition(sym Symbol) *StructDefSymbol {
+	switch s := sym.(type) {
+	case *StructInstanceSymbol:
+		return s.Def
+	case *StructDefSymbol:
+		return s
+	}
+	return nil
+}
+
+// isSameStruct reports whether a and b are the same struct, given the same
+// type arguments.
+func isSameStruct(a, b *StructDefSymbol) bool {
+	if a.Name != b.Name {
+		return false
+	}
+	if len(a.InstantiatedTypes) != len(b.InstantiatedTypes) {
+		return true // one of them is the generic definition
+	}
+	for i, typeArg := range a.InstantiatedTypes {
+		other := b.InstantiatedTypes[i]
+		if typeArg.Type() != environment.ANY_OBJ && other.Type() != environment.ANY_OBJ && !typeArg.Equals(other) {
+			return false
+		}
+	}
+	return true
 }
 
 // NewStructDefSymbol creates and returns a new StructDefSymbol.
@@ -43,14 +77,14 @@ func (sds *StructDefSymbol) Equals(other Symbol) bool {
 		if len(sds.Fields) == 0 && len(otherInstance.Def.Fields) == 0 {
 			return true
 		}
-		return sds.Name == otherInstance.Def.Name
+		return isSameStruct(sds, otherInstance.Def)
 	}
 
 	if otherDef, ok := other.(*StructDefSymbol); ok {
 		if len(sds.Fields) == 0 && len(otherDef.Fields) == 0 {
 			return true
 		}
-		return sds.Name == otherDef.Name
+		return isSameStruct(sds, otherDef)
 	}
 
 	if otherConstraint, ok := other.(*ConstraintSymbol); ok {
@@ -93,7 +127,7 @@ func (sis *StructInstanceSymbol) Equals(other Symbol) bool {
 			if len(sis.Def.Fields) == 0 && len(otherDef.Fields) == 0 {
 				return true
 			}
-			return sis.Def.Name == otherDef.Name
+			return isSameStruct(sis.Def, otherDef)
 		}
 		if otherConstraint, ok := other.(*ConstraintSymbol); ok {
 			return sis.Equals(otherConstraint.BaseType)
@@ -105,15 +139,22 @@ func (sis *StructInstanceSymbol) Equals(other Symbol) bool {
 		return true
 	}
 
-	return sis.Def.Name == otherInstance.Def.Name
+	return isSameStruct(sis.Def, otherInstance.Def)
 }
 
 // String returns the string representation of the struct definition type.
 func (sds *StructDefSymbol) String() string {
-	return string(sds.Type())
+	if len(sds.InstantiatedTypes) == 0 {
+		return sds.Name
+	}
+	typeArgs := make([]string, len(sds.InstantiatedTypes))
+	for i, typeArg := range sds.InstantiatedTypes {
+		typeArgs[i] = typeArg.String()
+	}
+	return sds.Name + "<" + strings.Join(typeArgs, ", ") + ">"
 }
 
 // String returns the string representation of the struct instance type.
 func (sis *StructInstanceSymbol) String() string {
-	return string(sis.Type())
+	return sis.Def.String()
 }

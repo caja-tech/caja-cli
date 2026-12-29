@@ -3,6 +3,7 @@ package analyzer
 import (
 	"caja-cli/internal/pipeline/analyzer/symbol"
 	"fmt"
+	"maps"
 )
 
 // inferTypes recursively walks the expected type and the actual type to resolve
@@ -55,6 +56,18 @@ func inferTypes(expected symbol.Symbol, actual symbol.Symbol, inferred map[strin
 		}
 	}
 
+	// If expected is an instance of a generic struct
+	if expStruct := symbol.StructDefinition(expected); expStruct != nil {
+		actStruct := symbol.StructDefinition(actual)
+		if actStruct != nil && actStruct.Name == expStruct.Name && len(actStruct.InstantiatedTypes) == len(expStruct.InstantiatedTypes) {
+			for i, typeArg := range expStruct.InstantiatedTypes {
+				if err := inferTypes(typeArg, actStruct.InstantiatedTypes[i], inferred); err != nil {
+					return err
+				}
+			}
+		}
+	}
+
 	// Basic types, Nullable, etc... just pass as they are if no generics inside.
 	// For nullable, we unwrap if both are nullable
 	if expNull, ok := expected.(*symbol.NullableSymbol); ok {
@@ -72,6 +85,20 @@ func substituteTypes(target symbol.Symbol, inferred map[string]symbol.Symbol) sy
 		return target
 	}
 	return substituteTypesWithVisited(target, inferred, make(map[symbol.Symbol]symbol.Symbol))
+}
+
+// instantiate replaces the type parameters of function in part, one of its own
+// types. The ones that a call says nothing about become Any.
+func instantiate(part symbol.Symbol, function *symbol.FunctionSymbol, inferred map[string]symbol.Symbol) symbol.Symbol {
+	if len(function.TypeParameters) == 0 {
+		return part
+	}
+	all := make(map[string]symbol.Symbol, len(function.TypeParameters))
+	for _, param := range function.TypeParameters {
+		all[param] = symbol.AnySymbol()
+	}
+	maps.Copy(all, inferred)
+	return substituteTypes(part, all)
 }
 
 func substituteTypesWithVisited(target symbol.Symbol, inferred map[string]symbol.Symbol, visited map[symbol.Symbol]symbol.Symbol) symbol.Symbol {
@@ -111,21 +138,43 @@ func substituteTypesWithVisited(target symbol.Symbol, inferred map[string]symbol
 		return &symbol.NullableSymbol{Underlying: substituteTypesWithVisited(nullType.Underlying, inferred, visited)}
 	}
 
+	if instance, ok := target.(*symbol.StructInstanceSymbol); ok {
+		return symbol.NewStructInstanceSymbol(substituteTypesWithVisited(instance.Def, inferred, visited).(*symbol.StructDefSymbol))
+	}
+
 	if structDef, ok := target.(*symbol.StructDefSymbol); ok {
-		var instantiated []symbol.Symbol
-		for _, tp := range structDef.TypeParameters {
-			if inferredType, exists := inferred[tp]; exists {
-				instantiated = append(instantiated, inferredType)
-			}
+		if len(structDef.TypeParameters) == 0 && len(structDef.InstantiatedTypes) == 0 {
+			return structDef
 		}
 
 		newStruct := &symbol.StructDefSymbol{
-			Name:              structDef.Name,
-			TypeParameters:    nil, // fully instantiated
-			InstantiatedTypes: instantiated,
-			Fields:            make(map[string]symbol.StructFieldSymbol),
+			Name:           structDef.Name,
+			TypeParameters: nil, // fully instantiated
+			Fields:         make(map[string]symbol.StructFieldSymbol),
+			FilePath:       structDef.FilePath,
+			Generic:        structDef.Generic,
 		}
 		visited[target] = newStruct
+		for _, typeArg := range structDef.InstantiatedTypes {
+			newStruct.InstantiatedTypes = append(newStruct.InstantiatedTypes, substituteTypesWithVisited(typeArg, inferred, visited))
+		}
+		if len(structDef.TypeParameters) > 0 {
+			newStruct.Generic = structDef
+			isItself := true
+			for _, tp := range structDef.TypeParameters {
+				if typeArg, exists := inferred[tp]; exists {
+					newStruct.InstantiatedTypes = append(newStruct.InstantiatedTypes, typeArg)
+					generic, isGeneric := typeArg.(*symbol.GenericSymbol)
+					isItself = isItself && isGeneric && generic.Name == tp
+				}
+			}
+			if isItself {
+				// As in a field of the struct's own type, which is resolved
+				// before the definition has all its fields.
+				newStruct.Fields = structDef.Fields
+				return newStruct
+			}
+		}
 
 		for name, field := range structDef.Fields {
 			newStruct.Fields[name] = symbol.StructFieldSymbol{

@@ -753,7 +753,8 @@ func identifierReadAfterWalk(node ast.Node, name string, afterLine, afterCol int
 // iteration's in-place mutation corrupt what the next iteration reads.
 func maybeShareValue(sourceExpr ast.Expression, code string, ctx *transpileContext) string {
 	sym, _ := ctx.analyzer.GetSymbol(sourceExpr)
-	if !isSharableSymbol(sym) || isOwned(sourceExpr) {
+	_, isGeneric := withoutNil(sym).(*symbol.GenericSymbol)
+	if !isGeneric && !isSharableSymbol(sym) || isOwned(sourceExpr) {
 		return code
 	}
 
@@ -769,6 +770,10 @@ func maybeShareValue(sourceExpr ast.Expression, code string, ctx *transpileConte
 	}
 
 	ctx.usedModules["cow_shared"] = true
+	if isGeneric {
+		// Whether it can be shared is only known for the type it stands for.
+		return fmt.Sprintf("cajaShareGeneric(%s)", code)
+	}
 	return fmt.Sprintf("cajaShare(%s)", code)
 }
 
