@@ -35,7 +35,7 @@ Two cross-cutting support packages sit underneath/beside that chain:
 
 ## The Caja runtime
 
-Programs run on a runtime written in Rust, so users need no other tools. Read [docs/runtime/PLAN.md](docs/runtime/PLAN.md) for the phases and [docs/runtime/IL.md](docs/runtime/IL.md) for the language it runs.
+Programs run on a runtime written in Rust, so users need no other tools. Read [docs/runtime/PLAN.md](docs/runtime/PLAN.md) for the phases, [docs/runtime/PLAN-2.md](docs/runtime/PLAN-2.md) for what comes next, and [docs/runtime/IL.md](docs/runtime/IL.md) for the language it runs.
 
 - **[internal/ilruntime](internal/ilruntime/ilruntime.go)** — finds `caja-rt` (`CAJA_RT`, or next to `caja`) and runs it, for `start`, `run`, `build`, `serve` and `listen`. For `build --os/--arch` it downloads the runtime for another system from npm.
 - **[internal/bundle](internal/bundle/bundle.go)** — puts a program's IL into a copy of `caja-rt`, which makes the executable that `caja build` writes. Signs it again on macOS.

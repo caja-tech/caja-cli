@@ -35,7 +35,7 @@ The goal was to replace the Go backend with [Caja IL](IL.md) and a Rust runtime,
 ## Phase 0: Foundations (done)
 
 - Set up the Rust workspace in `runtime/` with a pinned Rust version.
-- Create the conformance suite: each program has an expected output, plus an optional separate one for the Go backend, used only for the differences in IL.md section 13.
+- Create the conformance suite: each program has an expected output, plus an optional separate one for the Go backend, used only for the known differences.
 - Write conformance programs for the existing language features. 28 of the 49 samples print nothing, so comparing their output would prove nothing.
 - Keep number literals exact: the parser stores a `float64`, so the IL generator must use the token's original text.
 
@@ -134,9 +134,6 @@ Main risk: macOS on Apple silicon requires signed executables, and adding data t
 
 **Done when** nothing in the repository downloads or runs a Go toolchain on the user's machine.
 
-## Later, not part of this plan
+## Later
 
-- **Trace mode:** `caja start --trace` shows which source lines and values produced a result. This would help agents use Caja as an oracle, and it can start any time after phase 3.
-- Permissions: let users deny effects.
-- Record and replay of `sys` results.
-- Binary IL, multi-threaded execution, and a JIT.
+Trace mode, permissions, record and replay, multi-threading, binary IL and a JIT are planned in [PLAN-2.md](PLAN-2.md).
