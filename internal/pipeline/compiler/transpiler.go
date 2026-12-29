@@ -1154,7 +1154,8 @@ func Transpile(program *ast.Program, a *analyzer.Analyzer, opts TranspileOptions
 			break
 		}
 	}
-	if needsTime || strings.Contains(bodyCode, "time.") || ctx.usedModules["time"] || ctx.usedModules["http"] {
+	importsTime := needsTime || strings.Contains(bodyCode, "time.") || ctx.usedModules["time"] || ctx.usedModules["http"]
+	if importsTime {
 		finalBuf.WriteString("import \"time\"\n")
 	}
 
@@ -1205,10 +1206,17 @@ type asyncTask struct {
 `)
 	}
 
+	if importsTime {
+		finalBuf.WriteString(`
+// cajaDateZone is the zone of every Date and of no Instant, which is how they
+// are told apart: both are a time.Time.
+var cajaDateZone = time.FixedZone("UTC", 0)
+`)
+	}
 	if needsTime {
 		finalBuf.WriteString(`
 func parseDate(s string) time.Time {
-	t, _ := time.Parse("2006-01-02", s)
+	t, _ := time.ParseInLocation("2006-01-02", s, cajaDateZone)
 	return t
 }
 `)

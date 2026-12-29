@@ -229,7 +229,7 @@ func transpileBuiltinCall(module string, fn string, args []ast.Expression, ctx *
 		case "today":
 			return "caja_date_today()", nil
 		case "new":
-			return fmt.Sprintf("time.Date(int(%s), time.Month(%s), int(%s), 0, 0, 0, 0, time.UTC)", argStrs[0], argStrs[1], argStrs[2]), nil
+			return fmt.Sprintf("time.Date(int(%s), time.Month(%s), int(%s), 0, 0, 0, 0, cajaDateZone)", argStrs[0], argStrs[1], argStrs[2]), nil
 		case "addDays":
 			return fmt.Sprintf("%s.AddDate(0, 0, int(%s))", argStrs[0], argStrs[1]), nil
 		case "diffDays":
@@ -425,7 +425,7 @@ func transpileBuiltinCall(module string, fn string, args []ast.Expression, ctx *
 					result = inputExpr
 				} else {
 					ctx.usedModules["time"] = true
-					result = fmt.Sprintf("func() time.Time { v, err := time.Parse(\"2006-01-02\", %s); if err != nil { return %s }; return v }()", valStr, argStrs[1])
+					result = fmt.Sprintf("func() time.Time { v, err := time.ParseInLocation(\"2006-01-02\", %s, cajaDateZone); if err != nil { return %s }; return v }()", valStr, argStrs[1])
 				}
 			default:
 				result = inputExpr
@@ -2053,6 +2053,12 @@ func caja_http_distributed_rate_limit(maxRequests float64, windowSeconds float64
 		if ctx.usedModules["json"] {
 			buf.WriteString(`
 func caja_http_to_jsonable(v any) any {
+	if t, ok := v.(time.Time); ok {
+		if t.Location() == cajaDateZone {
+			return t.Format("2006-01-02")
+		}
+		return t.Format(time.RFC3339Nano)
+	}
 	if c, ok := v.(cajaContainer); ok {
 		v = c.cajaRawData()
 	}
@@ -2159,7 +2165,7 @@ func caja_http_parse_json(body string) *cajaMap[string, any] {
 		buf.WriteString(`
 func caja_date_today() time.Time {
 	now := time.Now()
-	return time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	return time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, cajaDateZone)
 }
 `)
 	}

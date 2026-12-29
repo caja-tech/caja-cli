@@ -460,3 +460,30 @@ let response = http.ok("a")
 let one = size([1])
 `, "")
 }
+
+// BUG-12.
+func TestToJSONOfDatesAndInstants(t *testing.T) {
+	expectOutput(t, `import "log"
+import "http"
+import "date"
+import "time"
+import "cast"
+type Order struct {
+	due Date
+}
+let day = '2026-12-28'
+log.info("dates", http.toJSON([day, date.new(2026, 1, 32), date.addDays(day, 4), date.parse("2026-01-02"), cast.to("2026-01-03", day)]))
+log.info("fields", http.toJSON(Order { due: day }))
+log.info("instant", http.toJSON(time.parse("2006-01-02 15:04", "2026-12-28 13:40")))
+log.info("midnight", http.toJSON(time.parse("2006-01-02", "2026-12-28")))
+log.info("equal", day == date.parse("2026-12-28"))
+let today = date.today()
+log.info("today", today == date.new(date.year(today), date.month(today), date.day(today)))
+`, `[INFO] dates ["2026-12-28","2026-02-01","2027-01-01","2026-01-02","2026-01-03"]
+[INFO] fields {"due":"2026-12-28"}
+[INFO] instant "2026-12-28T13:40:00Z"
+[INFO] midnight "2026-12-28T00:00:00Z"
+[INFO] equal true
+[INFO] today true
+`)
+}
