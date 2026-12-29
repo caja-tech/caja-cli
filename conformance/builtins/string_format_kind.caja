@@ -1,0 +1,3 @@
+import "log"
+import "string"
+log.info("format", string.format("%f", "a"))

@@ -1,0 +1,92 @@
+; Every built-in, with its type in IL. This is the only list: the compiler and
+; the runtime both read this file. docs/runtime/IL.md says what each one does.
+;
+; T, K and V stand for any type, the same one everywhere in a line. The first
+; argument that mentions one decides it. When a name has several lines, the
+; first one that fits the arguments counts. "needs" makes it a system call with
+; that effect.
+
+array.copy([T]) -> [T]
+array.head([T]) -> T
+array.join([T], [T]) -> [T]
+array.last([T]) -> T
+array.len([T]) -> Number
+array.pop([T]) -> [T]
+array.push([T], T) -> [T]
+array.slice([T], Number, Number) -> [T]
+array.tail([T]) -> [T]
+
+cast.to(Any, String) -> String
+cast.to(Any, Number) -> Number
+cast.to(Any, Boolean) -> Boolean
+cast.to(Any, Date) -> Date
+
+date.addDays(Date, Number) -> Date
+date.day(Date) -> Number
+date.diffDays(Date, Date) -> Number
+date.month(Date) -> Number
+date.new(Number, Number, Number) -> Date
+date.parse(String) -> Date
+date.weekday(Date) -> Number
+date.year(Date) -> Number
+
+http.parseJSON(String) -> map[String]Any
+http.toJSON(T) -> String
+
+log.error(String, Any) -> Nothing needs log
+log.info(String, Any) -> Nothing needs log
+log.warn(String, Any) -> Nothing needs log
+
+map.containsKey(map[K]V, K) -> Boolean
+map.delete(map[K]V, K) -> map[K]V
+map.keys(map[K]V) -> [K]
+map.values(map[K]V) -> [V]
+
+math.abs(Number) -> Number
+math.ceil(Number) -> Number
+math.floor(Number) -> Number
+math.log(Number, Number) -> Number
+math.max(Number, Number) -> Number
+math.min(Number, Number) -> Number
+math.pow(Number, Number) -> Number
+math.round(Number) -> Number
+math.sqrt(Number) -> Number
+
+string.charAt(String, Number) -> String
+string.concat(String, String) -> String
+string.contains(String, String) -> Boolean
+string.endsWith(String, String) -> Boolean
+string.format(String, Any) -> String
+string.join([String], String) -> String
+string.len(String) -> Number
+string.replace(String, String, String) -> String
+string.split(String, String) -> [String]
+string.startsWith(String, String) -> Boolean
+string.substring(String, Number, Number) -> String
+string.toLower(String) -> String
+string.toUpper(String) -> String
+string.trim(String) -> String
+
+time.add(Instant, Duration) -> Instant
+time.after(Instant, Instant) -> Boolean
+time.before(Instant, Instant) -> Boolean
+time.equal(Instant, Instant) -> Boolean
+time.format(Instant, String) -> String
+time.hour(Instant) -> Number
+time.hours(Number) -> Duration
+time.milliseconds(Number) -> Duration
+time.minute(Instant) -> Number
+time.minutes(Number) -> Duration
+time.nanosecond(Instant) -> Number
+time.parse(String, String) -> Instant?
+time.parseDuration(String) -> Duration?
+time.second(Instant) -> Number
+time.seconds(Number) -> Duration
+time.sub(Instant, Instant) -> Duration
+time.toHours(Duration) -> Number
+time.toMilliseconds(Duration) -> Number
+time.toMinutes(Duration) -> Number
+time.toSeconds(Duration) -> Number
+time.unix(Number, Number) -> Instant
+time.unixMilli(Instant) -> Number
+time.unixSeconds(Instant) -> Number

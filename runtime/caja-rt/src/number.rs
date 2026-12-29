@@ -8,6 +8,7 @@ use std::ops::Neg;
 
 use dashu_float::round::mode::HalfEven;
 use dashu_float::{Context, Repr};
+use dashu_int::ops::SquareRootRem;
 use dashu_int::{IBig, UBig};
 
 /// Significant digits kept.
@@ -62,6 +63,14 @@ fn scale_up(value: u128, power: i32) -> Option<u128> {
     value.checked_mul(10u128.checked_pow(power)?)
 }
 
+/// Drops the last digits of a number, and compares them with a half.
+fn divide_by_ten(value: u128, times: u32) -> (u128, Ordering) {
+    match 10u128.checked_pow(times) {
+        Some(unit) => (value / unit, (value % unit).cmp(&(unit / 2))),
+        None => (0, Ordering::Less),
+    }
+}
+
 impl Number {
     pub const ZERO: Number = Number {
         coefficient: 0,
@@ -78,9 +87,8 @@ impl Number {
     fn from_exact(negative: bool, mut coefficient: u128, mut exponent: i32) -> Result<Number> {
         let excess = digit_count(coefficient).saturating_sub(DIGITS);
         if excess > 0 {
-            let unit = 10u128.pow(excess);
-            let (kept, dropped) = (coefficient / unit, coefficient % unit);
-            let round_up = match dropped.cmp(&(unit / 2)) {
+            let (kept, half) = divide_by_ten(coefficient, excess);
+            let round_up = match half {
                 Ordering::Greater => true,
                 Ordering::Equal => kept % 2 == 1,
                 Ordering::Less => false,
@@ -294,10 +302,7 @@ impl Number {
         if self.negative && !power.is_whole() {
             return Err(NumberError::Undefined);
         }
-        let absolute = Number {
-            negative: false,
-            ..self
-        };
+        let absolute = self.abs();
         if absolute != Number::ONE {
             // Settle results far out of range without computing them.
             let magnitude = absolute.log10_estimate() * power.to_f64();
@@ -342,30 +347,75 @@ impl Number {
         Some((quotient, -exponent - extra as i32, remainder != UBig::ZERO))
     }
 
-    /// `exp(power × ln(self))`, with enough digits to round it correctly.
+    /// `exp(power × ln(self))`.
     fn approximate_power(self, power: Number, negative: bool) -> Result<Number> {
-        let undefined = |_| NumberError::Undefined;
-        // More digits are needed only when the result is too close to halfway
-        // between two numbers. If it still is with the most digits, it's an
-        // exact tie: 111111111111^2 raised to 1.5, for example.
-        const MOST_DIGITS: usize = 400;
-        for precision in [60, 120, MOST_DIGITS] {
+        Number::from_approximations(negative, |precision| {
             let context = Context::<HalfEven>::new(precision + 10);
-            let base = Repr::<10>::new(self.coefficient.into(), self.exponent.into());
-            let log = context.ln(&base, None).map_err(undefined)?.value();
-            let coefficient = IBig::from(power.coefficient) * log.repr().significand();
+            let log = self.ln(&context)?;
+            let coefficient = IBig::from(power.coefficient) * log.significand();
             let argument = Repr::<10>::new(
                 if power.negative {
                     -coefficient
                 } else {
                     coefficient
                 },
-                log.repr().exponent() + isize::from(power.exponent),
+                log.exponent() + isize::from(power.exponent),
             );
-            let result = context.exp(&argument, None).map_err(undefined)?.value();
+            let result = context
+                .exp(&argument, None)
+                .map_err(|_| NumberError::Undefined)?
+                .value();
             let (_, digits) = result.repr().significand().clone().into_parts();
-            let exponent =
-                i32::try_from(result.repr().exponent()).map_err(|_| NumberError::Undefined)?;
+            Ok((digits, result.repr().exponent()))
+        })
+    }
+
+    /// The natural logarithm of a positive number.
+    fn ln(self, context: &Context<HalfEven>) -> Result<Repr<10>> {
+        let value = Repr::<10>::new(self.coefficient.into(), self.exponent.into());
+        let log = context.ln(&value, None);
+        Ok(log.map_err(|_| NumberError::Undefined)?.value().into_repr())
+    }
+
+    /// The logarithm of this number in the given base.
+    pub fn log(self, base: Number) -> Result<Number> {
+        let is_positive = |n: Number| !n.negative && !n.is_zero();
+        if !is_positive(self) || !is_positive(base) || base == Number::ONE {
+            return Err(NumberError::Undefined);
+        }
+        if self == Number::ONE {
+            return Ok(Number::ZERO);
+        }
+        let negative = (self < Number::ONE) != (base < Number::ONE);
+        Number::from_approximations(negative, |precision| {
+            let context = Context::<HalfEven>::new(precision + 10);
+            let (log, base_log) = (self.ln(&context)?, base.ln(&context)?);
+            // Both have about as many digits.
+            let extra = 2 * precision;
+            let (_, dividend) = log.significand().clone().into_parts();
+            let (_, divisor) = base_log.significand().clone().into_parts();
+            let quotient = dividend * UBig::from(10u8).pow(extra) / divisor;
+            Ok((
+                quotient,
+                log.exponent() - base_log.exponent() - extra as isize,
+            ))
+        })
+    }
+
+    /// Rounds a value known only approximately. `compute` gives its digits and
+    /// exponent, with an error well below the last of the digits it is asked
+    /// for.
+    fn from_approximations(
+        negative: bool,
+        compute: impl Fn(usize) -> Result<(UBig, isize)>,
+    ) -> Result<Number> {
+        // More digits are needed only when the result is too close to halfway
+        // between two numbers. If it still is with the most digits, it's an
+        // exact tie: 111111111111^2 raised to 1.5, for example.
+        const MOST_DIGITS: usize = 400;
+        for precision in [60, 120, MOST_DIGITS] {
+            let (digits, exponent) = compute(precision)?;
+            let exponent = i32::try_from(exponent).map_err(|_| NumberError::Undefined)?;
 
             // Bring the value to exactly `precision` digits: 34 and a tail.
             let length = digits.ilog(&UBig::from(10u8)) + 1;
@@ -397,6 +447,117 @@ impl Number {
         unreachable!("the last precision always returns")
     }
 
+    pub fn sqrt(self) -> Result<Number> {
+        if self.is_zero() {
+            return Ok(self);
+        }
+        if self.negative {
+            return Err(NumberError::Undefined);
+        }
+        // Enough extra digits for the root to have more than 34, and an even
+        // exponent.
+        let extra = 2 * DIGITS as i32 + 4 + i32::from(self.exponent).rem_euclid(2);
+        let square = UBig::from(self.coefficient) * UBig::from(10u8).pow(extra as usize);
+        let (root, remainder) = square.sqrt_rem();
+        let exponent = (i32::from(self.exponent) - extra) / 2;
+        Number::from_big(false, root, exponent, remainder != UBig::ZERO)
+    }
+
+    pub fn abs(self) -> Number {
+        Number {
+            negative: false,
+            ..self
+        }
+    }
+
+    pub fn floor(self) -> Number {
+        self.round_with(|negative, _| negative)
+    }
+
+    pub fn ceil(self) -> Number {
+        self.round_with(|negative, _| !negative)
+    }
+
+    /// Halves go away from zero.
+    pub fn round(self) -> Number {
+        self.round_with(|_, half| half != Ordering::Less)
+    }
+
+    /// Drops the fraction. If there is one, `away` tells whether to go to the
+    /// next whole number away from zero, given the sign, and how the fraction
+    /// compares with a half.
+    fn round_with(self, away: impl Fn(bool, Ordering) -> bool) -> Number {
+        if self.is_whole() {
+            return self;
+        }
+        let places = u32::from(self.exponent.unsigned_abs());
+        let (whole, half) = divide_by_ten(self.coefficient, places);
+        Number {
+            // Still below 10^34, because some digits are gone.
+            coefficient: whole + u128::from(away(self.negative, half)),
+            exponent: 0,
+            negative: self.negative,
+        }
+        .without_negative_zero()
+    }
+
+    fn without_negative_zero(self) -> Number {
+        Number {
+            negative: self.negative && !self.is_zero(),
+            ..self
+        }
+    }
+
+    /// The digits with a fixed number of decimals, rounded half to even, and
+    /// whether there is a minus before them.
+    pub fn to_fixed(self, decimals: usize) -> (bool, String) {
+        let exponent = i32::from(self.exponent);
+        let excess = -exponent - decimals as i32;
+        let mut digits = if excess > 0 {
+            let (kept, half) = divide_by_ten(self.coefficient, excess as u32);
+            let round_up = match half {
+                Ordering::Greater => true,
+                Ordering::Equal => kept % 2 == 1,
+                Ordering::Less => false,
+            };
+            (kept + u128::from(round_up)).to_string()
+        } else {
+            let zeros = if self.is_zero() { 0 } else { -excess as usize };
+            self.coefficient.to_string() + &"0".repeat(zeros)
+        };
+        let negative = self.negative && digits.bytes().any(|b| b != b'0');
+        if decimals > 0 {
+            digits = format!("{digits:0>width$}", width = decimals + 1);
+            digits.insert(digits.len() - decimals, '.');
+        }
+        (negative, digits)
+    }
+
+    /// A whole number of at most 34 digits.
+    pub fn to_integer(self) -> Option<i128> {
+        if self.exponent != 0 {
+            return None;
+        }
+        let value = self.coefficient as i128;
+        Some(if self.negative { -value } else { value })
+    }
+
+    /// The product without its fraction, if it isn't huge.
+    pub fn times_truncated(self, factor: u64) -> Option<i128> {
+        if self.magnitude() > DIGITS as i32 {
+            return None;
+        }
+        let product = UBig::from(self.coefficient) * UBig::from(factor);
+        let scale = UBig::from(10u8).pow(self.exponent.unsigned_abs().into());
+        let product = if self.exponent < 0 {
+            product / scale
+        } else {
+            product * scale
+        };
+        let value = i128::try_from(product).ok()?;
+        Some(if self.negative { -value } else { value })
+    }
+
     fn to_f64(self) -> f64 {
         let value = self.coefficient as f64 * 10f64.powi(self.exponent.into());
         if self.negative { -value } else { value }
@@ -410,6 +571,61 @@ impl Number {
             }
             _ => (self.coefficient as f64).log10() + f64::from(self.exponent),
         }
+    }
+
+    /// Reads a number that a program gets as text: `12`, `-0.5`, `+1.5E40`.
+    /// Digits that don't fit are rounded. `None` if it isn't a number, and an
+    /// error if it is too large.
+    pub fn from_text(text: &str) -> Option<Result<Number>> {
+        let (negative, digits) = match text.strip_prefix(['-', '+']) {
+            Some(rest) => (text.starts_with('-'), rest),
+            None => (false, text),
+        };
+        let (mantissa, exponent) = match digits.split_once(['e', 'E']) {
+            Some((mantissa, exponent)) => (mantissa, exponent),
+            None => (digits, "0"),
+        };
+        let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+        let is_digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+        let power = exponent.strip_prefix(['-', '+']).unwrap_or(exponent);
+        if whole.len() + fraction.len() == 0
+            || !is_digits(whole)
+            || !is_digits(fraction)
+            || power.is_empty()
+            || !is_digits(power)
+        {
+            return None;
+        }
+        let digits = format!("{whole}{fraction}");
+        let significant = digits.trim_start_matches('0');
+        if significant.is_empty() {
+            return Some(Ok(Number::ZERO));
+        }
+        // The power of ten of the first digit decides whether it is in range.
+        let power = match exponent.parse::<i64>() {
+            Ok(power) => power,
+            Err(_) if exponent.starts_with('-') => return Some(Ok(Number::ZERO)),
+            Err(_) => return Some(Err(NumberError::TooLarge)),
+        };
+        let last = power.saturating_sub(fraction.len() as i64);
+        let first = last.saturating_add(significant.len() as i64 - 1);
+        if first > i64::from(MAX_MAGNITUDE) {
+            return Some(Err(NumberError::TooLarge));
+        }
+        if first < i64::from(MIN_MAGNITUDE) - 1 {
+            return Some(Ok(Number::ZERO));
+        }
+        // Past the first digits, all that matters is whether there are others.
+        let kept = &significant[..significant.len().min(DIGITS as usize + 2)];
+        let dropped = &significant[kept.len()..];
+        let more = dropped.bytes().any(|b| b != b'0');
+        let coefficient: u128 = kept.parse().ok()?;
+        let exponent = first as i32 - kept.len() as i32 + 1;
+        Some(Number::from_exact(
+            negative,
+            coefficient * 10 + u128::from(more),
+            exponent - 1,
+        ))
     }
 
     /// Reads `digits[.digits][e[+-]digits]` with an optional leading `-`.
@@ -442,6 +658,13 @@ impl Number {
         let dropped = (significant.len() - trimmed.len()) as i32;
         let exponent = exponent - fraction.len() as i32 + dropped;
         Number::from_exact(negative, trimmed.parse().ok()?, exponent).ok()
+    }
+}
+
+impl From<i128> for Number {
+    fn from(value: i128) -> Number {
+        Number::from_exact(value < 0, value.unsigned_abs(), 0)
+            .expect("the range of i128 is far smaller")
     }
 }
 

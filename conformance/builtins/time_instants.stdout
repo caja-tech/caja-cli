@@ -1,0 +1,15 @@
+[INFO] start 1970-01-01 00:00:00
+[INFO] later 1970-01-02 01:30:00
+[INFO] hour 1
+[INFO] minute 30
+[INFO] between 25h30m0s
+[INFO] backwards -25h30m0s
+[INFO] before true
+[INFO] after false
+[INFO] not before itself false
+[INFO] equal true
+[INFO] second 59
+[INFO] nanosecond 250
+[INFO] unixSeconds -1
+[INFO] unixMilli -750
+[INFO] leap day 2000-02-29 00:00:00

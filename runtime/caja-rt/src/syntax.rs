@@ -5,6 +5,7 @@ use std::fmt;
 use std::rc::Rc;
 
 use crate::number::Number;
+use crate::time::Date;
 use crate::value::Value;
 
 /// The IL version this runtime reads.
@@ -40,6 +41,9 @@ pub enum Type {
     Number,
     String,
     Boolean,
+    Date,
+    Instant,
+    Duration,
     /// Any value; it carries its real type at runtime.
     Any,
     /// No value. Only valid as a return type.
@@ -73,6 +77,9 @@ impl fmt::Display for Type {
             Type::Number => f.write_str("Number"),
             Type::String => f.write_str("String"),
             Type::Boolean => f.write_str("Boolean"),
+            Type::Date => f.write_str("Date"),
+            Type::Instant => f.write_str("Instant"),
+            Type::Duration => f.write_str("Duration"),
             Type::Any => f.write_str("Any"),
             Type::Nothing => f.write_str("Nothing"),
             Type::Array(item) => write!(f, "[{item}]"),
@@ -440,6 +447,9 @@ impl Cursor {
                 "Number" => Type::Number,
                 "String" => Type::String,
                 "Boolean" => Type::Boolean,
+                "Date" => Type::Date,
+                "Instant" => Type::Instant,
+                "Duration" => Type::Duration,
                 "Any" => Type::Any,
                 "Nothing" => Type::Nothing,
                 "fn" => {
@@ -625,6 +635,7 @@ impl Cursor {
                 return Ok(Operand::Global(name));
             }
             Some(Token::Global(name)) => format!("@{name}"),
+            Some(Token::Word(word)) if word == "date" => return self.date(),
             Some(Token::Word(word)) if !self.at(&Token::Symbol('(')) => {
                 return Ok(match word.as_str() {
                     "true" => Operand::Literal(Value::Boolean(true)),
@@ -639,6 +650,17 @@ impl Cursor {
         };
         let arguments = self.list(['(', ')'], Cursor::register)?;
         Ok(Operand::Call { target, arguments })
+    }
+
+    /// The text of `date"2026-12-28"`.
+    fn date(&mut self) -> Result<Operand> {
+        match self.tokens.next() {
+            Some(Token::Text(text)) => match Date::parse(&text) {
+                Some(date) => Ok(Operand::Literal(Value::Date(date))),
+                None => error(self.line, format!("invalid date '{text}'")),
+            },
+            found => self.unexpected(found, "a date in quotes"),
+        }
     }
 
     fn end(&mut self) -> Result<()> {
@@ -700,6 +722,50 @@ pub fn parse(text: &str) -> Result<Module> {
         return error(function.line, format!("@{} has no '.end'", function.name));
     }
     Ok(module)
+}
+
+/// The type of a built-in.
+pub struct Signature {
+    pub parameters: Vec<Type>,
+    pub result: Type,
+    /// What a system call needs.
+    pub effect: Option<String>,
+}
+
+/// Reads the list of built-ins: `name(A, B) -> C` or
+/// `name(A, B) -> C needs effect` on each line.
+pub fn parse_signatures(text: &str) -> Result<Vec<(String, Signature)>> {
+    let mut signatures = Vec::new();
+    for (index, text) in text.lines().enumerate() {
+        let line = index + 1;
+        let mut cursor = Cursor {
+            line,
+            tokens: tokenize(line, text)?.into_iter().peekable(),
+        };
+        if cursor.tokens.peek().is_none() {
+            continue;
+        }
+        let name = cursor.word("a name")?;
+        let parameters = cursor.list(['(', ')'], Cursor::ty)?;
+        if !cursor.eat(&Token::Arrow) {
+            let found = cursor.tokens.next();
+            return cursor.unexpected(found, "'->'");
+        }
+        let result = cursor.ty()?;
+        let effect = if cursor.eat(&Token::Word("needs".to_string())) {
+            Some(cursor.word("an effect")?)
+        } else {
+            None
+        };
+        cursor.end()?;
+        let signature = Signature {
+            parameters,
+            result,
+            effect,
+        };
+        signatures.push((name, signature));
+    }
+    Ok(signatures)
 }
 
 /// Reads a line outside any function. A `.func` line opens the one returned.

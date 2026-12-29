@@ -1,0 +1,2 @@
+import "string"
+let c = string.substring("abc", 1, 4)

@@ -22,7 +22,7 @@ go test ./conformance -run 'TestILBackend/programs/numbers'
 
 - **Write expectations by hand from [IL.md](../docs/runtime/IL.md).** Copying what a backend prints only proves that it agrees with itself.
 - Add `.go.*` files only for a difference listed in IL.md section 13. When they exist, both of them together replace the shared expectation.
-- A program must give the same result every time: no current time, random numbers or network.
+- A program must give the same result every time: no current time, random numbers or network. Tests run in UTC, because the Go backend uses the time zone of the machine.
 - `il_pending.txt` lists the programs the IL backend can't compile yet. It may only shrink. Until a program leaves it, nothing runs its shared expectation if it also has `.go.*` files.
 
 The IL tests build `caja-rt` with `cargo`, and are skipped if Rust isn't installed.

@@ -13,6 +13,7 @@ use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
 use crate::number::Number;
+use crate::time::{Date, Duration, Instant};
 
 /// Equality compares content.
 #[derive(Clone, Debug)]
@@ -23,6 +24,9 @@ pub enum Value {
     Number(Number),
     Boolean(bool),
     String(Rc<str>),
+    Date(Date),
+    Instant(Instant),
+    Duration(Duration),
     Array(Rc<Array>),
     Map(Rc<Map>),
     Struct(Rc<Struct>),
@@ -147,6 +151,9 @@ impl Value {
             Value::Number(_) => "a Number",
             Value::Boolean(_) => "a Boolean",
             Value::String(_) => "a String",
+            Value::Date(_) => "a Date",
+            Value::Instant(_) => "an Instant",
+            Value::Duration(_) => "a Duration",
             Value::Array(_) => "an array",
             Value::Map(_) => "a map",
             Value::Struct(value) => &value.ty.name,
@@ -325,6 +332,9 @@ impl Hash for Value {
                 Value::Number(number) => number.hash(state),
                 Value::Boolean(boolean) => boolean.hash(state),
                 Value::String(string) => string.hash(state),
+                Value::Date(date) => date.hash(state),
+                Value::Instant(instant) => instant.hash(state),
+                Value::Duration(duration) => duration.hash(state),
                 Value::Array(array) => {
                     array.items.len().hash(state);
                     pending.extend(&array.items);
@@ -360,6 +370,9 @@ fn same_level<'a>(a: &'a Value, b: &'a Value, pending: &mut Vec<(&'a Value, &'a 
         (Value::Number(a), Value::Number(b)) => a == b,
         (Value::Boolean(a), Value::Boolean(b)) => a == b,
         (Value::String(a), Value::String(b)) => a == b,
+        (Value::Date(a), Value::Date(b)) => a == b,
+        (Value::Instant(a), Value::Instant(b)) => a == b,
+        (Value::Duration(a), Value::Duration(b)) => a == b,
         (Value::Array(a), Value::Array(b)) => {
             Rc::ptr_eq(a, b)
                 || a.items.len() == b.items.len() && same_items(&mut a.items.iter().zip(&b.items))
@@ -418,6 +431,9 @@ impl fmt::Display for Value {
                 Value::Number(number) => number.fmt(f)?,
                 Value::Boolean(boolean) => boolean.fmt(f)?,
                 Value::String(string) => f.write_str(string)?,
+                Value::Date(date) => date.fmt(f)?,
+                Value::Instant(instant) => instant.fmt(f)?,
+                Value::Duration(duration) => duration.fmt(f)?,
                 Value::Closure(closure) => write!(f, "fn {}", closure.name)?,
                 Value::Cell(_) | Value::Active(_) => f.write_str("<variable>")?,
                 Value::Array(array) => {

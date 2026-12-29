@@ -27,6 +27,13 @@ import (
 // helperDir holds modules that programs import; they aren't programs.
 const helperDir = "lib"
 
+// TestMain makes the Go backend agree with the other about the time zone, which
+// it takes from the machine.
+func TestMain(m *testing.M) {
+	os.Setenv("TZ", "UTC")
+	os.Exit(m.Run())
+}
+
 // expectation is what one backend must do with a program.
 type expectation struct {
 	stdout string
@@ -193,6 +200,7 @@ func TestILBackend(t *testing.T) {
 	}
 	t.Setenv(ilruntime.PathVariable, buildRuntime(t))
 	dir := t.TempDir()
+	var modules strings.Builder
 	// A group, so that the parallel programs end before t.Setenv is undone.
 	t.Run("programs", func(t *testing.T) {
 		for _, base := range programs(t) {
@@ -212,6 +220,7 @@ func TestILBackend(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				modules.WriteString(module.String())
 				path := filepath.Join(dir, strings.ReplaceAll(name, "/", "-")+file.IL_EXTENSION)
 				if err := os.WriteFile(path, []byte(module.String()), 0644); err != nil {
 					t.Fatal(err)
@@ -228,6 +237,13 @@ func TestILBackend(t *testing.T) {
 	})
 	for name := range pending {
 		t.Errorf("%s lists %s, which doesn't exist", pendingFile, name)
+	}
+	table, _ := readOptional(t, filepath.Join("..", "internal", "pipeline", "il", "builtins.txt"))
+	for line := range strings.Lines(table) {
+		name, _, ok := strings.Cut(line, "(")
+		if ok && !strings.HasPrefix(line, ";") && !strings.Contains(modules.String(), " "+name+"(") {
+			t.Errorf("no program calls %s", name)
+		}
 	}
 }
 

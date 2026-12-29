@@ -1,0 +1,9 @@
+[INFO] keys []
+[INFO] values []
+[INFO] has false
+[INFO] delete {}
+[INFO] keys [, Z, a, z, é]
+[INFO] values [3, 5, 4, 2, 1]
+[INFO] empty key true
+[INFO] without {: 3, Z: 5, a: 4, z: 2}
+[INFO] unchanged {: 3, Z: 5, a: 4, z: 2, é: 1}

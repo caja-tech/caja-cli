@@ -1,0 +1,4 @@
+import "log"
+import "date"
+let next = date.addDays('9999-12-31', 1)
+log.info("year", date.year(next))

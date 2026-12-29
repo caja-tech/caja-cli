@@ -1,0 +1,3 @@
+import "array"
+let none: [Number] = []
+let first = array.head(none)

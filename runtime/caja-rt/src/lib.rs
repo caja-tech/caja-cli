@@ -3,9 +3,12 @@
 //! `verify::load` turns the text of a `.cajail` file into a checked program,
 //! and `interpreter::run` runs it.
 
+pub mod builtins;
 pub mod interpreter;
+pub mod json;
 pub mod number;
 pub mod program;
 pub mod syntax;
+pub mod time;
 pub mod value;
 pub mod verify;

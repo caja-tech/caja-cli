@@ -1,0 +1,27 @@
+[INFO] len of nothing 0
+[INFO] len of 日本語 3
+[INFO] len of an emoji 1
+[INFO] charAt [🎉]
+[INFO] substring [本語]
+[INFO] empty substring []
+[INFO] whole substring []
+[INFO] concat [é]
+[INFO] split into characters [n, é, !]
+[INFO] split nothing []
+[INFO] split nothing into characters []
+[INFO] split without a match [a b]
+[INFO] split with empty parts [, a, , b, ]
+[INFO] split by a word [a, b, c]
+[INFO] replace every match [ééé]
+[INFO] replace doesn't look again [aa]
+[INFO] replace nothing [-n-é-]
+[INFO] contains nothing true
+[INFO] startsWith true
+[INFO] endsWith true
+[INFO] longer than the text false
+[INFO] upper [AÇÃO Ñ STRAßE]
+[INFO] lower [ação ñ σασ]
+[INFO] trim [é b]
+[INFO] trim spaces []
+[INFO] join [|é|]
+[INFO] join one [a]

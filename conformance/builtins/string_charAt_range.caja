@@ -1,0 +1,2 @@
+import "string"
+let c = string.charAt("é", 1)

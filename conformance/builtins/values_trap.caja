@@ -1,0 +1,3 @@
+import "math"
+let root = math.sqrt
+let r = root(-1)

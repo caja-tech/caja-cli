@@ -272,8 +272,9 @@ func TestGenerateKeepsEveryDigit(t *testing.T) {
 
 func TestGenerateRejectsWhatItCannotCompile(t *testing.T) {
 	for source, want := range map[string]string{
-		"import \"math\"\nlet a = math.abs(1)\n":                   "math.abs (pricing.caja:2)",
-		"import { abs } from \"math\"\nlet a = abs(1)\n":           "math.abs (pricing.caja:2)",
+		"import \"math\"\nlet a = math.rand()\n":                   "math.rand (pricing.caja:2)",
+		"import { rand } from \"math\"\nlet a = rand()\n":          "math.rand (pricing.caja:2)",
+		"import \"date\"\nlet a = date.year\n":                     "year as a value (pricing.caja:2)",
 		"let f = fn() -> Number { return 1 }\nlet a = async f()\n": "async (pricing.caja:2)",
 	} {
 		_, err := generate(t, source)
@@ -283,7 +284,8 @@ func TestGenerateRejectsWhatItCannotCompile(t *testing.T) {
 		}
 	}
 	for source, want := range map[string]string{
-		"let add = fn<T>(a: T, b: T) -> T { return a + b }\n": "can't add these values: whether they are numbers or text isn't known here (pricing.caja:1)",
+		"import \"string\"\nlet a = string.format(\"%x\", 1)\n": "invalid format '%x': it needs exactly one of %s, %v, %d, %f and %t (pricing.caja:2)",
+		"let add = fn<T>(a: T, b: T) -> T { return a + b }\n":   "can't add these values: whether they are numbers or text isn't known here (pricing.caja:1)",
 		"import \"map\"\ntype K struct {\n\tkey fn() -> String\n}\nlet k = K { key: fn() -> String { return \"\" } }\nlet a = map.keys({k: 1})\n": "map.keys can't return the keys of this map: it only keeps the text that each pricing.K gives as its key (pricing.caja:6)",
 	} {
 		_, err := generate(t, source)

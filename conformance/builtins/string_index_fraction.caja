@@ -1,0 +1,4 @@
+import "log"
+import "string"
+let index = 1.9
+log.info("charAt", string.charAt("abc", index))

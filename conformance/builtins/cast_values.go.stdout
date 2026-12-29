@@ -1,0 +1,6 @@
+[INFO] array [a, b]
+[INFO] wrong items [1, b]
+[INFO] wrong kind 1.2345678901234567e+19
+[INFO] digits 1.2345678901234567e+19
+[INFO] array to text &{[1 b] false}
+[INFO] nil to text <nil>

@@ -84,15 +84,8 @@ pub enum Step {
     Item(Register),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Native {
-    ArrayLen,
-    ArrayPush,
-    MapContainsKey,
-    MapDelete,
-    MapKeys,
-    MapValues,
-}
+/// A pure built-in. The verifier makes sure it gets the arguments it expects.
+pub type NativeFunction = fn(Vec<Value>) -> Result<Value, String>;
 
 /// Tells whether a value has a type. It only looks at what the static type
 /// leaves open, and never deeper than the type is.
@@ -104,6 +97,9 @@ pub enum Check {
     Number,
     String,
     Boolean,
+    Date,
+    Instant,
+    Duration,
     Struct(Box<[Rc<StructType>]>),
     Array(Box<Check>),
     /// For the keys and the values.
@@ -120,7 +116,10 @@ impl Check {
             (Check::NotNil(inner), _) => *value != Value::Nil && inner.accepts(value),
             (Check::Number, Value::Number(_))
             | (Check::String, Value::String(_))
-            | (Check::Boolean, Value::Boolean(_)) => true,
+            | (Check::Boolean, Value::Boolean(_))
+            | (Check::Date, Value::Date(_))
+            | (Check::Instant, Value::Instant(_))
+            | (Check::Duration, Value::Duration(_)) => true,
             (Check::Struct(types), Value::Struct(value)) => {
                 types.iter().any(|ty| Rc::ptr_eq(ty, &value.ty))
             }
@@ -182,7 +181,7 @@ pub enum Op {
     ActiveGet(Register, Register),
     ActiveSet(Register, Source),
     System(SystemCall, Box<[Register]>),
-    Native(Register, Native, Box<[Source]>),
+    Native(Register, NativeFunction, Box<[Source]>),
     Array(Register, Box<[Source]>),
     Map(Register, Box<[(Source, Source)]>),
     /// The fields are in declared order.

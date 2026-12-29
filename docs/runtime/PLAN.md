@@ -82,12 +82,12 @@ Structs as map keys and fields that hold a function came with function values. C
 
 **Done when** all non-concurrent language programs pass and the only remaining "not supported" errors are for built-ins and concurrency.
 
-## Phase 4: Pure built-ins
+## Phase 4: Pure built-ins (done)
 
-- `string`, `array`, `map`, `math`, `date`, `cast`, `js.raw`, the pure part of `time`, and JSON with exact numbers.
+- `string`, `array`, `map`, `math`, `date`, `cast`, `js.raw`, the pure part of `time`, the `http` response helpers, and JSON with exact numbers.
 - `time.format` and `time.parse` use the letter patterns in IL.md section 9. The Go backend keeps its own style until it is removed, so their conformance programs run on the IL backend only.
-- `string.format` needs the Go format verbs that Caja programs use today; list them first and reject the rest at compile time.
-- One table of built-in signatures, checked by tests on both sides, so Go and Rust can't drift apart.
+- `string.format` accepts the verbs listed in IL.md section 9. Others are rejected at compile time, or trap if the format isn't a literal.
+- One table of built-in signatures, `internal/pipeline/il/builtins.txt`, that Go and Rust both read. Tests compare it with the analyzer and with the runtime, and check that a conformance program calls each built-in.
 
 **Done when** every `native` built-in has conformance tests, including empty input, non-ASCII text and boundary dates.
 
@@ -105,7 +105,7 @@ Can be done before or alongside phase 4.
 
 Split into three pull requests:
 
-1. **Files and export:** `doc.write`, `log.export`. Then `@caja/ui`, `@caja/js` and `@caja/siriguela` must build the `web-app` template.
+1. **Files, clock and export:** `doc.write`, `log.export`, `time.now`, `time.since`, `date.today`, `math.rand`. Then `@caja/ui`, `@caja/js` and `@caja/siriguela` must build the `web-app` template.
 2. **HTTP:** server, routing, static files, middleware, timeouts, client.
 3. **Limiters:** rate, concurrency and Redis-backed distributed limits.
 

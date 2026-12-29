@@ -87,9 +87,9 @@ Only `log` prints. A `return` at the top level ends the script; its value, like 
 | `Number` | Decimal number, section 5 |
 | `String` | Immutable Unicode text. Length and indexes count code points |
 | `Boolean` | `true` or `false` |
-| `Date` | Calendar date with no time zone |
-| `Instant`, `Duration` | Nanosecond point in time, nanosecond span |
-| `Script` | Validated JavaScript; accepted wherever `String` is |
+| `Date` | Calendar date with no time zone, from year 0 to 9999 |
+| `Instant` | Nanosecond point in time, in UTC, in the same years |
+| `Duration` | Nanosecond span, up to 10,000 years either way |
 | `[T]` | Array |
 | `map[K]V` | Map; `K` is `String`, `Number`, or `Any` for a key checked at runtime |
 | `T?` | `T` or `nil`; `T??` is the same as `T?`. A nullable map is `(map[K]V)?`, since `map[K]V?` has nullable values |
@@ -105,6 +105,7 @@ How Caja types map to these:
 
 - **Generics are erased.** A type parameter becomes `Any`, and the compiler emits `check` where a concrete type comes back out. A function that goes into something generic, or comes out of it, is wrapped if its type doesn't fit: `fn(Number) -> String` isn't an `fn(Any) -> Any`, because it can't take any value. The wrapper has no `.loc`, so the call stack in an error skips it.
 - **Enums disappear.** A member becomes a constant, with a comment naming it: `const %p, "padding" ; CSSProperty.Padding`.
+- **`Script` disappears.** The compiler validates the text in `js.raw("...")`, which then is a `String` constant.
 - **Type aliases disappear.** Only structs and unions are declared.
 - **Constraints become code.** `define Adult constraints Customer with: ...` compiles to a call to the predicate, then either the value or `nil`.
 - **Structs used as map keys** are replaced by the `String` that their `key` function returns. The map doesn't keep the struct, so the compiler rejects `map.keys` on one.
@@ -120,14 +121,17 @@ How Caja types map to these:
 - `mod` takes the sign of the dividend: `-7 % 3` is `-1`.
 - `pow` works for any base with a whole exponent, and for positive bases with any exponent. `0 ^ 0` is `1`; zero to a negative power is a division by zero.
 - `pow`, `math.sqrt` and `math.log` return the exact result rounded to 34 digits, half to even.
+- `math.log(x, base)` is undefined unless both are positive and `base` isn't `1`.
 - `math.round` rounds halves **away from zero**, as it does today: `2.5` gives `3`, `-2.5` gives `-3`.
-- `math.PI` is `3.141592653589793238462643383279503`; `math.E` is `2.718281828459045235360287471352662`.
+- `math.PI` is `3.141592653589793238462643383279503`; `math.E` is `2.718281828459045235360287471352662`. These and the other constants of `math` compile to `const`, with all 34 digits.
 
 **Literals** are copied from the source text, never through a binary float. A literal with more than 34 significant digits is a compile error.
 
 **Text form:** no trailing zeros and no exponent for magnitudes from 1e-10 up to, but not including, 1e34 (`1000000`, not `1e+06`). Outside that range it is scientific: `1.5e40`.
 
-**Integers:** where an integer is required, such as an array index, a fractional value traps.
+**Integers:** where an integer is required, such as an array index or a number of days, a fractional value traps.
+
+**From text:** `cast.to` and JSON read `12`, `-0.5` or `1.5e40`. Digits past the 34th are rounded, half to even.
 
 ## 6. Values and memory
 
@@ -259,10 +263,7 @@ The target function declares what it captures before its parameters:
 
 A built-in is `native` or `sys`, and never both. The split is what makes a program checkable: with no `sys`, its result depends only on its inputs.
 
-| Kind | Members |
-|---|---|
-| `native` | `string.*`, `array.*`, `map.*`, `cast.to`, `js.raw`; `math.*` except `rand`; `date.*` except `today`; `time.*` except `now`, `since`, `sleep`; JSON conversion and response helpers in `http` |
-| `sys` | See below |
+[`builtins.txt`](../../internal/pipeline/il/builtins.txt) lists each one with its type. The compiler and the runtime both read that file, so they can't disagree. A line with `needs` is a `sys` call.
 
 | Effect in `.needs` | Calls |
 |---|---|
@@ -274,7 +275,76 @@ A built-in is `native` or `sys`, and never both. The split is what makes a progr
 
 The verifier rejects a `sys` call whose effect isn't listed in `.needs`. Version 1 allows every listed effect; a later version can let the user deny some.
 
-Because `Router` and `Client` hold outside state, they are opaque runtime values, not ordinary structs.
+Because `Router` and `Client` hold outside state, they are opaque runtime values, not ordinary structs. `Request` and `Response` are ordinary structs, which the compiler declares when a program uses them. The response helpers (`http.ok`, `http.text`, `http.json`, `http.notFound`, `http.badRequest`, `http.serverError`) compile to a `struct` instruction.
+
+A built-in used as a value, as in `let up = string.toUpper`, becomes a function that calls it. That works for the modules whose functions have a type in the compiler: `string`, `array`, `map`, `math` and `http`, but not `date`, `time` or `log`.
+
+### Text, arrays and maps
+
+- Positions count from 0, and characters are code points. A range includes its start and excludes its end.
+- `string.charAt` and `string.substring` trap outside of the text. `array.slice` gives an empty array for a range that isn't inside the array.
+- `array.head` and `array.last` of an empty array trap. `array.pop` and `array.tail` of one give an empty array.
+- `string.split` with an empty separator gives the characters. Without a match, it gives the whole text.
+- `string.replace` replaces every match. An empty search matches before each character and at the end.
+- `string.toUpper` and `string.toLower` change one character into one, so the length stays the same: `ß`, which would become `SS`, is left as it is.
+- `string.trim` removes Unicode white space at both ends.
+
+### string.format
+
+The format holds exactly one part that starts with `%`, which the value replaces. `%%` stands for `%`.
+
+| Part | Value |
+|---|---|
+| `%s`, `%v` | Any; its text form (section 12) |
+| `%d` | A whole number, with all its digits |
+| `%f`, `%.2f` | A number with that many decimals, 6 if not given, rounded half to even |
+| `%t` | A Boolean |
+
+Between `%` and the letter there can be, in this order: `-` to align left, `+` to show the sign of a positive number, `0` to fill a number with zeros instead of spaces, a width in characters, and for `f` a `.` and the number of decimals. Width and decimals go up to 1000.
+
+Anything else is an **invalid format**: a compile error if the format is a literal, otherwise a trap. A value of the wrong kind traps.
+
+### cast.to
+
+`cast.to(value, fallback)` gives a value of the fallback's type, and never traps.
+
+| Fallback | Result |
+|---|---|
+| String | The value's text form |
+| Number, Boolean, Date | The value, if it already has that type; otherwise its text form, read as one |
+| Any other type | The value, if it already has that type |
+
+In every other case, and for `nil`, the result is the fallback. Text is read whole, without spaces around it: a Number as in section 5, also with a leading `+`; a Boolean as `true`, `True`, `TRUE`, `t`, `T` or `1`, and likewise for `false`; a Date as `2026-12-28`.
+
+The last row compiles to `is` and `check`, and the others to `cast.to`.
+
+### Dates and times
+
+- `date.new` accepts any whole month and day, and counts on from there: month 13 is January of the next year, and day 0 is the last day of the previous month.
+- `date.parse` reads `2026-12-28` and traps on anything else, because its result can't be `nil`. `cast.to(text, fallback)` doesn't trap.
+- `date.diffDays(start, end)` is positive when `end` is later. `date.weekday` is 0 on Sunday.
+- A date or an instant outside the years 0 to 9999, or a duration over 10,000 years, traps.
+- **Instants are in UTC**, so a program gives the same result on every machine.
+- `time.unix(seconds, nanoseconds)` takes whole numbers. `time.unixSeconds` and `time.unixMilli` round down.
+- `time.hours`, `time.minutes`, `time.seconds` and `time.milliseconds` accept fractions, and drop what is below a nanosecond. `time.toMilliseconds` drops the fraction of a millisecond; the others keep theirs.
+- `time.parseDuration` reads what the text form shows, such as `1h30m0s`, `-1.5h` or `300ms`, and gives `nil` for anything else. The units are `h`, `m`, `s`, `ms`, `us` or `µs`, and `ns`. `0` needs no unit.
+
+### JSON
+
+`http.toJSON` writes no spaces.
+
+| Value | JSON |
+|---|---|
+| Number, Boolean, `nil` | The number with all its digits, `true` or `false`, `null` |
+| String | A string. `<`, `>`, `&`, U+2028 and U+2029 are escaped, so that it is safe inside an HTML page |
+| Array | An array |
+| Map, struct | An object, with sorted keys |
+| Date | `"2026-12-28"` |
+| Instant | `"2026-12-28T13:40:00Z"` |
+| Duration | Its nanoseconds, a number |
+| Function | Traps |
+
+`http.parseJSON` reads an object, since its result is a `map[String]Any`, and traps on anything else or on invalid JSON. When a key is repeated, the last one counts.
 
 ### Date patterns
 
@@ -293,7 +363,7 @@ Because `Router` and `Client` hold outside state, they are opaque runtime values
 - Spaces and punctuation stand for themselves: `DD/MM/YYYY HH:mm`.
 - Text in square brackets is copied as is: `YYYY-MM-DD[T]HH:mm:ss`.
 - Any other letter, any digit outside brackets, an unclosed bracket, or a pattern with no part is an **invalid pattern** and traps. The message shows the letter style, so an old `2006-01-02` pattern fails clearly instead of printing the same text for every date.
-- `time.parse` still gives `nil` when the pattern is valid but the text doesn't match it.
+- `time.parse` still gives `nil` when the pattern is valid but the text doesn't match it, or isn't a real date. Parts the pattern doesn't have are those of year 0, January 1, midnight. A part that appears twice must have the same value both times.
 - Month names, weekday names, 12-hour clocks and time zones are not in version 1.
 
 ## 10. Tasks
@@ -344,7 +414,7 @@ error: division by zero
 
 A stack of more than 21 calls shows the 10 innermost and the 10 outermost. Exit code 2 means that the program never ran: wrong usage, or a missing or invalid file.
 
-The conformance suite fixes the wording of each message: `division by zero`, `number too large`, `result is undefined`, `too many nested calls`, `index out of range`, `index must be a whole number`, `key not found`, `value is nil`, `expected T, found ...`, `a variable is read before it has a value`, `invalid date pattern`.
+The conformance suite fixes the wording of each message: `division by zero`, `number too large`, `result is undefined`, `too many nested calls`, `index out of range`, `index must be a whole number`, `key not found`, `value is nil`, `expected T, found ...`, `a variable is read before it has a value`, `the array is empty`, `expected a whole number, found ...`, `invalid date pattern ...`, `invalid date ...`, `date out of range`, `duration out of range`, `invalid format ...`, `invalid JSON ...`, `a function has no JSON form`.
 
 The verifier reports the IL line instead, because its errors mean a compiler bug or a hand-edited file.
 
@@ -358,14 +428,14 @@ The text form used by `text` and `log.*`:
 | Map | `{a: 1, b: 2}`, sorted keys |
 | Struct | `Customer { name: Ana, age: 20 }`: declared field order and spelling |
 | Date | `2026-12-28` |
-| Instant | `2026-12-28 13:40:00` |
-| Duration | `1h30m0s` |
+| Instant | `2026-12-28 13:40:00`, and a fraction if there is one: `2026-12-28 13:40:00.5` |
+| Duration | `1h30m0s`, `1.5s`, `250ms`, `10µs`, `1ns`, `0s` |
 | Function | `fn pricing.discount`, its name in the IL |
 | Nothing there | `nil` |
 
 ## 13. Differences from the Go backend
 
-Each difference below was checked by running the current backend, except the three marked "from the code". They need a changelog entry when IL becomes the default.
+Each difference below was checked by running the current backend, except the two marked "from the code". They need a changelog entry when IL becomes the default.
 
 | Case | Go backend today | IL |
 |---|---|---|
@@ -390,8 +460,29 @@ Each difference below was checked by running the current backend, except the thr
 | `m["zzz"]`, key missing, on `map[String]Number` | `0` | Trap |
 | `map.keys` of keys 1, 2, 10 | `[1, 10, 2]` | `[1, 2, 10]` |
 | Printed struct fields | `Out { Inner: ... }` | `Out { inner: ... }` |
-| Printed `Date` (from the code) | `2026-12-28 00:00:00` | `2026-12-28` |
+| Printed `Date` | `2026-12-28 00:00:00` | `2026-12-28` |
 | Date patterns in `time.format` and `time.parse` (from the code) | `2006-01-02` | `YYYY-MM-DD`; the old style traps |
+| `time.unix(0, 0)`, printed or taken apart | In the machine's time zone | In UTC |
+| Printed `Instant` with a fraction of a second | Without it | With it |
+| `date.parse("junk")` | `0001-01-01` | Trap |
+| `math.log(1000, 10)` | `2.9999999999999996` | `3` |
+| `math.sqrt(-1)`, `math.log(0, 10)`, `math.log(10, 1)` | `NaN`, `-Inf`, `+Inf` | Trap |
+| `string.charAt("abc", 1.9)`, and other fractions where a whole number is needed | Drops the fraction | Trap |
+| `string.format("%d", 1.9)`, or a value of the wrong kind | `1`, or text such as `%!d(string=a)` | Trap |
+| `string.format("%.2f", 2.675)` | `2.67` | `2.68` |
+| `string.format("%s", 42)` | `%!s(float64=42)` | `42` |
+| `%x`, `%e`, `%q` and other parts in `string.format` | What Go does | Compile error |
+| `string.toLower("İ")` | `i` | `İ` |
+| `cast.to(nil, "none")` | `<nil>` | `none` |
+| `cast.to([1, "b"], "")` | `&{[1 b] false}` | `[1, b]` |
+| `cast.to(value, ["none"])`, from JSON, when the value isn't a list of text | The value as it is | The fallback |
+| `cast.to` with a struct that can be `nil` | Doesn't build | Works |
+| `http.toJSON` of a `Date` or an `Instant` | `{}` | `"2026-12-28"`, `"2026-12-28T13:40:00Z"` |
+| `http.toJSON` of a map with number keys | Sorted as text: 10, 2 | Sorted by value: 2, 10 |
+| `http.toJSON` of a struct field `Name` | `"name"` | `"Name"` |
+| `http.parseJSON("null")` | An empty map | Trap |
+| `array.len([])`, `array.head([])`, or a built-in as a value | Usually doesn't build | Works, or traps |
+| The messages of errors in `array.head`, `string.substring` and `http.parseJSON` | Go's | Section 12 |
 | Memo with arrays or structs (from the code) | 64-bit hash, collisions possible | Compared by content |
 
 ### Decisions
@@ -408,6 +499,6 @@ Before anything runs:
 3. Every register is assigned before it is read, on every path.
 4. Calls match the target's parameters, captures and return type.
 5. No path runs off the end of a function.
-6. Every `native` and `sys` name exists, is used with the right instruction, and is covered by `.needs`.
+6. Every `native` and `sys` name is in `builtins.txt`, is used with the right instruction, and is covered by `.needs`.
 
 A verified program can still trap, but it can never crash the runtime or read invalid memory.

@@ -1,0 +1,13 @@
+import "log"
+import "math"
+log.info("ceil keeps minus out of zero", math.ceil(-0.5))
+log.info("log base 10", math.log(1000, 10))
+log.info("sqrt of 2", math.sqrt(2))
+log.info("SQRT2", math.SQRT2)
+log.info("PI", math.PI)
+log.info("E", math.E)
+log.info("LN2", math.LN2)
+log.info("LN10", math.LN10)
+log.info("LOG2E", math.LOG2E)
+log.info("LOG10E", math.LOG10E)
+log.info("floor", math.floor(12345678901234567890.5))

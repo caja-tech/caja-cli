@@ -1,0 +1,27 @@
+import "log"
+import "time"
+log.info("hours", time.hours(1.5))
+log.info("minutes", time.minutes(90))
+log.info("seconds", time.seconds(0.25))
+log.info("milliseconds", time.milliseconds(1500))
+log.info("nothing", time.seconds(0))
+log.info("negative", time.minutes(-1.5))
+log.info("microseconds", time.milliseconds(0.0015))
+log.info("a day", time.hours(24))
+log.info("toHours", time.toHours(time.minutes(90)))
+log.info("toMinutes", time.toMinutes(time.seconds(90)))
+log.info("toSeconds", time.toSeconds(time.milliseconds(1)))
+log.info("toMilliseconds", time.toMilliseconds(time.milliseconds(-1.5)))
+let parse = fn(text: String) -> Nothing {
+	log.info("parse '${text}'", time.parseDuration(text))
+}
+parse("1h30m")
+parse("-1.5h")
+parse("300ms")
+parse("2us3ns")
+parse("0")
+parse("")
+parse("5")
+parse("1 h")
+parse("1d")
+parse("é")

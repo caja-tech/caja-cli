@@ -56,6 +56,8 @@ func Generate(program *ast.Program, a *analyzer.Analyzer) (module *Module, err e
 		unions:      map[Named][]Named{},
 		predicates:  map[string]*Function{},
 		replaced:    map[ast.Expression]string{},
+		wrappers:    map[string]*Function{},
+		httpStructs: map[string]Named{},
 	}
 	// Generation is deeply recursive and stops at the first problem, so fail
 	// unwinds with a panic. Anything else keeps panicking.
@@ -109,7 +111,14 @@ type generator struct {
 	predicates map[string]*Function
 	// replaced holds expressions whose value is already in a register.
 	replaced map[ast.Expression]string
-	current  *body
+	// wrappers holds the functions that call a built-in, for its use as a
+	// value.
+	wrappers map[string]*Function
+	// httpStructs holds the structs of the http module that the program uses,
+	// and httpModule their module.
+	httpStructs map[string]Named
+	httpModule  string
+	current     *body
 }
 
 // global is a top-level variable. It lives in a register of the entry
@@ -507,6 +516,10 @@ func (g *generator) typeFor(s symbol.Symbol) Type {
 	}
 	// Other kinds of symbol can report the type they wrap, so what Type says
 	// doesn't help.
+	if builtin, ok := s.(*symbol.BuiltinSymbol); ok {
+		name, _, _ := strings.Cut(builtin.Label, "(")
+		g.unsupported(name + " as a value")
+	}
 	g.unsupported(fmt.Sprintf("values of type %s", s.String()))
 	return nil
 }
@@ -515,8 +528,14 @@ func (g *generator) basicType(typ environment.ObjectType, s symbol.Symbol) Type 
 	switch typ {
 	case environment.NUMBER_OBJ:
 		return Number
-	case environment.STRING_OBJ:
+	case environment.STRING_OBJ, environment.SCRIPT_OBJ:
 		return String
+	case environment.DATE_OBJ:
+		return Date
+	case environment.INSTANT_OBJ:
+		return Instant
+	case environment.DURATION_OBJ:
+		return Duration
 	case environment.BOOLEAN_OBJ:
 		return Boolean
 	case environment.ANY_OBJ:
@@ -537,6 +556,9 @@ func (g *generator) named(name, path string, s symbol.Symbol) Type {
 		if isStruct || isUnion {
 			return typ
 		}
+	}
+	if _, isHTTP := httpFields[name]; isHTTP && path == "" {
+		return g.httpStruct(name)
 	}
 	g.unsupported(fmt.Sprintf("values of type %s", s.String()))
 	return nil
@@ -1464,7 +1486,7 @@ func (g *generator) produce(expression ast.Expression, destination string) strin
 		return g.interpolation(n, target)
 	case *ast.Identifier:
 		if module, name, ok := g.builtinName(n); ok {
-			g.unsupported(fmt.Sprintf("%s.%s as a value", module, name))
+			return g.builtinValue(module, name, target)
 		}
 		return g.variable(n.Value, target)
 	case *ast.GenericIdentifier:
@@ -1506,7 +1528,7 @@ func (g *generator) produce(expression ast.Expression, destination string) strin
 	case *ast.SafePipeExpression:
 		return g.safePipe(n, target)
 	case *ast.DateLiteral:
-		g.unsupported("dates")
+		return constant(Date, "date"+Text(n.Value))
 	case *ast.FunctionLiteral:
 		function, captured := g.function("", n, false)
 		return g.closure(function, captured, target)
@@ -1590,6 +1612,9 @@ func (g *generator) read(n ast.Expression, target func(Type) string) string {
 		property := n.(*ast.PropertyExpression)
 		found, _ := g.symbolOf(property.Object)
 		if module, ok := found.(*symbol.ModuleSymbol); ok {
+			if module, name, ok := g.builtinName(n); ok {
+				return g.builtinValue(module, name, target)
+			}
 			return g.member(module.FilePath, property.Property.Value, target)
 		}
 		enum, ok := found.(*symbol.EnumSymbol)
@@ -1855,70 +1880,6 @@ func (g *generator) callee(n ast.Expression) string {
 		}
 	}
 	return g.value(n)
-}
-
-func (g *generator) builtin(module, function string, given []ast.Expression, target func(Type) string) string {
-	name := module + "." + function
-	switch name {
-	case "log.info", "log.warn", "log.error", "array.len", "array.push",
-		"map.containsKey", "map.delete", "map.keys", "map.values":
-	default:
-		g.unsupported(name)
-	}
-	container, _ := g.symbolOf(given[0])
-	arguments := make([]string, len(given))
-	for i, argument := range given {
-		var wanted symbol.Symbol
-		if name == "array.push" && i == 1 {
-			wanted = partOf(container, nil)
-		}
-		arguments[i] = g.evaluateAs(argument, wanted, "")
-		if arguments[i] == "" {
-			g.unsupported("using the result of a function that returns nothing")
-		}
-	}
-	if module == "log" {
-		g.needs["log"] = true
-		arguments[0] = g.ensure(arguments[0], String)
-		g.emit("sys", Discard, Call(name, arguments))
-		return ""
-	}
-
-	var result Type
-	switch container := NotNil(g.typeIn(arguments[0])).(type) {
-	case Array:
-		arguments[0] = g.ensure(arguments[0], container)
-		result = Number
-		if name == "array.push" {
-			result = container
-			arguments[1] = g.ensure(arguments[1], container.Item)
-		}
-	case Map:
-		arguments[0] = g.ensure(arguments[0], container)
-		if len(arguments) > 1 {
-			arguments[1] = g.key(arguments[1], container.Key)
-		}
-		switch name {
-		case "map.containsKey":
-			result = Boolean
-		case "map.delete":
-			result = container
-		case "map.keys":
-			result = Array{container.Key}
-		case "map.values":
-			result = Array{container.Value}
-		}
-	default:
-		g.unsupported(fmt.Sprintf("%s of a value of type %s", name, g.typeIn(arguments[0])))
-	}
-	if m, ok := withoutNil(container).(*symbol.MapSymbol); ok && name == "map.keys" {
-		if key, ok := g.typeFor(m.Key).(Named); ok {
-			g.fail("map.keys can't return the keys of this map: it only keeps the text that each %s gives as its key", key)
-		}
-	}
-	register := target(result)
-	g.emit("native", Register(register), Call(name, arguments))
-	return register
 }
 
 // expressionLine returns the source line an error in the expression belongs

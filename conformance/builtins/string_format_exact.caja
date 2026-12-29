@@ -1,0 +1,5 @@
+import "log"
+import "string"
+log.info("tie", string.format("%.2f", 2.675))
+log.info("text", string.format("%s", 42))
+log.info("digits", string.format("%d", 12345678901234567))

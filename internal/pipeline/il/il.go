@@ -19,11 +19,14 @@ type Type interface{ String() string }
 type Basic string
 
 const (
-	Number  Basic = "Number"
-	String  Basic = "String"
-	Boolean Basic = "Boolean"
-	Any     Basic = "Any"
-	Nothing Basic = "Nothing"
+	Number   Basic = "Number"
+	String   Basic = "String"
+	Boolean  Basic = "Boolean"
+	Date     Basic = "Date"
+	Instant  Basic = "Instant"
+	Duration Basic = "Duration"
+	Any      Basic = "Any"
+	Nothing  Basic = "Nothing"
 )
 
 type Array struct{ Item Type }

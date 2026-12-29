@@ -1,0 +1,4 @@
+import "log"
+import "date"
+let days = 1.5
+log.info("day", date.day(date.addDays('2026-12-28', days)))

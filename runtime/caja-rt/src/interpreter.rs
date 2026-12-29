@@ -6,11 +6,12 @@ use std::fmt;
 use std::io::Write;
 use std::rc::Rc;
 
+use crate::builtins::{map_key, position};
 use crate::number::Number;
 use crate::program::{
-    Arithmetic, Comparison, Function, Native, Op, Program, Register, Source, Step, SystemCall,
+    Arithmetic, Comparison, Function, Op, Program, Register, Source, Step, SystemCall,
 };
-use crate::value::{Active, Closure, Key, Value};
+use crate::value::{Active, Closure, Value};
 
 /// How much a program may use before it traps.
 #[derive(Clone, Copy, Debug)]
@@ -376,7 +377,7 @@ impl<'a> Machine<'a> {
                 Op::System(call, arguments) => self.system(*call, arguments)?,
                 Op::Native(d, native, arguments) => {
                     let arguments = self.take_all(arguments);
-                    self.set(*d, run_native(*native, arguments)?);
+                    self.set(*d, native(arguments)?);
                 }
                 Op::Array(d, items) => {
                     let items = self.take_all(items);
@@ -726,48 +727,8 @@ const NO_VALUE_YET: &str = "a variable is read before it has a value";
 const MISSING_KEY: &str = "key not found";
 
 fn array_index(index: Number, length: usize) -> Result<usize, String> {
-    match index.to_index() {
-        None => Err("index must be a whole number".to_string()),
-        Some(index) if index >= length => Err("index out of range".to_string()),
-        Some(index) => Ok(index),
+    match position(index)? {
+        index if index >= length => Err("index out of range".to_string()),
+        index => Ok(index),
     }
-}
-
-fn map_key(value: &Value) -> Result<Key, String> {
-    Key::new(value).ok_or_else(|| {
-        let kind = value.kind();
-        format!("a map key must be a Number or a String, found {kind}")
-    })
-}
-
-fn run_native(native: Native, arguments: Vec<Value>) -> Result<Value, String> {
-    let mut arguments = arguments.into_iter();
-    let first = arguments.next();
-    let second = arguments.next();
-    Ok(match (native, first, second) {
-        (Native::ArrayLen, Some(Value::Array(array)), None) => {
-            Value::Number(Number::from(array.items.len()))
-        }
-        (Native::ArrayPush, Some(Value::Array(mut array)), Some(item)) => {
-            Rc::make_mut(&mut array).items.push(item);
-            Value::Array(array)
-        }
-        (Native::MapContainsKey, Some(Value::Map(map)), Some(key)) => {
-            Value::Boolean(map.entries.contains_key(&map_key(&key)?))
-        }
-        (Native::MapDelete, Some(Value::Map(mut map)), Some(key)) => {
-            let key = map_key(&key)?;
-            if map.entries.contains_key(&key) {
-                Rc::make_mut(&mut map).entries.remove(&key);
-            }
-            Value::Map(map)
-        }
-        (Native::MapKeys, Some(Value::Map(map)), None) => {
-            Value::array(map.entries.keys().map(Key::value).collect())
-        }
-        (Native::MapValues, Some(Value::Map(map)), None) => {
-            Value::array(map.entries.values().cloned().collect())
-        }
-        _ => unreachable!("the verifier checks the arguments of every built-in"),
-    })
 }

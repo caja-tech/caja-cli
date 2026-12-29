@@ -1,0 +1,13 @@
+import "log"
+import "map"
+let none: map[String]Number = {}
+log.info("keys", map.keys(none))
+log.info("values", map.values(none))
+log.info("has", map.containsKey(none, ""))
+log.info("delete", map.delete(none, "a"))
+let ages = {"é": 1, "z": 2, "": 3, "a": 4, "Z": 5}
+log.info("keys", map.keys(ages))
+log.info("values", map.values(ages))
+log.info("empty key", map.containsKey(ages, ""))
+log.info("without", map.delete(ages, "é"))
+log.info("unchanged", ages)

@@ -1,0 +1,7 @@
+import "log"
+import "string"
+let show = fn(format: String) -> Nothing {
+	log.info("format", string.format(format, 2))
+}
+show("%.1f")
+show("%x")

@@ -1,0 +1,18 @@
+import "log"
+import "string"
+let show = fn(value: String) -> Nothing {
+	log.info("format", "[${value}]")
+}
+show(string.format("Hello, %s!", "é"))
+show(string.format("%v", true))
+show(string.format("%6s", "né"))
+show(string.format("%-6s", "né"))
+show(string.format("100%% of %d", 7))
+show(string.format("%5d", 42))
+show(string.format("%05d", -42))
+show(string.format("%+d", 42))
+show(string.format("%f", 1.5))
+show(string.format("%.2f", 1234.5))
+show(string.format("%8.1f", -0.25))
+show(string.format("%.0f", 2.5))
+show(string.format("%t", false))

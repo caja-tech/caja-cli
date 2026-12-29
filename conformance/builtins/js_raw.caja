@@ -1,0 +1,7 @@
+import "log"
+import "js"
+import "string"
+let script = js.raw("console.log(\"olá\")")
+log.info("script", script)
+log.info("len", string.len(script))
+log.info("text", "<script>${script}</script>")

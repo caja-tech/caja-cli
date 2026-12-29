@@ -7,9 +7,17 @@ fn n(text: &str) -> Number {
 /// Each line is `op a b result`, computed by `number_vectors.py`.
 #[test]
 fn matches_python_decimal() {
-    let path = std::env::var("CAJA_NUMBER_VECTORS").unwrap_or_else(|_| {
-        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/number_vectors.txt").into()
-    });
+    check_vectors("number_vectors.txt");
+}
+
+#[test]
+fn functions_match_python_decimal() {
+    check_vectors("function_vectors.txt");
+}
+
+fn check_vectors(file: &str) {
+    let path = std::env::var("CAJA_NUMBER_VECTORS")
+        .unwrap_or_else(|_| format!("{}/tests/{file}", env!("CARGO_MANIFEST_DIR")));
     let vectors = std::fs::read_to_string(path).unwrap();
     let mut wrong = Vec::new();
     for line in vectors.lines() {
@@ -25,10 +33,24 @@ fn matches_python_decimal() {
             "rem" => a.checked_rem(b),
             "pow" => a.checked_pow(b),
             "cmp" => Ok(n(&(a.cmp(&b) as i8).to_string())),
+            "sqrt" => a.sqrt(),
+            "log" => a.log(b),
+            "floor" => Ok(a.floor()),
+            "ceil" => Ok(a.ceil()),
+            "round" => Ok(a.round()),
+            "fixed" => {
+                let (negative, digits) = a.to_fixed(b.to_index().unwrap());
+                let got = format!("{}{digits}", if negative { "-" } else { "" });
+                if got != want {
+                    wrong.push(format!("{line} got {got}"));
+                }
+                continue;
+            }
             _ => panic!("bad operation: {line}"),
         };
         let got = got.map_or_else(|e| e.to_string().replace(' ', "_"), |v| v.to_string());
-        let want_text = Number::parse(want).map_or(want.to_string(), |v| v.to_string());
+        let want_text =
+            Number::from_text(want).map_or(want.to_string(), |v| v.unwrap().to_string());
         if got != want_text {
             wrong.push(format!("{line} got {got}"));
         }
@@ -120,5 +142,46 @@ fn exact_ties_round_to_even() {
     ] {
         let square = n(root).checked_pow(n("2")).unwrap();
         assert_eq!(square.checked_pow(n("1.5")), Ok(n(want)), "{root}");
+    }
+}
+
+#[test]
+fn reads_numbers_from_text() {
+    for (text, want) in [
+        ("12", "12"),
+        ("+12", "12"),
+        ("-0.50", "-0.5"),
+        (".5", "0.5"),
+        ("5.", "5"),
+        ("1.5E+40", "1.5e40"),
+        ("007", "7"),
+        ("0e99999999999999999999", "0"),
+        ("1e-99999999999999999999", "0"),
+        ("-0", "0"),
+        // 35 digits: ties go to the even digit, unless there is more.
+        ("1.0000000000000000000000000000000005", "1"),
+        (
+            "1.00000000000000000000000000000000050001",
+            "1.000000000000000000000000000000001",
+        ),
+        (
+            "1.0000000000000000000000000000000015",
+            "1.000000000000000000000000000000002",
+        ),
+    ] {
+        assert_eq!(Number::from_text(text), Some(Ok(n(want))), "{text}");
+    }
+    for text in [
+        "", "-", ".", "e5", "1e", "1e+", " 1", "1 ", "1_000", "0x10", "NaN", "Inf", "1.2.3", "--1",
+        "१",
+    ] {
+        assert_eq!(Number::from_text(text), None, "{text}");
+    }
+    for text in ["1e6145", "-1e99999999999999999999"] {
+        assert_eq!(
+            Number::from_text(text),
+            Some(Err(NumberError::TooLarge)),
+            "{text}"
+        );
     }
 }

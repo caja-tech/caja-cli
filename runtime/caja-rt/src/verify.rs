@@ -6,9 +6,9 @@ use std::collections::{HashMap, HashSet};
 
 use std::rc::Rc;
 
+use crate::builtins;
 use crate::program::{
-    self, Arithmetic, Check, Comparison, Location, Native, Op, Program, Register, Source, Step,
-    SystemCall,
+    self, Arithmetic, Check, Comparison, Location, Op, Program, Register, Source, Step,
 };
 use crate::syntax::{self, Definition, IlError, Item, Module, Operand, Result, Type, error};
 use crate::value::{StructType, Value};
@@ -37,26 +37,6 @@ struct StructInfo<'a> {
     fields: &'a [syntax::Variable],
 }
 
-struct SystemSignature {
-    call: SystemCall,
-    effect: &'static str,
-    parameters: &'static [Type],
-}
-
-fn system_call(name: &str) -> Option<SystemSignature> {
-    let call = match name {
-        "log.info" => SystemCall::LogInfo,
-        "log.warn" => SystemCall::LogWarn,
-        "log.error" => SystemCall::LogError,
-        _ => return None,
-    };
-    Some(SystemSignature {
-        call,
-        effect: "log",
-        parameters: &[Type::String, Type::Any],
-    })
-}
-
 const EFFECTS: [&str; 5] = ["log", "time", "rand", "fs", "http"];
 
 /// Everything a function body can refer to.
@@ -65,6 +45,7 @@ struct Names<'a> {
     globals: HashMap<&'a str, (usize, Type)>,
     structs: HashMap<&'a str, StructInfo<'a>>,
     unions: HashMap<&'a str, &'a [String]>,
+    builtins: HashMap<String, Vec<syntax::Signature>>,
     entry: usize,
     needs: HashSet<&'a str>,
     files: usize,
@@ -186,6 +167,9 @@ impl<'a> Names<'a> {
             (Type::Any, Type::Number) => Check::Number,
             (Type::Any, Type::String) => Check::String,
             (Type::Any, Type::Boolean) => Check::Boolean,
+            (Type::Any, Type::Date) => Check::Date,
+            (Type::Any, Type::Instant) => Check::Instant,
+            (Type::Any, Type::Duration) => Check::Duration,
             (Type::Any, Type::Array(item)) => Check::Array(inner(&Type::Any, item)?),
             (Type::Any, Type::Map(key, value)) => {
                 Check::Map(inner(&Type::Any, key)?, inner(&Type::Any, value)?)
@@ -221,6 +205,35 @@ impl<'a> Names<'a> {
         })
     }
 
+    /// The result of a built-in for arguments of these types. `None` if it
+    /// doesn't take them.
+    fn fit(&self, signature: &syntax::Signature, given: &[&Type]) -> Option<Type> {
+        let mut variables = HashMap::new();
+        let fits = signature.parameters.len() == given.len()
+            && (signature.parameters.iter().zip(given))
+                .all(|(wanted, given)| self.bind(wanted, given, &mut variables));
+        fits.then(|| substitute(&signature.result, &variables))?
+    }
+
+    /// Whether a value of type `given` can be a `wanted`, which may contain
+    /// type variables. The first type a variable stands for decides it.
+    fn bind(&self, wanted: &Type, given: &Type, variables: &mut HashMap<Rc<str>, Type>) -> bool {
+        if let Some(wanted) = substitute(wanted, variables) {
+            return self.assignable(given, &wanted);
+        }
+        match (wanted, given) {
+            (Type::Named(name), given) if given.is_value() => {
+                variables.insert(name.clone(), given.clone());
+                true
+            }
+            (Type::Array(wanted), Type::Array(given)) => self.bind(wanted, given, variables),
+            (Type::Map(wanted_key, wanted), Type::Map(given_key, given)) => {
+                self.bind(wanted_key, given_key, variables) && self.bind(wanted, given, variables)
+            }
+            _ => false,
+        }
+    }
+
     /// The structs a named type stands for.
     fn members(&self, name: &str) -> Vec<Rc<StructType>> {
         match self.unions.get(name) {
@@ -231,6 +244,18 @@ impl<'a> Names<'a> {
             None => vec![self.structs[name].ty.clone()],
         }
     }
+}
+
+/// Puts types in the place of the type variables of a built-in. `None` if it
+/// has one that isn't known yet. The only names in its type are variables.
+fn substitute(ty: &Type, variables: &HashMap<Rc<str>, Type>) -> Option<Type> {
+    let inner = |ty| substitute(ty, variables).map(Rc::new);
+    Some(match ty {
+        Type::Named(name) => variables.get(name)?.clone(),
+        Type::Array(item) => Type::Array(inner(item)?),
+        Type::Map(key, value) => Type::Map(inner(key)?, inner(value)?),
+        ty => ty.clone(),
+    })
 }
 
 /// Checks that none of these is a variable that others share.
@@ -252,6 +277,7 @@ fn verify(module: Module) -> Result<Program> {
         globals: HashMap::new(),
         structs: HashMap::new(),
         unions: HashMap::new(),
+        builtins: builtins::signatures(),
         entry: 0,
         needs: module.needs.iter().map(String::as_str).collect(),
         files: module.files.len(),
@@ -322,6 +348,13 @@ fn verify(module: Module) -> Result<Program> {
         globals: module.globals.iter().map(|g| g.name.clone()).collect(),
         files: module.files,
     })
+}
+
+/// A call of a built-in.
+struct Builtin<'a> {
+    arguments: Box<[Source]>,
+    result: Type,
+    effect: Option<&'a str>,
 }
 
 /// Checks one function.
@@ -679,39 +712,51 @@ impl<'a> Body<'a> {
         Ok(Op::Struct(destination, info.ty.clone(), fields))
     }
 
-    fn native(&self, d: &Operand, name: &str, names: &[String]) -> Result<Op> {
+    /// Finds the built-in with this name that takes these arguments. Gives
+    /// their registers, and its result and effect.
+    fn builtin(&self, name: &str, names: &[String]) -> Result<Builtin<'_>> {
         let types = names
             .iter()
             .map(|name| self.named_register(name).map(|(_, ty)| ty))
             .collect::<Result<Vec<_>>>()?;
-        let fits = |given: &Type, wanted: &Type| self.names.assignable(given, wanted);
-        let (native, result) = match (name, types.as_slice()) {
-            ("array.len", [Type::Array(_)]) => (Native::ArrayLen, Type::Number),
-            ("array.push", [ty @ Type::Array(item), value]) if fits(value, item) => {
-                (Native::ArrayPush, (*ty).clone())
-            }
-            ("map.containsKey", [Type::Map(key, _), k]) if fits(k, key) => {
-                (Native::MapContainsKey, Type::Boolean)
-            }
-            ("map.delete", [ty @ Type::Map(key, _), k]) if fits(k, key) => {
-                (Native::MapDelete, (*ty).clone())
-            }
-            ("map.keys", [Type::Map(key, _)]) => (Native::MapKeys, Type::Array(key.clone())),
-            ("map.values", [Type::Map(_, value)]) => {
-                (Native::MapValues, Type::Array(value.clone()))
-            }
-            (
-                "array.len" | "array.push" | "map.containsKey" | "map.delete" | "map.keys"
-                | "map.values",
-                _,
-            ) => return self.fail(format!("wrong arguments for '{name}'")),
-            _ => return self.fail(format!("unknown built-in '{name}'")),
+        let Some(signatures) = self.names.builtins.get(name) else {
+            return self.fail(format!("unknown built-in '{name}'"));
         };
-        let arguments = names
-            .iter()
-            .map(|name| self.named_source(name, &Type::Any))
-            .collect::<Result<_>>()?;
-        Ok(Op::Native(self.write(d, &result)?, native, arguments))
+        for signature in signatures {
+            if let Some(result) = self.names.fit(signature, &types) {
+                return Ok(Builtin {
+                    arguments: names
+                        .iter()
+                        .map(|name| self.named_source(name, &Type::Any))
+                        .collect::<Result<_>>()?,
+                    result,
+                    effect: signature.effect.as_deref(),
+                });
+            }
+        }
+        self.fail(format!("wrong arguments for '{name}'"))
+    }
+
+    fn native(&self, d: &Operand, name: &str, names: &[String]) -> Result<Op> {
+        let builtin = self.builtin(name, names)?;
+        let (None, Some(native)) = (builtin.effect, builtins::native(name)) else {
+            return self.fail(format!("'{name}' is a system call; use 'sys'"));
+        };
+        let destination = self.write(d, &builtin.result)?;
+        Ok(Op::Native(destination, native, builtin.arguments))
+    }
+
+    fn system(&self, d: &Operand, name: &str, names: &[String]) -> Result<Op> {
+        let builtin = self.builtin(name, names)?;
+        let (Some(effect), Some(call)) = (builtin.effect, builtins::system_call(name)) else {
+            return self.fail(format!("'{name}' isn't a system call; use 'native'"));
+        };
+        if !self.names.needs.contains(effect) {
+            return self.fail(format!("'{name}' needs '.needs {effect}'"));
+        }
+        self.call_destination(d, &builtin.result)?;
+        let arguments = builtin.arguments.iter().map(|a| a.register).collect();
+        Ok(Op::System(call, arguments))
     }
 
     fn instruction(&self, name: &str, operands: &[Operand]) -> Result<Op> {
@@ -746,6 +791,7 @@ impl<'a> Body<'a> {
                     Value::Number(_) => Number,
                     Value::Boolean(_) => Boolean,
                     Value::String(_) => String,
+                    Value::Date(_) => Type::Date,
                     _ => return self.fail("expected a literal"),
                 };
                 Ok(Op::Const(self.write(d, &ty)?, value.clone()))
@@ -920,18 +966,7 @@ impl<'a> Body<'a> {
                 }
                 Ok(Op::TailCall(function, arguments))
             }
-            ("sys", [d, Operand::Call { target, arguments }]) => {
-                let Some(signature) = system_call(target) else {
-                    return self.fail(format!("unknown system call '{target}'"));
-                };
-                if !self.names.needs.contains(signature.effect) {
-                    return self.fail(format!("'{target}' needs '.needs {}'", signature.effect));
-                }
-                self.call_destination(d, &Type::Nothing)?;
-                let arguments = self.arguments(arguments, signature.parameters)?;
-                let arguments = arguments.iter().map(|a| a.register).collect();
-                Ok(Op::System(signature.call, arguments))
-            }
+            ("sys", [d, Operand::Call { target, arguments }]) => self.system(d, target, arguments),
             _ => self.fail(format!("unknown instruction '{name}' or wrong operands")),
         }
     }

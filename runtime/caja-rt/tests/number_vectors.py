@@ -1,11 +1,12 @@
 """Prints test vectors for number.rs: python3 number_vectors.py [count] [seed].
+With "functions" as the only argument, prints function_vectors.txt instead.
 
 Results are computed with far more digits than needed and then rounded once,
 half to even, so they don't depend on Python's own 34-digit rounding.
 """
 import random
 import sys
-from decimal import Context, Decimal, ROUND_HALF_EVEN
+from decimal import Context, Decimal, ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_EVEN, ROUND_HALF_UP
 
 WIDE = Context(prec=400, Emax=999999, Emin=-999999)
 TARGET = Context(prec=34, rounding=ROUND_HALF_EVEN, Emax=999999, Emin=-999999)
@@ -57,4 +58,37 @@ def main():
         print(op, a, b, want)
 
 
-main()
+def functions():
+    rng = random.Random(2)
+    wide = Context(prec=120, Emax=999999, Emin=-999999)
+    near_one = ["1.000000000000000000000000000000001", "0.9999999999999999999999999999999999", "1.01", "0.99"]
+    for _ in range(400):
+        digits, spread = rng.choice([(3, 2), (18, 9), (34, 40), (34, 6100)])
+        a = number(rng, digits, spread)
+        x = Decimal(a)
+        print("sqrt", a, 0, "result_is_undefined" if x < 0 else result(wide.sqrt(x)))
+        a = rng.choice(near_one + [number(rng, digits, spread).lstrip("-") for _ in range(4)])
+        b = rng.choice(near_one + ["2", "10", "0.1", "1", "0", number(rng, digits, spread).lstrip("-")])
+        x, y = Decimal(a), Decimal(b)
+        if x == 0 or y == 0 or y == 1:
+            want = "result_is_undefined"
+        else:
+            want = result(wide.divide(wide.ln(x), wide.ln(y)))
+        print("log", a, b, want)
+    for base, power in [(2, 100), (3, 70), (7, 5), (10, 33), (5, 40)]:
+        print("log", base ** power, base, power)
+    print("log 1e6000 10 6000")
+    for _ in range(300):
+        a = number(rng, rng.choice([2, 5, 34]), rng.choice([3, 40]))
+        x = Decimal(a)
+        exact = Context(prec=300)
+        for op, mode in [("floor", ROUND_FLOOR), ("ceil", ROUND_CEILING), ("round", ROUND_HALF_UP)]:
+            print(op, a, 0, exact.add(x.to_integral_value(rounding=mode, context=exact), 0))
+        places = rng.randint(0, 8)
+        text = f"{exact.plus(x).quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_EVEN, context=exact):f}"
+        if Decimal(text) == 0:
+            text = text.lstrip("-")
+        print("fixed", a, places, text)
+
+
+functions() if sys.argv[1:] == ["functions"] else main()

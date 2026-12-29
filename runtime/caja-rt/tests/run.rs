@@ -209,7 +209,32 @@ fn verifier_rejects_invalid_programs() {
         (
             in_main("  sys _, log.shout(%s, %a)\n  ret"),
             10,
-            "unknown system call",
+            "unknown built-in 'log.shout'",
+        ),
+        (
+            in_main("  native %n, log.info(%s, %a)\n  ret"),
+            10,
+            "'log.info' is a system call; use 'sys'",
+        ),
+        (
+            in_main("  sys %n, math.abs(%n)\n  ret"),
+            10,
+            "'math.abs' isn't a system call; use 'native'",
+        ),
+        (
+            in_main("  native %n, cast.to(%a, %a)\n  ret"),
+            10,
+            "wrong arguments for 'cast.to'",
+        ),
+        (
+            in_main("  const %a, date\"2026-02-30\"\n  ret"),
+            10,
+            "invalid date '2026-02-30'",
+        ),
+        (
+            in_main("  const %n, date\"2026-02-28\"\n  ret"),
+            10,
+            "expected Number, found Date",
         ),
         (in_main("  .loc 3 1\n  ret"), 10, "file 3 is not declared"),
         (in_main("  gload %n, @g\n  ret"), 10, "unknown global"),
@@ -352,6 +377,10 @@ end:
 other:
   copy %a, %b
   sys _, log.warn(%s, %a)
+  const %a, date\"2026-12-28\"
+  native %s, http.toJSON(%a)
+  native %n, cast.to(%s, %n)
+  native %s, string.format(%s, %n)
   tailcall @last(%n, %s)
 .end
 .func @last(%n: Number, %s: String) -> Any

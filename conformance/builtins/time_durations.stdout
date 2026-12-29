@@ -1,0 +1,22 @@
+[INFO] hours 1h30m0s
+[INFO] minutes 1h30m0s
+[INFO] seconds 250ms
+[INFO] milliseconds 1.5s
+[INFO] nothing 0s
+[INFO] negative -1m30s
+[INFO] microseconds 1.5µs
+[INFO] a day 24h0m0s
+[INFO] toHours 1.5
+[INFO] toMinutes 1.5
+[INFO] toSeconds 0.001
+[INFO] toMilliseconds -1
+[INFO] parse '1h30m' 1h30m0s
+[INFO] parse '-1.5h' -1h30m0s
+[INFO] parse '300ms' 300ms
+[INFO] parse '2us3ns' 2.003µs
+[INFO] parse '0' 0s
+[INFO] parse '' nil
+[INFO] parse '5' nil
+[INFO] parse '1 h' nil
+[INFO] parse '1d' nil
+[INFO] parse 'é' nil
