@@ -136,4 +136,4 @@ Main risk: macOS on Apple silicon requires signed executables, and adding data t
 
 ## Later
 
-Trace mode, permissions, record and replay, multi-threading, binary IL and a JIT are planned in [PLAN-2.md](PLAN-2.md).
+Trace mode, `caja check`, record and replay, multi-threading, binary IL and a JIT are planned in [PLAN-2.md](PLAN-2.md).

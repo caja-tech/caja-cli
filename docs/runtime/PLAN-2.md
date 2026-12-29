@@ -1,6 +1,6 @@
 # Caja runtime: the next features
 
-This continues [PLAN.md](PLAN.md), whose phases 0 to 8 are implemented. It covers trace mode, permissions, record and replay, multi-threading, binary IL and a JIT. The rules of the first plan still apply: one phase at a time, each with its own commit, `IL.md` changes in the same commit, and a phase is done when its "Done when" list passes.
+This continues [PLAN.md](PLAN.md), whose phases 0 to 8 are implemented. It covers trace mode, `caja check`, record and replay, multi-threading, binary IL and a JIT. The rules of the first plan still apply: one phase at a time, each with its own commit, `IL.md` changes in the same commit, and a phase is done when its "Done when" list passes.
 
 **Status:** phase 9 is implemented. The rest is proposed.
 
@@ -9,8 +9,8 @@ This continues [PLAN.md](PLAN.md), whose phases 0 to 8 are implemented. It cover
 | Phase | Result | Depends on | Size |
 |---|---|---|---|
 | 9. Trace mode | See which lines and values produced a result | - | Large |
-| 10. Permissions | The user decides what a program may touch | - | Small |
-| 11. Record and replay | Repeat a run exactly, without the outside world | 10 | Medium |
+| 10. `caja check` | See what a program touches, without running it | - | Small |
+| 11. Record and replay | Repeat a run exactly, without the outside world | - | Medium |
 | 12. A faster interpreter | Benchmarks, and the cheap improvements | - | Medium |
 | 13. Multi-threading | Servers and pure tasks use every core | 11, 12 | Large |
 | 14. Binary IL | Only if loading is slow (see the numbers) | 12 | Small |
@@ -85,33 +85,21 @@ A trace can show passwords and personal data that the program handles. The docum
 
 Main risk: size. A million calls make millions of events, and `--explain` has to keep them in memory. Start with a limit and a clear message.
 
-## Phase 10: Permissions
+## Phase 10: `caja check`
 
-An **effect** is anything a program does or learns outside itself. The IL already lists them: `log`, `time`, `rand`, `fs` and `http`, in `.needs`. Today everything listed is allowed. This phase lets the user refuse:
+An **effect** is anything a program does or learns outside itself. The IL already lists them: `log`, `time`, `rand`, `fs` and `http`, in `.needs`.
 
-```
-caja run -f rules.caja --allow log
-caja run -f site.caja --allow log,fs=dist
-caja run -f api.caja --allow log,http=listen:8080,http=api.example.com
-```
+`caja check -f rules.caja` prints the effects that a program needs, and the lines that use them, without running it. That includes the modules it imports.
 
-- `caja check -f rules.caja` prints the effects a program needs, and the lines that use them, without running it. That is useful by itself: a program that only needs `log` gives the same answer every time.
-- An effect that isn't allowed at all is refused **before anything runs**, with exit code 2 and the line that needs it. `.needs` makes that possible.
-- A path, port or host is only known when the program runs, so breaking such a limit traps.
-- `cajaproj.yml` can have a `permissions` list. `--allow` replaces it.
-- `caja-rt` enforces it, not `caja`, so `caja start` and built executables have it too. Those read `CAJA_ALLOW`, because all their arguments belong to the program.
-
-To get right:
-
+- A program that only needs `log` depends on nothing outside itself, so it gives the same answer every time. `caja check` says so.
+- It makes a review quick, also of a package from npm: a pricing library that needs `http` stands out.
+- `--json` writes the same for agents.
 - **`router.static` reads files, but only needs `http` today.** It must also need `fs`, for reading. Split `fs` into `fs.read` and `fs.write`.
-- A path is compared after resolving `..` and symbolic links.
-- A redirect must be checked again, since it can lead to another host.
-- Redis, for shared limits, is a connection as well.
-- All `sys` calls go through one place in the runtime. Phase 11 needs the same place.
+- Redis, for shared limits, is a connection as well, and must be listed as one.
 
-This limits Caja programs. It isn't a sandbox against bugs in the runtime itself, and it doesn't limit time or memory.
+It reports, and doesn't refuse anything. To run a program that nobody trusts, use a container or another sandbox of the operating system. The documentation must say so.
 
-**Done when** every `sys` call has a test that refuses it, no refused call has an effect, the tests include `..`, symbolic links and redirects, and `caja check` is right for every conformance program.
+**Done when** `caja check` lists the right effects and lines for every conformance program, with expectations written by hand.
 
 ## Phase 11: Record and replay
 
@@ -138,12 +126,13 @@ How it works:
 
 To get right:
 
+- All `sys` calls must go through one place in the runtime. That is the first step.
 - **When** something arrived matters too, because it decides which task runs next. The recording needs the count of jumps and calls at that moment, and the time that the scheduler added while it waited (`Scheduler::pass`).
 - Limiters read the clock themselves. Their decisions must be recorded.
 - Files that `router.static` serves never reach Caja code, so they aren't recorded. The documentation must say so.
 - A recording holds bodies and headers, which can be secret. Only the owner may read the file, and the client's own headers are left out.
 
-**Done when** each `sys` call is recorded and replayed, 1,000 replays of a program with tasks, sleeps and requests give identical output, a replay works with every permission refused, and a changed call is reported at the right line.
+**Done when** each `sys` call is recorded and replayed, 1,000 replays of a program with tasks, sleeps and requests give identical output, a replay touches nothing outside but its own output, and a changed call is reported at the right line.
 
 ## Phase 12: A faster interpreter
 
@@ -213,9 +202,19 @@ What it costs:
 
 | | Question | Recommendation |
 |---|---|---|
-| D3 | Without `--allow`, may a program do everything? | Yes, as today. An empty list by default is safer, but every script would then need a flag to print |
+| D3 | Can the user refuse effects, with `--allow`? | Decided: not now, see below |
 | D4 | Does `--trace` show everything, or only causes? | Both, as `--trace` and `--explain` |
 | D5 | Does a replay accept a changed program? | Yes, if it asks for the same things. That makes it a regression test |
 | D6 | Do binary IL and the JIT wait for measurements? | Yes. The numbers above don't justify them |
 
-Before phase 9, or beside it: phase 7 still has to be tried on Linux, Windows and Intel Macs.
+## Later, if needed: permissions
+
+An option such as `--allow log,fs=dist,http=api.example.com` would refuse every other effect. It was planned as phase 10 and put off: Caja has few effects and almost no packages by others, few people would turn it on, and a container protects better against a program that nobody trusts. Java and C# removed similar features.
+
+It is worth another look when people run Caja programs or packages that they didn't write. What to remember then:
+
+- An effect that isn't allowed at all can be refused before anything runs, thanks to `.needs`. A path, port or host is only known later, so breaking such a limit traps.
+- `caja-rt` has to enforce it, so that `caja start` and built executables have it too.
+- Paths are compared after resolving `..` and symbolic links, and each redirect is checked again.
+
+Still open: phase 7 still has to be tried on Linux, Windows and Intel Macs.
