@@ -165,7 +165,7 @@ func GetStandardModule(moduleName string) (map[string]Symbol, map[string]Symbol,
 			// write is the whole of the doc module for now: writes content
 			// (a document — HTML, CSS, anything textual) to path, creating
 			// parent directories as needed. Used by static-page projects to
-			// produce their dist/ output when the compiled binary runs once
+			// produce their dist/ output when the program runs once
 			// at `caja build` time. The module was renamed from `page` so the
 			// name says what the call does (write a document) and leaves
 			// "page" free to mean an actual page of a site.
@@ -183,10 +183,8 @@ func GetStandardModule(moduleName string) (map[string]Symbol, map[string]Symbol,
 				// analyzer reads it straight off the AST (see
 				// analyzeJsRawFunction) and hands it to a real JavaScript parser,
 				// which is only possible for source that exists at compile time.
-				// Second, the validator has to run inside the caja binary — the
-				// program caja emits is built as a stdlib-only module (go mod
-				// init caja_build, CGO_ENABLED=0, no dependency resolution), so
-				// generated code could never import a JS parser itself.
+				// Second, the validator has to run inside the caja binary, since
+				// the runtime has no JavaScript parser.
 				//
 				// The consequence worth stating plainly: a script assembled at
 				// runtime by interpolation cannot be validated, and so cannot be
@@ -265,8 +263,8 @@ func getHTTPStandardModule(moduleName string) (map[string]Symbol, map[string]Sym
 
 	// Client mirrors Router's own opaque-struct-with-function-fields design
 	// (see the doc comment above this function) — get/post/put/delete/patch
-	// are plain function-typed fields, so client.get(...) needs the exact
-	// same zero-new-dispatch-code codegen path router.get(...) already gets.
+	// are plain function-typed fields, so client.get(...) works
+	// like router.get(...).
 	nullableResponseSym := &NullableSymbol{Underlying: responseSym}
 	clientVerb := func(name string, hasBody bool) *FunctionSymbol {
 		if hasBody {

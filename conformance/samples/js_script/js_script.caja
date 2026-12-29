@@ -17,10 +17,7 @@ import string
 #      in front of the validator while the compiler is still running. A
 #      script assembled at runtime could never be checked, so it is
 #      rejected outright rather than silently trusted.
-#   2. A Script erases to a plain Go string, and registers NO module
-#      dependency. That second half matters: the compile target is chosen
-#      by grepping the generated source for "syscall/js", so a Script must
-#      never drag a static-page program onto the wasm build path.
+#   2. While the program runs, a Script is a plain String.
 
 let simple = js.raw("document.title = 'set by caja'")
 

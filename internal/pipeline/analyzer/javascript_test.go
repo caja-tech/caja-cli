@@ -302,7 +302,7 @@ func TestAcceptsStringArg(t *testing.T) {
 		{environment.MAP_OBJ, false},
 		{environment.NULL_OBJ, false},
 		{environment.DATE_OBJ, false},
-		// Instant also erases to a non-string Go type and must not slip
+		// Instant isn't text either, and must not slip
 		// through just because it is another opaque builtin type.
 		{environment.INSTANT_OBJ, false},
 	}

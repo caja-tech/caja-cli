@@ -76,8 +76,7 @@ func validateJavaScript(code string) string {
 // by interpolation or returned from a function could not be checked at all,
 // so accepting one would mean silently downgrading the guarantee this module
 // advertises for every other call site. The literal is read straight off the
-// AST, the same technique cast.to and string.format already use to make
-// codegen decisions from an argument's shape.
+// AST, the same technique string.format uses for its format.
 func (a *Analyzer) analyzeJsRawFunction(n *ast.CallExpression) symbol.Symbol {
 	scriptSymbol := symbol.NewBasicSymbol(environment.SCRIPT_OBJ)
 

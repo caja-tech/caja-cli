@@ -2541,8 +2541,8 @@ func analyzeLastLetValue(t *testing.T, input string) (*Analyzer, ast.Expression)
 //     whose "" value is a *meaningful* answer (a same-file top-level
 //     function), so only the boolean distinguishes that from "this property
 //     expression was never resolved via UFCS at all". A consumer that
-//     collapsed the two would route a local function's codegen through the
-//     module path (or vice versa).
+//     collapsed the two would look for a local function in a module
+//     (or vice versa).
 func TestUFCSRecordsResolutionForConsumers(t *testing.T) {
 	tests := []struct {
 		name string

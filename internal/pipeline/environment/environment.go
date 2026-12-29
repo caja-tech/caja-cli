@@ -12,8 +12,8 @@ type EnvConfig struct {
 	IsModule bool
 }
 
-// EnvRegistry tracks module resolution state shared across the analyzer and
-// compiler passes for a single top-level script and everything it imports.
+// EnvRegistry tracks module resolution state shared by the analyzer and
+// the IL generator for a single top-level script and everything it imports.
 type EnvRegistry struct {
 	ModuleASTs      map[string]*ast.Program // ASTs parsed during semantic analysis
 	ModuleAnalyzers map[string]interface{}
@@ -26,8 +26,8 @@ type EnvRegistry struct {
 }
 
 // Environment carries a script or module's base directory, file identity,
-// and the module-resolution registries the analyzer and compiler populate
-// and read as imports are processed.
+// and the module-resolution registries the analyzer and IL generator
+// populate and read as imports are processed.
 type Environment struct {
 	EnvConfig
 	EnvRegistry

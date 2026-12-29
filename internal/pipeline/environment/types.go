@@ -1,10 +1,7 @@
 package environment
 
-// ObjectType tags a semantic value's kind. Originally the runtime tag for the
-// tree-walking interpreter's Object values, it now lives on purely as the
-// type-identity vocabulary the analyzer and compiler packages share (see
-// symbol.Symbol.Type()) — every concrete Object implementation the
-// interpreter used has been removed along with the interpreter itself.
+// ObjectType tags the kind of a type. The analyzer and the IL generator share
+// it (see symbol.Symbol.Type()).
 type ObjectType string
 
 const (

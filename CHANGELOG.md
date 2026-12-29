@@ -25,7 +25,7 @@ All notable changes to the Caja Language and CLI will be documented in this file
 
 ### Changed
 - **Breaking: imports are no longer re-exported.** A module exports only what it declares. To forward a name, declare it (`let registerRoutes = router.registerRoutes`, or `type MyPoint Point` for a type). An imported `enum` cannot be forwarded this way, so import it from the module that declares it.
-- **Breaking: programs run on the Caja runtime.** `run`, `build`, `serve` and `listen` use it. Caja no longer turns programs into Go, or downloads a Go toolchain, and `--emit-go` is gone. Results can differ, and every difference is in [section 13 of IL.md](docs/runtime/IL.md#13-differences-from-the-go-backend). The most important ones:
+- **Breaking: programs run on the Caja runtime.** `run`, `build`, `serve` and `listen` use it. Caja no longer turns programs into Go, or downloads a Go toolchain, and `--emit-go` is gone. Results can differ. The most important differences:
   - A `Number` is an exact decimal with 34 digits, so `0.1 + 0.2` is `0.3`.
   - Mistakes that gave a wrong value now stop the program with an error: a missing map key, division by zero, a number that isn't whole where one is needed. `cast.to(data["age"], 0)` still gives the fallback for a missing key.
   - `time.format` and `time.parse` use patterns such as `YYYY-MM-DD`.

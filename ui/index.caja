@@ -422,8 +422,7 @@ type Handler struct {
 # renderToString(). Arrays sidestep that entirely (recursion over
 # array.head/tail already works, same idiom as everywhere else in this
 # file) and, as a real bonus and not just a workaround, give deterministic
-# render order — a Go map's iteration order is randomized, which would have
-# made renderToString's HTML output nondeterministic between runs.
+# render order: the one in which they were written.
 type Attr struct {
 	name String
 	value String

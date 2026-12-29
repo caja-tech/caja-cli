@@ -32,7 +32,7 @@ func TestBasicSymbolEqualsScriptWidening(t *testing.T) {
 
 		// The widening is String-specific, not "Script is compatible with
 		// everything": a Script must not leak into a Number/Boolean slot
-		// just because it erases to a Go string at codegen.
+		// just because it is a String when the program runs.
 		{"Script does NOT satisfy a declared Number", environment.NUMBER_OBJ, environment.SCRIPT_OBJ, false},
 		{"Script does NOT satisfy a declared Boolean", environment.BOOLEAN_OBJ, environment.SCRIPT_OBJ, false},
 		{"Number does NOT satisfy a declared Script", environment.SCRIPT_OBJ, environment.NUMBER_OBJ, false},
@@ -55,10 +55,8 @@ func TestBasicSymbolEqualsScriptWidening(t *testing.T) {
 }
 
 // TestBasicSymbolScriptIsNotAReferenceType guards the other half of the
-// "a Script is just a string" story. Script erases to a plain Go string at
-// run time, so it must be copied by value like every
-// other primitive; classifying it as a reference type would put it on the
-// copy-on-write path built for genuinely shared values.
+// "a Script is just a string" story. Script is a plain String at
+// run time, so it must be a value type like every other primitive.
 func TestBasicSymbolScriptIsNotAReferenceType(t *testing.T) {
 	if environment.IsReferenceType(environment.SCRIPT_OBJ) {
 		t.Errorf("expected %s to be a value type, matching String", environment.SCRIPT_OBJ)

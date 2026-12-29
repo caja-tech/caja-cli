@@ -1303,7 +1303,7 @@ func (p *Parser) parseTypeSignature() string {
 //
 // The string-building below is the original implementation, unchanged: TypeExpr.Name must
 // stay byte-identical to what the old parseTypeSignature returned, because the analyzer
-// and compiler compare, key maps by, and substitute into those strings. What is new is
+// and IL generator compare, key maps by, and substitute into those strings. What is new is
 // that each leaf identifier is also captured as a *ast.TypeRef, which is what lets the
 // language server resolve `Money` inside `[Money]` or `fn(Money) -> Boolean`.
 func (p *Parser) parseTypeExpr() *ast.TypeExpr {

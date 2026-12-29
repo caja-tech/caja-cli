@@ -31,7 +31,7 @@ const httpSampleHardcodedAddr = "127.0.0.1:8089"
 // and returns the address it is actually listening on.
 //
 // It works because CAJA_HTTP_PORT overrides whatever port literal the .caja
-// source passed to http.listen (see caja_http_listen in builtins.go) — the
+// source passed to http.listen — the
 // same mechanism `caja listen --port` uses, and the same approach
 // cmd/cli's build_test.go/serve_test.go already take. So the samples keep
 // their readable hardcoded ports and the tests stop depending on them.
@@ -142,11 +142,8 @@ func TestHTTPSampleServesRequests(t *testing.T) {
 		t.Errorf(`POST /echo: expected 200 with "name":"abner" in body, got %d %q`, status, body)
 	}
 
-	// notFound/badRequest/serverError all bottom out in caja_http_text
-	// (builtins.go collapsed a dedicated caja_http_status_body helper into a
-	// direct caja_http_text(<code>, body) call at each of these three sites)
-	// -- pin the status code and body each one actually produces over real
-	// HTTP so that refactor stays covered, not just type-checked.
+	// The status code and body that notFound, badRequest and serverError
+	// produce.
 	if status, body := get("/missing", nil); status != 404 || body != "nothing here" {
 		t.Errorf(`GET /missing: expected 404 %q, got %d %q`, "nothing here", status, body)
 	}
@@ -159,10 +156,8 @@ func TestHTTPSampleServesRequests(t *testing.T) {
 		t.Errorf(`GET /boom: expected 500 %q, got %d %q`, "kaboom", status, body)
 	}
 
-	// /echo returns a response built via http.json(...) -- confirm
-	// caja_http_json's Content-Type: application/json header (builtins.go)
-	// actually reaches the real HTTP response, not just that its body happens
-	// to look like JSON.
+	// /echo returns a response made with http.json, which must have the
+	// Content-Type of JSON and not just a body that looks like it.
 	echoResp, err := http.Post("http://"+addr+"/echo", "application/json", strings.NewReader(`{"name": "abner"}`))
 	if err != nil {
 		t.Fatalf("request to /echo failed: %v", err)
@@ -200,12 +195,9 @@ func TestHTTPSampleServesRequests(t *testing.T) {
 	}
 }
 
-// TestHTTPSampleGracefulShutdown confirms caja_http_listen catches SIGTERM
-// and shuts the server down cleanly (server.Shutdown, process exits with
-// status 0) instead of Go's default behavior for an unhandled SIGTERM
-// (immediate termination, reported by cmd.Wait as an ExitError carrying the
-// signal rather than a clean exit) — the whole point of graceful shutdown is
-// giving in-flight requests a chance to finish instead of being cut off.
+// TestHTTPSampleGracefulShutdown checks that a server stops cleanly on
+// SIGTERM, with exit status 0, which gives requests in progress a chance to
+// finish.
 func TestHTTPSampleGracefulShutdown(t *testing.T) {
 	addr, cmd, stderr := startHTTPSampleOnFreePort(t, "http")
 
@@ -221,10 +213,7 @@ func TestHTTPSampleGracefulShutdown(t *testing.T) {
 		if err != nil {
 			t.Errorf("expected a clean exit after SIGTERM, got: %v; stderr:\n%s", err, stderr.String())
 		}
-	// 15s mirrors caja_http_listen's own 10s shutdown-drain timeout
-	// (builtins.go's caja_http_shutdown_timeout, unexported and so not
-	// referenceable from this external test package) plus slack for process
-	// startup/scheduling.
+	// A server waits at most 10s for requests in progress; the rest is slack.
 	case <-time.After(15 * time.Second):
 		_ = cmd.Process.Kill()
 		t.Fatalf("server did not exit within the shutdown timeout after SIGTERM; stderr:\n%s", stderr.String())
@@ -237,8 +226,8 @@ func TestHTTPSampleGracefulShutdown(t *testing.T) {
 	}
 }
 
-// TestHTTPSampleCajaHTTPPortEnvOverridesPort confirms caja_http_listen
-// (builtins.go) honors CAJA_HTTP_PORT over the port literal the .caja source
+// TestHTTPSampleCajaHTTPPortEnvOverridesPort confirms http.listen
+// honors CAJA_HTTP_PORT over the port literal the .caja source
 // itself passed to http.listen(...) — the mechanism `caja listen`'s --port
 // flag relies on (cmd/cli/listen.go sets this exact env var before running
 // the script). samples/http/http.caja hardcodes port 8089; starting it with
@@ -268,9 +257,8 @@ func TestHTTPSampleCajaHTTPPortEnvOverridesPort(t *testing.T) {
 // TestHTTPSampleTrustProxyControlsIPHeaderTrust confirms req.ip ignores
 // X-Forwarded-For/X-Real-IP by default (any direct client could otherwise
 // spoof its IP and dodge an IP-keyed rate limiter) and only honors them once
-// CAJA_TRUST_PROXY is explicitly set, matching caja_http_adapt's documented
-// precedence: X-Forwarded-For's first entry, then X-Real-IP, then the raw
-// TCP peer address.
+// CAJA_TRUST_PROXY is explicitly set, in this order: X-Forwarded-For's first
+// entry, then X-Real-IP, then the raw TCP peer address.
 func TestHTTPSampleTrustProxyControlsIPHeaderTrust(t *testing.T) {
 	whoami := func(addr string, headers map[string]string) string {
 		t.Helper()
@@ -419,15 +407,10 @@ func TestHTTPRateLimitSampleSetsRateLimitHeaders(t *testing.T) {
 	}
 }
 
-// TestHTTPRateLimitSamplePreservesHandlerSetHeaders confirms
-// caja_http_apply_rate_limit_headers's caja_http_ensure_headers call (in
-// builtins.go) only lazily initializes a nil Headers map -- it must not
-// clobber headers a handler already set by hand. samples/http_rate_limit's
-// /limited-custom-headers route returns an http.Response struct literal
-// with a pre-populated X-Custom header (a non-nil, already-populated
-// Headers map, unlike the http.ok/text-constructed empty-but-non-nil map
-// every other rate-limit test exercises), wrapped by the same
-// http.rateLimiter as /limited.
+// TestHTTPRateLimitSamplePreservesHandlerSetHeaders checks that
+// http.rateLimiter adds its headers without losing the ones that the handler
+// has set. The /limited-custom-headers route of samples/http_rate_limit
+// returns an http.Response struct literal with an X-Custom header.
 func TestHTTPRateLimitSamplePreservesHandlerSetHeaders(t *testing.T) {
 	addr, cmd, stderr := startHTTPSampleOnFreePort(t, "http_rate_limit")
 	defer func() {
@@ -446,7 +429,7 @@ func TestHTTPRateLimitSamplePreservesHandlerSetHeaders(t *testing.T) {
 		t.Fatalf("expected 201, got %d", resp.StatusCode)
 	}
 	if got := resp.Header.Get("X-Custom"); got != "yes" {
-		t.Errorf("expected the handler-set X-Custom header to survive caja_http_ensure_headers, got %q", got)
+		t.Errorf("expected the handler-set X-Custom header to survive the limiter, got %q", got)
 	}
 	if got := resp.Header.Get("X-RateLimit-Limit"); got != "2" {
 		t.Errorf("expected X-RateLimit-Limit 2 alongside the handler-set header, got %q", got)
@@ -461,7 +444,7 @@ func TestHTTPRateLimitSamplePreservesHandlerSetHeaders(t *testing.T) {
 // deliberately slow (samples/http_concurrency_limit's /slow sleeps) at once, and confirms the limiter caps how many run concurrently rather than
 // how many run per second. Assertions use safe bounds (never more than the
 // configured max succeed; at least one is rejected) rather than an exact
-// split, since precise goroutine-dispatch timing isn't guaranteed even
+// split, since precise timing isn't guaranteed even
 // though the 500ms window makes overlap highly reliable in
 // practice. A final request after the batch completes confirms slots are
 // released (not leaked) once their handler returns.
@@ -526,13 +509,9 @@ func TestHTTPConcurrencyLimitSampleCapsInFlightRequests(t *testing.T) {
 	}
 }
 
-// TestHTTPConcurrencyLimitSamplePreservesHandlerSetHeaders is the
-// concurrency-limiter counterpart to
-// TestHTTPRateLimitSamplePreservesHandlerSetHeaders: confirms
-// caja_http_apply_concurrency_headers's caja_http_ensure_headers call
-// (builtins.go) doesn't clobber a header the handler already set by hand
-// via an http.Response struct literal (a non-nil, already-populated
-// Headers map) -- covering ensure_headers's other call site.
+// TestHTTPConcurrencyLimitSamplePreservesHandlerSetHeaders is the counterpart
+// of TestHTTPRateLimitSamplePreservesHandlerSetHeaders for
+// http.concurrencyLimiter.
 func TestHTTPConcurrencyLimitSamplePreservesHandlerSetHeaders(t *testing.T) {
 	addr, cmd, stderr := startHTTPSampleOnFreePort(t, "http_concurrency_limit")
 	defer func() {
@@ -551,7 +530,7 @@ func TestHTTPConcurrencyLimitSamplePreservesHandlerSetHeaders(t *testing.T) {
 		t.Fatalf("expected 201, got %d", resp.StatusCode)
 	}
 	if got := resp.Header.Get("X-Custom"); got != "yes" {
-		t.Errorf("expected the handler-set X-Custom header to survive caja_http_ensure_headers, got %q", got)
+		t.Errorf("expected the handler-set X-Custom header to survive the limiter, got %q", got)
 	}
 	if got := resp.Header.Get("X-Concurrency-Limit"); got != "2" {
 		t.Errorf("expected X-Concurrency-Limit 2 alongside the handler-set header, got %q", got)
@@ -751,14 +730,8 @@ func TestHTTPDistributedRateLimitSampleFailsOpenWhenRedisAddrUnset(t *testing.T)
 }
 
 // TestHTTPJSONSampleParsesRequestBodies is the end-to-end check for
-// http.parseJSON, including the nested-object and nested-array cases that
-// exposed a real compiler bug during development: indexing into a value
-// reached through an Any-typed intermediate step (any field pulled out of a
-// parsed JSON body beyond the first level) used to assume it had a .Data
-// field and simply failed to compile. caja_dynamic_index (transpiler.go's
-// IndexExpression case + builtins.go) fixed that with a runtime type-switch;
-// this test is what would have caught the bug had it existed sooner, and
-// guards against regressing it.
+// http.parseJSON, including objects and arrays inside others, where the value
+// that is indexed has the type Any.
 func TestHTTPJSONSampleParsesRequestBodies(t *testing.T) {
 	addr, cmd, stderr := startHTTPSampleOnFreePort(t, "http_json")
 	defer func() {
@@ -779,32 +752,25 @@ func TestHTTPJSONSampleParsesRequestBodies(t *testing.T) {
 		return resp.StatusCode, string(body)
 	}
 
-	// Flat fields of different types, all pulled out via cast.to. Lowercase
-	// keys confirm struct-built responses serialize with the same casing a
-	// map-literal-built response would (caja_http_to_jsonable lowercases a
-	// struct field's leading letter for exactly this reason).
+	// Flat fields of different types, all read with cast.to.
 	if status, body := postJSON("/users", `{"name":"abner","age":30,"active":true}`); status != 200 ||
 		!strings.Contains(body, `"name":"abner"`) || !strings.Contains(body, `"age":30`) || !strings.Contains(body, `"isActive":true`) {
 		t.Errorf("POST /users: expected 200 with name/age/isActive echoed back, got %d %q", status, body)
 	}
 
-	// A field one level deep (parsed["address"]["city"]) -- the nested-object
-	// case that needs caja_dynamic_index.
+	// A field one level deep: parsed["address"]["city"].
 	if status, body := postJSON("/nested", `{"address":{"city":"Lisbon"}}`); status != 200 || !strings.Contains(body, `"city":"Lisbon"`) {
 		t.Errorf(`POST /nested: expected 200 with "city":"Lisbon", got %d %q`, status, body)
 	}
 
-	// A numeric index into a nested array (parsed["tags"][0]) -- the other
-	// branch of caja_dynamic_index.
+	// An element of a nested array: parsed["tags"][0].
 	if status, body := postJSON("/tags", `{"tags":["go","caja"]}`); status != 200 || !strings.Contains(body, `"first":"go"`) {
 		t.Errorf(`POST /tags: expected 200 with "first":"go", got %d %q`, status, body)
 	}
 
-	// A malformed (non-JSON-object) body makes caja_http_parse_json's
-	// json.Unmarshal call panic; caja_http_adapt's per-request recover must
-	// turn that into a 500 rather than crashing the whole server -- the next
-	// request below still succeeding is what actually proves the process
-	// survived, not just this one status code.
+	// A malformed body stops the handler with an error, which must become a
+	// 500 and not end the server. The next request proves that the server is
+	// still there.
 	if status, _ := postJSON("/users", `not valid json`); status != 500 {
 		t.Errorf("POST /users with a malformed body: expected 500, got %d", status)
 	}
@@ -814,15 +780,10 @@ func TestHTTPJSONSampleParsesRequestBodies(t *testing.T) {
 	}
 }
 
-// TestHTTPTimeoutsSampleClosesSlowClientConnection is a slowloris-style check
-// for caja_http_listen's ReadHeaderTimeout (builtins.go, 5s): a client that
-// opens a connection and sends only a partial request line, then goes
-// silent, must be dropped by the server on its own after roughly that
-// timeout -- not held open (and its goroutine alive) indefinitely, which is
-// exactly the resource-exhaustion vector an *http.Server with no timeouts
-// configured is vulnerable to. This can't be expressed as ordinary Caja
-// sample code (there's no way for a .caja script to act as a slow client);
-// it has to be driven from the Go test via a raw socket.
+// TestHTTPTimeoutsSampleClosesSlowClientConnection is a slowloris-style check:
+// a server must drop a client that sends part of a request line and then goes
+// silent, after about 5 seconds. A Caja program can't act as a slow client, so
+// the test uses a raw socket.
 func TestHTTPTimeoutsSampleClosesSlowClientConnection(t *testing.T) {
 	addr, cmd, stderr := startHTTPSampleOnFreePort(t, "http_timeouts")
 	defer func() {
@@ -851,10 +812,8 @@ func TestHTTPTimeoutsSampleClosesSlowClientConnection(t *testing.T) {
 		t.Fatalf("failed to write partial request: %v", err)
 	}
 
-	// 9s gives generous margin over the 5s ReadHeaderTimeout this mirrors
-	// (builtins.go's caja_http_read_header_timeout, unexported and so not
-	// referenceable from this external test package) -- if our own deadline
-	// fires first, the server never closed the connection on its own.
+	// 9s is well over the server's 5s. If this deadline comes first, the
+	// server never closed the connection on its own.
 	_ = conn.SetReadDeadline(time.Now().Add(9 * time.Second))
 	buf := make([]byte, 64)
 	start := time.Now()
@@ -875,11 +834,9 @@ func TestHTTPTimeoutsSampleClosesSlowClientConnection(t *testing.T) {
 // TestHTTPRoutingSampleMultiValueAndWildcards is the end-to-end check for
 // Request.queryAll/headersAll (multi-value query params/headers, alongside
 // the existing first-value-wins query/headers) and for ":name*" wildcard
-// route segments (caja_http_convert_pattern's "{name...}" conversion). The
-// /files/exact + /files/:path* pair also pins the literal-beats-wildcard
-// precedence documented in Go's own net/http ServeMux — easy to assume
-// wrongly (that registering both would conflict, or that the wildcard would
-// shadow the literal), so worth a direct regression check.
+// route segments. The
+// /files/exact + /files/:path* pair checks that a literal route goes
+// before a wildcard.
 func TestHTTPRoutingSampleMultiValueAndWildcards(t *testing.T) {
 	addr, cmd, stderr := startHTTPSampleOnFreePort(t, "http_routing")
 	defer func() {
@@ -979,15 +936,12 @@ func TestHTTPStaticSampleServesFiles(t *testing.T) {
 		t.Errorf("GET /static/nope.html: expected 404 for a missing file within the mount, got %d", status)
 	}
 
-	// css/ has no index.html -- must 404 rather than fall through to Go's
-	// stdlib http.FileServer's auto-generated directory listing.
+	// css/ has no index.html -- must 404 rather than list the folder.
 	if status, _ := get("/static/css/"); status != 404 {
 		t.Errorf("GET /static/css/: expected 404 (no index.html, directory listing must be suppressed), got %d", status)
 	}
 
-	// .hidden-secret exists on disk but must never be servable -- dotfiles
-	// are hidden regardless of stdlib http.FileServer's default (which does
-	// not hide them).
+	// .hidden-secret exists on disk but must never be served.
 	if status, _ := get("/static/.hidden-secret"); status != 404 {
 		t.Errorf("GET /static/.hidden-secret: expected 404 (dotfiles must be hidden), got %d", status)
 	}

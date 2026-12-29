@@ -74,8 +74,8 @@ type Analyzer struct {
 	// (receiver.fn(...) sugar), the module path owning the function it
 	// resolved to ("" for a same-file top-level function). Read by
 	// analyzeCallExpression (to know the effective argument list includes
-	// the receiver) and by the compiler (via GetUFCSModulePath) to route
-	// codegen to the right callee.
+	// the receiver) and by the IL generator (via GetUFCSModulePath) to find
+	// the right callee.
 	ufcsMatches map[*ast.PropertyExpression]string
 	// pendingOverloads records struct-receiver property calls where the
 	// struct's own function-typed field and one or more UFCS candidates both
@@ -1242,8 +1242,8 @@ func (a *Analyzer) analyzeImportStatement(n *ast.ImportStatement) symbol.Symbol 
 		// Share these maps (not just re-derive them) so a TRANSITIVE import
 		// processed while analyzing this module — modAnalyzer's own
 		// analyzeImportStatement call, recursing with modEnv as ITS
-		// globalEnv — registers into the same maps the top-level compiler
-		// pass reads from, instead of into modEnv's own otherwise-isolated
+		// globalEnv — registers into the same maps the IL generator
+		// reads from, instead of into modEnv's own otherwise-isolated
 		// copies (which nothing outside this module would ever see).
 		modEnv.ModuleAnalyzers = a.globalEnv.ModuleAnalyzers
 		modEnv.ModuleFilePaths = a.globalEnv.ModuleFilePaths
@@ -1623,11 +1623,6 @@ func (a *Analyzer) analyzeTypeConstraintStatement(n *ast.TypeConstraintStatement
 // usable within that one function, which cuts against the very reason
 // these declarations exist in Cajá - building DSL trees whose types are
 // shared between a builder function and a separate evaluator function.
-// Union has the added, harder constraint that it cannot work locally at
-// all (it compiles to a Go interface plus per-variant methods, and Go does
-// not allow method declarations inside a function body), so this rule
-// keeps every type-introducing declaration to one consistent shape rather
-// than carving out an exception per statement kind.
 func (a *Analyzer) requireTopLevel(tok lexer.Token, keyword string) {
 	if len(a.scopes) > 1 {
 		a.reportError(tok, fmt.Sprintf("semantic error: '%s' can only be declared at the top level of a module", keyword))

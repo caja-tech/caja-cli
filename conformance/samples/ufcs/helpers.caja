@@ -6,9 +6,7 @@ let triple = fn(x: Number) -> Number {
 }
 
 # A UFCS call made from INSIDE a non-entry module, resolving to that module's
-# own top-level function. Codegen must reach it through prefixIdentifier — the
-# module-prefixed Go name its definition is emitted under — not the bare name
-# the entry script would use, or the generated Go would not compile.
+# own top-level function.
 let boost = fn(x: Number) -> Number {
 	return x.triple()
 }

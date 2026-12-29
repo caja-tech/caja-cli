@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Turns raw `.caja` source text into a flat stream of tokens. It's the first stage of the pipeline (`lexer → parser → ast → analyzer → compiler`) and knows nothing about grammar or meaning — only about recognizing the smallest meaningful chunks of text (identifiers, numbers, strings, dates, operators, keywords, punctuation).
+Turns raw `.caja` source text into a flat stream of tokens. It's the first stage of the pipeline (`lexer → parser → ast → analyzer → il`) and knows nothing about grammar or meaning — only about recognizing the smallest meaningful chunks of text (identifiers, numbers, strings, dates, operators, keywords, punctuation).
 
 ## Integration
 

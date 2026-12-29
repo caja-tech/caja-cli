@@ -116,9 +116,8 @@ func (a *Analyzer) ufcsCandidates(methodName string, receiverType symbol.Symbol)
 			// EVERY entry, imported or not — only declareImport's FilePath
 			// actually names a distinct origin module. So a genuine local
 			// declaration (IsImport false) must use "" here, not
-			// entry.FilePath, or codegen would wrongly treat the function as
-			// living in an external "module" (this file, sanitized) instead
-			// of using its own unprefixed Go name.
+			// entry.FilePath, or the IL generator would look for the function
+			// in an imported module.
 			modulePath := ""
 			if entry.IsImport {
 				modulePath = entry.FilePath

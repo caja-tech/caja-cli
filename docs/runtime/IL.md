@@ -487,58 +487,10 @@ The text form used by `text` and `log.*`:
 | Task | `task` |
 | Nothing there | `nil` |
 
-## 13. Differences from the Go backend
+## 13. Decisions
 
-Until the runtime existed, `caja` turned programs into Go. That backend is gone. This is what programs written for it can notice. Each difference was checked by running both, except the ones marked "from the code".
-
-| Case | Go backend | IL |
-|---|---|---|
-| `a + b` with `0.1` and `0.2` in variables | `0.30000000000000004` | `0.3` |
-| `log.info` of `1000000` | `1e+06` | `1000000` |
-| `1 / 3` | `0.3333333333333333` (about 16 digits) | 34 digits |
-| The literal `9007199254740993` | `9.007199254740992e+15` | `9007199254740993` |
-| `1 / 0` | `+Inf` | Trap |
-| `(-8) ^ 0.5` | `NaN` | Trap |
-| Order in which struct fields and map pairs are evaluated | Changes from build to build | As written |
-| `arr[i]` with `i = 1.9` | Element 1 | Trap |
-| `m["zzz"]`, key missing, on `map[String]Number` | `0` | Trap |
-| `map.keys` of keys 1, 2, 10 | `[1, 10, 2]` | `[1, 2, 10]` |
-| Printed struct fields | `Out { Inner: ... }` | `Out { inner: ... }` |
-| Printed `Date` | `2026-12-28 00:00:00` | `2026-12-28` |
-| Date patterns in `time.format` and `time.parse` (from the code) | `2006-01-02` | `YYYY-MM-DD`; the old style traps |
-| `time.unix(0, 0)`, printed or taken apart | In the machine's time zone | In UTC |
-| Printed `Instant` with a fraction of a second | Without it | With it |
-| `math.log(1000, 10)` | `2.9999999999999996` | `3` |
-| `math.sqrt(-1)`, `math.log(0, 10)`, `math.log(10, 1)` | `NaN`, `-Inf`, `+Inf` | Trap |
-| `string.charAt("abc", 1.9)`, and other fractions where a whole number is needed | Drops the fraction | Trap |
-| `string.format("%d", 1.9)`, or a value of the wrong kind | `1`, or text such as `%!d(string=a)` | Trap |
-| `string.format("%.2f", 2.675)` | `2.67` | `2.68` |
-| `string.format("%s", 42)` | `%!s(float64=42)` | `42` |
-| `%x`, `%e`, `%q` and other parts in `string.format` | What Go does | Compile error |
-| `string.toLower("İ")` | `i` | `İ` |
-| `cast.to(value, ["none"])`, from JSON, when the value isn't a list of text | The value as it is | The fallback |
-| Where an error happened | The line | The line, and the calls that led to it |
-| A task fails while the program waits for another one (from the code) | Stops as soon as that wait ends | Stops at the wait for the failed task, or at the end |
-| `http.toJSON` of a map with number keys | Sorted as text: 10, 2 | Sorted by value: 2, 10 |
-| `date.today()` | Today where the machine is | Today in UTC |
-| `math.rand()` | About 16 digits | 18 decimals |
-| `doc.write` with `caja run` | Refuses to run | Works |
-| `cast.to(parsed["a"]["b"], 0)` when `a` is missing | Stops with an error | The fallback |
-| `http.newClient` with an invalid URL or header | Each request gives `nil` | Trap |
-| A redirect to another server | Takes most of the client's headers there | Takes none |
-| A response with a status outside 200 to 599 | Sends most of them | Status 500 |
-| A route for `/a/:rest*` next to a folder on `/a/b` | Panics in `http.listen` | The folder goes first |
-| `POST` to a folder | The file | Status 405 |
-| `http.rateLimiter(0, 1, key)`, or a limit such as 1.5 | Accepts it | Trap |
-| The proxy in `HTTP_PROXY`, and HTTP/2 to `https` servers | Used | Not used |
-| `http.toJSON` or `log.export` of a struct field `Name` | `"name"` | `"Name"` |
-| `http.parseJSON("null")` | An empty map | Trap |
-| The messages of errors in `array.head`, `string.substring` and `http.parseJSON` | Go's | Section 12 |
-
-### Decisions
-
-- **D1. Missing map keys (decided: trap).** On the Go backend, `m["zzz"]` on `map[String]Number` returned `0`. In an oracle that could hide a mistake as a plausible answer, so the IL traps. Programs that rely on the default must check with `map.containsKey` first, or give a fallback with `cast.to`.
-- **D2. Date patterns (decided: letters).** `time.format` and `time.parse` use `YYYY-MM-DD` patterns (section 9) instead of Go's reference date (`2006-01-02`), which reads like a real date to anyone who doesn't know Go. Existing calls must be updated.
+- **D1. A missing map key traps.** For `m["zzz"]` on `map[String]Number`, a default such as `0` could hide a mistake as a plausible answer, which is the last thing an oracle should do. Programs that need a default must check with `map.containsKey` first, or give a fallback with `cast.to`.
+- **D2. Date patterns use letters.** `time.format` and `time.parse` use patterns such as `YYYY-MM-DD` (section 9), which nobody can mistake for a real date.
 
 ## 14. What the verifier checks
 

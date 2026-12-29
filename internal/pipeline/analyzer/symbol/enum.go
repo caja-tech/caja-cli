@@ -42,7 +42,7 @@ func NewEnumSymbol(name string, members map[string]string, backingType environme
 // Type forwards to the enum's backing primitive type. This is what lets an
 // enum value flow anywhere its backing type is expected almost "for free"
 // (map values, string.concat arguments, ...) via the generic Type()-based
-// switches used throughout the analyzer and compiler — see the doc comment
+// switches used throughout the analyzer and IL generator — see the doc comment
 // above for the one place (BasicSymbol.Equals) this forwarding needs an
 // explicit counterpart to actually take effect, since Equals (not Type())
 // is what parameter/assignment type-checking actually calls.
