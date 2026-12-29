@@ -40,6 +40,7 @@ All notable changes to the Caja Language and CLI will be documented in this file
   - WebAssembly output and the `browser` module are gone. Use `@caja/ui` with `@caja/js` for behavior in the page.
 
 ### Fixed
+- An `active` variable was rejected almost everywhere a plain value is expected: as an argument, in a pipe, in an assignment, as a struct field, and in `return`. A copy of one (`let y = x`) also counted as active.
 - An expression whose value isn't used, such as `a + 1` on its own line, failed in `go build`.
 - A date literal, or a `date.parse` call, anywhere other than a top-level variable failed to build with `undefined: parseDate`.
 - `and`, `or` and `xor` passed type checking but failed in `go build`.

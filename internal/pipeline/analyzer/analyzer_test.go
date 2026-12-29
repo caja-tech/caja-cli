@@ -4766,3 +4766,34 @@ func TestFunctionsOnlyCaptureWhatNeverChanges(t *testing.T) {
 		inFunction("calls itself", "let down = fn(v: Number) -> Number {\n\tif (v == 0) { return 0 }\n\treturn down(v - 1)\n}"),
 	})
 }
+
+// BUG-48.
+func TestActiveVariablesAreReadAsTheirValue(t *testing.T) {
+	setup := `type P struct {
+	n Number
+}
+let inc = fn(n: Number) -> Number { return n + 1 }
+let active x = 1
+`
+	runTestScenarios(t, []testScenario{
+		{name: "argument", input: setup + "let y = inc(x)\nlet z = x.inc()\n"},
+		{name: "declared type", input: setup + "let y: Number = x\ny = x\n"},
+		{name: "struct field", input: setup + "let p = P { n: x }\np.n = x\n"},
+		{name: "returned", input: "let f = fn(n: Number) -> Number {\n\tlet active k = n\n\treturn k\n}\n"},
+		{
+			name:           "a copy isn't active",
+			input:          setup + "let y = x\nlet active z = inc(react y)\n",
+			expectedErrors: []string{"semantic error: 'react' requires an active variable, got 'y' of type Number"},
+		},
+		{
+			name:           "another type",
+			input:          setup + "let y: String = x\n",
+			expectedErrors: []string{"type error: cannot assign Number to String"},
+		},
+		{
+			name:           "the error names whole types",
+			input:          "let f = fn() -> [String] { return [1] }\n",
+			expectedErrors: []string{"type error: function declared to return [String], but body returns [Number]"},
+		},
+	})
+}

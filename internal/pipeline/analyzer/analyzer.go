@@ -377,7 +377,9 @@ func (a *Analyzer) analyze(node ast.Node) symbol.Symbol {
 	}
 	sym := a.analyzeNode(node)
 	a.nodeSymbols[node] = sym
-	return sym
+	// Reading an active variable gives its value. Only 'react' needs the
+	// variable itself, which nodeSymbols still has.
+	return symbol.WithoutActive(sym)
 }
 
 // analyzeTopLevelValue analyzes an expression that appears directly as the
@@ -602,15 +604,13 @@ func (a *Analyzer) analyzeArrayLiteral(n *ast.ArrayLiteral) symbol.Symbol {
 		return symbol.NewArraySymbol(symbol.AnySymbol())
 	}
 
-	// An active variable in a literal is only read, so the literal holds
-	// plain values.
 	var expected symbol.Symbol
 	if array, ok := a.peekExpectedType().(*symbol.ArraySymbol); ok {
 		expected = array.ElementSymbol()
 	}
-	firstElSymbol := symbol.WithoutActive(a.analyzeExpecting(n.Elements[0], expected))
+	firstElSymbol := a.analyzeExpecting(n.Elements[0], expected)
 	for _, el := range n.Elements[1:] {
-		elSymbol := symbol.WithoutActive(a.analyzeExpecting(el, expected))
+		elSymbol := a.analyzeExpecting(el, expected)
 		if !firstElSymbol.Equals(elSymbol) {
 			a.reportError(n.Token, fmt.Sprintf("type error: array elements must have the same type, expected %s, got %s", firstElSymbol.Type(), elSymbol.Type()))
 		} else if symbol.IsVague(firstElSymbol) {
@@ -655,8 +655,8 @@ func (a *Analyzer) analyzeMapLiteral(n *ast.MapLiteral) symbol.Symbol {
 
 	for _, keyNode := range n.Keys() {
 		valueNode := n.Pairs[keyNode]
-		keySym := symbol.WithoutActive(a.analyzeExpecting(keyNode, nil))
-		valSym := symbol.WithoutActive(a.analyzeExpecting(valueNode, expected))
+		keySym := a.analyzeExpecting(keyNode, nil)
+		valSym := a.analyzeExpecting(valueNode, expected)
 
 		if first {
 			firstKeySymbol = keySym
@@ -790,7 +790,7 @@ func (a *Analyzer) analyzeFunctionLiteral(n *ast.FunctionLiteral) symbol.Symbol 
 			condition1 := isNothing && !ast.GuaranteesReturn(n.Body)
 			condition2 := isNothing && actualReturnSymbol.Type() == environment.RETURN_VALUE_OBJ
 			if !condition1 && !condition2 {
-				a.reportError(n.Token, fmt.Sprintf("type error: function declared to return %s, but body returns %s", expectedReturnSymbol.Type(), actualReturnSymbol.Type()))
+				a.reportError(n.Token, fmt.Sprintf("type error: function declared to return %s, but body returns %s", expectedReturnSymbol, actualReturnSymbol))
 			}
 		}
 	}
@@ -2015,7 +2015,7 @@ func (a *Analyzer) analyzePrefixExpression(n *ast.PrefixExpression) symbol.Symbo
 			a.reportError(n.Token, "semantic error: 'react' requires a plain active variable, not an expression")
 			return symbol.AnySymbol()
 		}
-		activeSym, isActive := rightSymbol.(*symbol.ActiveSymbol)
+		_, isActive := a.nodeSymbols[ident].(*symbol.ActiveSymbol)
 		if !isActive {
 			// Skip the redundant error when rightSymbol is already ANY_OBJ
 			// (e.g. an undeclared variable — analyzeIdentifier already
@@ -2025,14 +2025,7 @@ func (a *Analyzer) analyzePrefixExpression(n *ast.PrefixExpression) symbol.Symbo
 			}
 			return rightSymbol
 		}
-		// Returns the *underlying* type, not the ActiveSymbol wrapper: the
-		// callee's declared parameter type is plain (e.g. Number), and
-		// analyzeCallExpression's argument check uses Equals, which does a
-		// concrete type assertion rather than comparing Type() — the same
-		// forwarding trap ActiveSymbol.Type() is otherwise safe from (see
-		// its doc comment) still applies to Equals, so this must unwrap
-		// explicitly rather than relying on Type() forwarding alone.
-		return activeSym.Underlying
+		return rightSymbol
 	default:
 		a.reportError(n.Token, fmt.Sprintf("semantic error: unknown prefix operator '%s'", n.Operator))
 		return symbol.AnySymbol()
@@ -2046,7 +2039,7 @@ func (a *Analyzer) analyzePrefixExpression(n *ast.PrefixExpression) symbol.Symbo
 // nullable type gives the one of the value.
 func (a *Analyzer) reportNullable(token lexer.Token, place string, values ...symbol.Symbol) bool {
 	for _, value := range values {
-		if nullable, ok := symbol.WithoutActive(value).(*symbol.NullableSymbol); ok {
+		if nullable, ok := value.(*symbol.NullableSymbol); ok {
 			a.reportError(token, fmt.Sprintf("type error: %s requires a value that can't be nil, got %s: use '?>' to call a function with it if there is one", place, nullable))
 			return true
 		}
@@ -2290,7 +2283,9 @@ func (a *Analyzer) analyzeCallExpression(n *ast.CallExpression) symbol.Symbol {
 			// (which is how a `move`/`react` receiver already got its side effects
 			// applied) — re-analyzing here would duplicate diagnostics and, for a
 			// `(move x).push(...)` receiver, double-mark the move.
-			argSymbols[i], _ = a.GetSymbol(arg)
+			// An active receiver is only read, like any other argument.
+			receiver, _ := a.GetSymbol(arg)
+			argSymbols[i] = symbol.WithoutActive(receiver)
 		case preIdx >= 0 && preIdx < len(preArgs):
 			argSymbols[i] = preArgs[preIdx]
 		default:
@@ -2520,7 +2515,7 @@ func (a *Analyzer) resolveNamedCallArguments(n *ast.CallExpression, fnSymbol *sy
 
 // analyzeIndexExpression ensures the left side is an array or map and the index is valid.
 func (a *Analyzer) analyzeIndexExpression(n *ast.IndexExpression) symbol.Symbol {
-	leftSym := symbol.WithoutActive(a.analyze(n.Left))
+	leftSym := a.analyze(n.Left)
 	indexSym := a.analyze(n.Index)
 	if a.reportNullable(n.Token, "index", indexSym) {
 		indexSym = symbol.AnySymbol()
@@ -2552,7 +2547,7 @@ func (a *Analyzer) analyzeIndexExpression(n *ast.IndexExpression) symbol.Symbol 
 func (a *Analyzer) analyzeIndexAssignmentStatement(n *ast.IndexAssignmentStatement) symbol.Symbol {
 	a.enforcePurity(n.Left, n.Token)
 	a.noteChange(n.Left, n.Token, "changed")
-	leftSym := symbol.WithoutActive(a.analyze(n.Left))
+	leftSym := a.analyze(n.Left)
 	idxSym := a.analyze(n.Index)
 	if a.reportNullable(n.Token, "index", idxSym) {
 		idxSym = symbol.AnySymbol()
