@@ -1,0 +1,23 @@
+import "log"
+import "http"
+import "cast"
+
+let parsed = http.parseJSON("{\"name\": \"Ana\", \"age\": null, \"address\": {\"city\": \"Porto\"}, \"tags\": [\"a\"]}")
+log.info("there", cast.to(parsed["name"], "nobody"))
+log.info("missing text", cast.to(parsed["email"], "none"))
+log.info("missing number", cast.to(parsed["size"], 0))
+log.info("missing list", cast.to(parsed["friends"], ["none"]))
+log.info("null", cast.to(parsed["age"], 18))
+log.info("inside", cast.to(parsed["address"]["city"], "unknown"))
+log.info("missing inside", cast.to(parsed["address"]["street"], "unknown"))
+log.info("missing outside", cast.to(parsed["work"]["street"], "unknown"))
+log.info("from a pipe", parsed["phone"] |> cast.to("no phone"))
+
+let prices = {"tea": 2}
+log.info("typed", cast.to(prices["tea"], 1))
+log.info("typed missing", cast.to(prices["cake"], 1))
+
+let choice = {"a": "name"}
+log.info("key of a key", cast.to(parsed[choice["a"]], "nobody"))
+
+log.info("array", cast.to(parsed["tags"][3], "none"))

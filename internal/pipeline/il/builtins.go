@@ -338,7 +338,8 @@ func (g *generator) builtinValue(module, name string, target func(Type) string) 
 // cast compiles cast.to: a conversion if there is one to the fallback's type,
 // otherwise a test whether the value has it.
 func (g *generator) cast(value, fallback ast.Expression, target func(Type) string) string {
-	source, other := g.value(value), g.value(fallback)
+	source := g.castSource(value)
+	other := g.value(fallback)
 	wanted := g.typeIn(other)
 	if wanted == Any || wanted != NotNil(wanted) {
 		g.unsupported("cast.to with a fallback that can be nil or of any type")
@@ -367,6 +368,17 @@ func (g *generator) cast(value, fallback ast.Expression, target func(Type) strin
 	g.emit("copy", Register(register), Register(other))
 	g.place(end)
 	return register
+}
+
+// castSource evaluates what cast.to converts. The program has said what to use
+// instead, so there a missing key is no error.
+func (g *generator) castSource(value ast.Expression) string {
+	if _, done := g.replaced[value]; !done && g.isPath(value) {
+		if _, isMember := g.httpMember(value); !isMember {
+			return g.readPath(value, tolerant, g.temporary)
+		}
+	}
+	return g.value(value)
 }
 
 // canBe tells whether a value of type given can turn out to have type wanted.

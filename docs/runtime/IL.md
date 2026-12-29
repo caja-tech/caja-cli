@@ -222,7 +222,7 @@ The compiler uses `tailcall` only when a function calls itself, because a replac
 Both take a whole path. For `set`, that way each level is unshared in place. Loading the inner value into a register first would raise its count and force a copy on every write.
 
 - An array index outside `0 .. len-1`, or a fractional one, traps for both `get` and `set`.
-- A **missing map key** traps, for every `V`, except as the last step of `set`, which adds it. See decision D1 in section 13.
+- A **missing map key** traps, for every `V`, except as the last step of `set`, which adds it, and in the value of `cast.to` (section 9). See decision D1 in section 13.
 - A path may start at a register that holds a `Cell<T>`; it then reads or changes the shared value.
 - A path may go through a `T?`; it traps if there is a `nil`. For `a?.b`, the compiler tests with `brnil` first.
 - `map.keys` and `map.values`, and map printing, use **sorted key order**: numbers by value, strings by code point.
@@ -336,7 +336,7 @@ Anything else is an **invalid format**: a compile error if the format is a liter
 
 ### cast.to
 
-`cast.to(value, fallback)` gives a value of the fallback's type, and never traps.
+`cast.to(value, fallback)` gives a value of the fallback's type.
 
 | Fallback | Result |
 |---|---|
@@ -344,7 +344,7 @@ Anything else is an **invalid format**: a compile error if the format is a liter
 | Number, Boolean, Date | The value, if it already has that type; otherwise its text form, read as one |
 | Any other type | The value, if it already has that type |
 
-In every other case, and for `nil`, the result is the fallback. Text is read whole, without spaces around it: a Number as in section 5, also with a leading `+`; a Boolean as `true`, `True`, `TRUE`, `t`, `T` or `1`, and likewise for `false`; a Date as `2026-12-28`.
+In every other case, and for `nil`, the result is the fallback. The same goes for a map key that is missing anywhere in `value`, as in `cast.to(parsed["address"]["city"], "unknown")`: the compiler tests each one with `map.containsKey` before it reads it. Only keys in the call itself count, so after `let city = parsed["city"]` it is too late. An index outside an array still traps, and so does a key of something that isn't a map. Text is read whole, without spaces around it: a Number as in section 5, also with a leading `+`; a Boolean as `true`, `True`, `TRUE`, `t`, `T` or `1`, and likewise for `false`; a Date as `2026-12-28`.
 
 The last row compiles to `is` and `check`, and the others to `cast.to`.
 
@@ -507,7 +507,7 @@ Each difference below was checked by running the current backend, except the one
 | `date.today()` | Today where the machine is | Today in UTC |
 | `math.rand()` | About 16 digits | 18 decimals |
 | `doc.write` with `caja run` | Refuses to run | Works |
-| A missing key in JSON, such as `cast.to(parsed["age"], 0)` | The fallback | Trap; test with `map.containsKey` first |
+| `cast.to(parsed["a"]["b"], 0)` when `a` is missing | Stops with an error | The fallback |
 | `http.newClient` with an invalid URL or header | Each request gives `nil` | Trap |
 | A redirect to another server | Takes most of the client's headers there | Takes none |
 | A response with a status outside 200 to 599 | Sends most of them | Status 500 |
@@ -521,7 +521,7 @@ Each difference below was checked by running the current backend, except the one
 
 ### Decisions
 
-- **D1. Missing map keys (decided: trap).** On the Go backend, `m["zzz"]` on `map[String]Number` returns `0`. In an oracle that can hide a mistake as a plausible answer, so the IL traps. Programs that rely on the default must check with `map.containsKey` first.
+- **D1. Missing map keys (decided: trap).** On the Go backend, `m["zzz"]` on `map[String]Number` returns `0`. In an oracle that can hide a mistake as a plausible answer, so the IL traps. Programs that rely on the default must check with `map.containsKey` first, or give a fallback with `cast.to`.
 - **D2. Date patterns (decided: letters).** `time.format` and `time.parse` use `YYYY-MM-DD` patterns (section 9) instead of Go's reference date (`2006-01-02`), which reads like a real date to anyone who doesn't know Go. Existing calls must be updated.
 
 ## 14. What the verifier checks

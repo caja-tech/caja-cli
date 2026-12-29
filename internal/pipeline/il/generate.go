@@ -46,8 +46,8 @@ func (e *SourceError) Error() string {
 // Generate compiles an analyzed program.
 func Generate(program *ast.Program, a *analyzer.Analyzer) (module *Module, err error) {
 	g := &generator{
-		module:      &Module{Entry: entryName},
-		units:       map[string]*unit{},
+		module: &Module{Entry: entryName},
+		units:  map[string]*unit{},
 		// The runtime knows the structs of this module by their names.
 		moduleNames: map[string]int{"http": 1},
 		needs:       map[string]bool{},
@@ -123,8 +123,8 @@ type generator struct {
 	// httpStructs holds the structs of the http module that the program uses.
 	httpStructs map[string]Named
 	// listen is the function for http.listen, if the program uses that.
-	listen *Function
-	current     *body
+	listen  *Function
+	current *body
 }
 
 // global is a top-level variable. It lives in a register of the entry
@@ -1131,7 +1131,7 @@ type place struct {
 // whole left side, and container what it is a part of.
 func (g *generator) write(target, container ast.Expression, value ast.Expression) {
 	end := g.newLabel("end")
-	p := g.path(target, end, true)
+	p := g.path(target, end, writing)
 	wanted, ok := g.symbolOf(container)
 	if !ok {
 		g.unsupported(fmt.Sprintf("writing to '%s'", target.String()))
@@ -1165,9 +1165,19 @@ func partOf(container symbol.Symbol, target ast.Expression) symbol.Symbol {
 	return symbol.AnySymbol()
 }
 
+// access is what a path is for.
+type access int
+
+const (
+	reading access = iota
+	// tolerant is a read that takes a missing key for nil.
+	tolerant
+	writing
+)
+
 // path compiles everything a read or a write goes through. A nil before a ?.
-// jumps to the label.
-func (g *generator) path(target ast.Expression, ifNil Label, writing bool) place {
+// jumps to the label, and so does a missing key if the access is tolerant.
+func (g *generator) path(target ast.Expression, ifNil Label, purpose access) place {
 	var container ast.Expression
 	switch n := target.(type) {
 	case *ast.IndexExpression:
@@ -1177,12 +1187,12 @@ func (g *generator) path(target ast.Expression, ifNil Label, writing bool) place
 	}
 	var p place
 	if _, done := g.replaced[container]; !done && g.isPath(container) {
-		p = g.path(container, ifNil, writing)
+		p = g.path(container, ifNil, purpose)
 	} else {
-		p = g.root(container, writing)
+		p = g.root(container, purpose == writing)
 	}
 	if NotNil(p.typ) == Any {
-		p = g.inside(p, g.typeOf(container), writing)
+		p = g.inside(p, g.typeOf(container), purpose == writing)
 	}
 	if n, ok := target.(*ast.PropertyExpression); ok {
 		if _, nullable := p.typ.(Nullable); n.Safe && nullable {
@@ -1201,16 +1211,22 @@ func (g *generator) path(target ast.Expression, ifNil Label, writing bool) place
 		// The kind of index tells what the program expects to find.
 		switch g.typeIn(index) {
 		case String:
-			p = g.inside(p, Map{String, Any}, writing)
+			p = g.inside(p, Map{String, Any}, purpose == writing)
 		case Number:
-			p = g.inside(p, Array{Any}, writing)
+			p = g.inside(p, Array{Any}, purpose == writing)
 		}
 	}
 	switch container := NotNil(p.typ).(type) {
 	case Array:
 		index, p.typ = g.ensure(index, Number), container.Item
 	case Map:
-		index, p.typ = g.key(index, container.Key), container.Value
+		index = g.key(index, container.Key)
+		if purpose == tolerant {
+			contains := signatures()["map.containsKey"][0]
+			found := g.callBuiltin("map.containsKey", contains, []string{g.get(p), index}, g.temporary)
+			g.emit("brfalse", Register(found), Target(string(ifNil)))
+		}
+		p.typ = container.Value
 	default:
 		g.unsupported(fmt.Sprintf("an element of a value of type %s", p.typ))
 	}
@@ -1669,8 +1685,12 @@ func (g *generator) read(n ast.Expression, target func(Type) string) string {
 	if member, ok := g.httpMember(n); ok {
 		return g.memberValue(member, target)
 	}
+	return g.readPath(n, reading, target)
+}
+
+func (g *generator) readPath(n ast.Expression, purpose access, target func(Type) string) string {
 	ifNil, end := g.newLabel("nil"), g.newLabel("end")
-	p := g.path(n, ifNil, false)
+	p := g.path(n, ifNil, purpose)
 	if g.current.jumps[ifNil] {
 		p.typ = OrNil(p.typ)
 	}
