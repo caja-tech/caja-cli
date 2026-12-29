@@ -29,6 +29,7 @@ All notable changes to the Caja Language and CLI will be documented in this file
 
 ### Fixed
 - An expression whose value isn't used, such as `a + 1` on its own line, failed in `go build`.
+- A date literal, or a `date.parse` call, anywhere other than a top-level variable failed to build with `undefined: parseDate`.
 - `and`, `or` and `xor` passed type checking but failed in `go build`.
 - A recursive function that was not tail-recursive, or that passed itself as a value, failed to compile.
 - In an imported module, a parameter or local with the same name as a top-level binding could resolve to the top-level one.

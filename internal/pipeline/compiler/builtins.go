@@ -223,7 +223,7 @@ func transpileBuiltinCall(module string, fn string, args []ast.Expression, ctx *
 		case "diffDays":
 			return fmt.Sprintf("float64(%s.Sub(%s).Hours() / 24)", argStrs[1], argStrs[0]), nil
 		case "parse":
-			return fmt.Sprintf("parseDate(%s)", argStrs[0]), nil
+			return parseDateCall(argStrs[0], ctx), nil
 		case "year":
 			return fmt.Sprintf("float64(%s.Year())", argStrs[0]), nil
 		case "month":
