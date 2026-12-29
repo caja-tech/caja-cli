@@ -12,9 +12,11 @@ func addTraceFlags(cmd *cobra.Command) {
 	flags := cmd.Flags()
 	flags.String("trace", "", "Show what the program does, as text or as json. It can include private data")
 	flags.Lookup("trace").NoOptDefVal = "text"
-	flags.String("trace-file", "", "File to write the trace to, instead of standard error")
+	flags.String("explain", "", "Show only what led to each logged value and to a failure, as text or as json")
+	flags.Lookup("explain").NoOptDefVal = "text"
+	flags.String("trace-file", "", "File to write the trace or the explanations to, instead of standard error")
 	flags.String("trace-only", "", "Only trace what happens in the function with this name")
-	flags.String("trace-limit", "", "The highest number of events in the trace (default 10000)")
+	flags.String("trace-limit", "", "The highest number of events (default 10000, or 200000 with --explain)")
 }
 
 func traceOptions(cmd *cobra.Command) ilruntime.Trace {
@@ -23,6 +25,6 @@ func traceOptions(cmd *cobra.Command) ilruntime.Trace {
 		return value
 	}
 	return ilruntime.Trace{
-		Format: get("trace"), File: get("trace-file"), Only: get("trace-only"), Limit: get("trace-limit"),
+		Format: get("trace"), Explain: get("explain"), File: get("trace-file"), Only: get("trace-only"), Limit: get("trace-limit"),
 	}
 }

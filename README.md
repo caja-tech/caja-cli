@@ -23,11 +23,12 @@ caja run -f <file.caja>
 - `-f, --file`: The path to the `.caja` script file.
 - `-e, --export` (Optional): File name to export log values to (e.g., `data.csv`).
 - `--trace` (Optional): Show each call, decision and value of the run on standard error, to see where a result comes from. `--trace=json` writes it as JSON lines, for programs. `caja start` and `caja listen` have it too.
-  - `--trace-file <path>`: Write the trace to a file.
+- `--explain` (Optional): Like `--trace`, but only show what led to each logged value and to a failure. This answers "why is this the result?". `--explain=json` is for programs.
+  - `--trace-file <path>`: Write it to a file.
   - `--trace-only <function>`: Leave out what happens in other functions.
-  - `--trace-limit <count>`: The highest number of events. The default is 10000.
+  - `--trace-limit <count>`: The highest number of events. The default is 10000, or 200000 with `--explain`.
 
-A trace contains the values that a program handles, **including passwords and personal data**. Look at it before you share it.
+Both contain the values that a program handles, **including passwords and personal data**. Look at them before you share them.
 
 ### 2. Build a Program
 Compile a script to a single executable. It needs neither Caja nor anything else on the machine it runs on.

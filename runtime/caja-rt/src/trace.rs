@@ -10,13 +10,16 @@ use std::fmt::Write as _;
 use std::io::Write;
 use std::rc::Rc;
 
+use crate::explain::Explainer;
 use crate::json::write_string;
 use crate::program::{Arithmetic, Comparison, Function, Op, Program, Register, Step};
-use crate::scheduler::Context;
+use crate::scheduler::{Context, Role};
 use crate::value::{Active, Closure, Key, Value};
 
 /// How many events a trace has at most, unless somebody asks for more.
-pub const DEFAULT_LIMIT: u64 = 10_000;
+const TRACE_LIMIT: u64 = 10_000;
+/// The same for explanations, which only show the few that matter.
+const EXPLAIN_LIMIT: u64 = 200_000;
 /// Longer values and expressions are cut, in bytes.
 const LONGEST_TEXT: usize = 200;
 /// Calls that are nested deeper aren't indented any further.
@@ -45,6 +48,8 @@ pub struct Tracer<'a> {
     expressions: HashMap<(*const Function, usize), Rc<str>>,
     /// The names of the reactive variables, by their order of creation.
     actives: HashMap<u64, Rc<str>>,
+    /// Keeps the events instead of writing them, for `--explain`.
+    explainer: Option<Explainer<'a>>,
     /// The arguments of the built-in that is running.
     arguments: Vec<String>,
     /// The last branch went to another one with the same condition, which it
@@ -127,6 +132,8 @@ struct Place<'p> {
 }
 
 impl<'a> Tracer<'a> {
+    /// The program must come from `load_for_trace`. Otherwise its variables
+    /// have no names.
     pub fn new(program: &'a Program, output: Box<dyn Write>, format: Format) -> Tracer<'a> {
         let longest = program.files.iter().map(|f| f.chars().count()).max();
         Tracer {
@@ -134,13 +141,24 @@ impl<'a> Tracer<'a> {
             output,
             format,
             only: None,
-            limit: DEFAULT_LIMIT,
+            limit: TRACE_LIMIT,
             count: 0,
             expressions: HashMap::new(),
             actives: HashMap::new(),
+            explainer: None,
             arguments: Vec::new(),
             is_decided: false,
             width: longest.unwrap_or(0) + ":1234  ".len(),
+        }
+    }
+
+    /// Only writes the events that led to something: to each value the program
+    /// logs, and to a failure.
+    pub fn with_explanations(self) -> Tracer<'a> {
+        Tracer {
+            explainer: Some(Explainer::new(self.program)),
+            limit: EXPLAIN_LIMIT,
+            ..self
         }
     }
 
@@ -174,6 +192,16 @@ impl<'a> Tracer<'a> {
 
     /// Called before an instruction runs, while its operands are still there.
     pub(crate) fn before(&mut self, now: &Context<'a>, op: &Op) {
+        if let Some(explainer) = &mut self.explainer {
+            explainer.before(now, op);
+        }
+        self.report_before(now, op);
+        if let Some(explainer) = &mut self.explainer {
+            explainer.reported(now, op);
+        }
+    }
+
+    fn report_before(&mut self, now: &Context<'a>, op: &Op) {
         let place = Place::of(now);
         let get = |register: Register| register_of(now, register);
         match op {
@@ -212,12 +240,19 @@ impl<'a> Tracer<'a> {
                 let Value::Boolean(result) = *get(*condition) else {
                     return;
                 };
-                self.branch(&place, *condition, result, (result == *wanted, *target));
+                self.branch(
+                    now,
+                    &place,
+                    *condition,
+                    result,
+                    (result == *wanted, *target),
+                );
             }
             Op::JumpIfNil(a, _) => {
                 let condition = format!("{} == nil", self.operand_text(&place, *a)).into();
                 let result = matches!(get(*a), Value::Nil);
                 self.add(&place, Event::Branch { condition, result });
+                self.decided(now);
             }
             Op::Native(_, _, arguments) => {
                 self.arguments = (arguments.iter().map(|a| value_text(get(a.register)))).collect();
@@ -251,6 +286,13 @@ impl<'a> Tracer<'a> {
 
     /// Called after an instruction, unless the task stops at it.
     pub(crate) fn after(&mut self, now: &Context<'a>, op: &Op) {
+        self.report_after(now, op);
+        if let Some(explainer) = &mut self.explainer {
+            explainer.after(now, op);
+        }
+    }
+
+    fn report_after(&mut self, now: &Context<'a>, op: &Op) {
         match op {
             Op::Call(..) | Op::CallValue(..) | Op::React(..) | Op::Return(_) => {
                 self.received(now);
@@ -305,9 +347,15 @@ impl<'a> Tracer<'a> {
             && now.frame.position > 0
             && call.may_wait()
         {
+            if let Some(explainer) = &mut self.explainer {
+                explainer.resumed(now);
+            }
             self.arguments = vec![CUT.to_string()];
             self.built_in(&place, Some(register_of(now, *d)));
             self.assigned(now, &place, *d);
+            if let Some(explainer) = &mut self.explainer {
+                explainer.wrote(now, *d);
+            }
         }
     }
 
@@ -354,6 +402,7 @@ impl<'a> Tracer<'a> {
     /// Reports a decision. `jump` tells whether it is taken, and where it goes.
     fn branch(
         &mut self,
+        now: &Context<'a>,
         place: &Place<'a>,
         condition: Register,
         result: bool,
@@ -370,6 +419,7 @@ impl<'a> Tracer<'a> {
             let condition = text;
             self.add(place, Event::Branch { condition, result });
         }
+        self.decided(now);
         if !is_taken {
             return;
         }
@@ -384,6 +434,15 @@ impl<'a> Tracer<'a> {
                 from: None,
             };
             self.add(place, assign);
+            if let Some(explainer) = &mut self.explainer {
+                explainer.wrote(now, condition);
+            }
+        }
+    }
+
+    fn decided(&mut self, now: &Context<'a>) {
+        if let Some(explainer) = &mut self.explainer {
+            explainer.decided(now);
         }
     }
 
@@ -409,18 +468,36 @@ impl<'a> Tracer<'a> {
         );
     }
 
-    /// Reports the call that computes a derived variable.
+    /// Reports the call that computes a derived variable: the one that is
+    /// updated, or a new one.
     pub(crate) fn reaction(
         &mut self,
         now: &Context<'a>,
         function: &Rc<Closure>,
         arguments: &[Value],
+        variable: Option<u64>,
     ) {
+        if let Some(explainer) = &mut self.explainer {
+            explainer.reaction(now, variable);
+        }
         self.call(&Place::of(now), function.function, arguments.iter(), false);
+        if let Some(explainer) = &mut self.explainer {
+            explainer.called(now);
+        }
     }
 
     /// Reports a new value for a reactive variable, except its first.
     pub(crate) fn updated(&mut self, now: &Context<'a>, active: &Active, value: &Value) {
+        self.report_update(now, active, value);
+        if let Some(explainer) = &mut self.explainer {
+            let dependents = active.dependents.borrow();
+            let dependents = dependents.iter();
+            let dependents = dependents.map(|(other, argument)| (other.order, *argument));
+            explainer.updated(active.order, dependents);
+        }
+    }
+
+    fn report_update(&mut self, now: &Context<'a>, active: &Active, value: &Value) {
         let Some(name) = self.actives.get(&active.order) else {
             return;
         };
@@ -443,7 +520,11 @@ impl<'a> Tracer<'a> {
     }
 
     /// Reports that a memo function didn't have to run.
-    pub(crate) fn kept(&mut self, now: &Context<'a>, function: usize, value: &Value) {
+    /// `memo` is what `remember` gave for this result.
+    pub(crate) fn kept(&mut self, now: &Context<'a>, function: usize, value: &Value, memo: usize) {
+        if let Some(explainer) = &mut self.explainer {
+            explainer.kept(now, memo);
+        }
         let mut place = Place::of(now);
         place.depth += 1;
         if !self.wants(&self.program.functions[function], &place) {
@@ -459,10 +540,31 @@ impl<'a> Tracer<'a> {
         );
     }
 
+    /// Called when the result of a memo function is kept. Returns a number for
+    /// it, or 0.
+    pub(crate) fn remember(&mut self) -> usize {
+        self.explainer.as_mut().map_or(0, Explainer::remember)
+    }
+
     /// Reports a new task, which the running one or the runtime starts.
     pub(crate) fn started(&mut self, now: &Context<'a>, new: &Context<'a>) {
+        let before = (self.explainer.as_mut()).map(|explainer| explainer.starting(now, new));
+        self.report_start(now, new);
+        if let (Some(explainer), Some(before)) = (&mut self.explainer, before) {
+            explainer.began(now, new, before);
+        }
+    }
+
+    fn report_start(&mut self, now: &Context<'a>, new: &Context<'a>) {
         let function = new.frame.function;
-        let place = Place::of(now);
+        let place = match new.role {
+            // It comes from outside, not from what runs at the moment.
+            Role::Request(_) => Place {
+                task: 0,
+                ..Place::of(new)
+            },
+            _ => Place::of(now),
+        };
         if !self.wants(function, &place) {
             return;
         }
@@ -478,16 +580,66 @@ impl<'a> Tracer<'a> {
     }
 
     pub(crate) fn failed(&mut self, now: &Context<'a>, message: &str) {
-        self.add(&Place::of(now), Event::Error { message });
+        let place = Place::of(now);
+        let event = Event::Error { message };
+        // In code from the compiler, this is still the only word about it.
+        let event = match self.explainer {
+            Some(_) => self.write(&place, event),
+            None => self.add(&place, event),
+        };
+        let is_raised_again = matches!(place.function.code.get(place.position), Some(Op::Wait(..)));
+        if let Some(explainer) = &mut self.explainer {
+            explainer.failed(now);
+        }
+        // The task it comes from has explained it.
+        if !is_raised_again {
+            self.explain(event);
+        }
+    }
+
+    /// Writes what led to an event, if there are explanations.
+    fn explain(&mut self, event: Option<usize>) {
+        let (Some(explainer), Some(event)) = (&self.explainer, event) else {
+            return;
+        };
+        let (causes, left_out) = explainer.explain(event);
+        let line = explainer.line(event);
+        let mut text = String::new();
+        match self.format {
+            Format::Text => {
+                text.push_str(line);
+                text.push_str(if causes.is_empty() {
+                    "\n"
+                } else {
+                    "  because\n"
+                });
+                if left_out > 0 {
+                    write_to(&mut text, format_args!("  ... {left_out} earlier events\n"));
+                }
+                for cause in causes {
+                    write_to(&mut text, format_args!("  {cause}\n"));
+                }
+            }
+            Format::Json => {
+                // The event is an object. This adds two members to it.
+                text.push_str(line.strip_suffix('}').unwrap_or(line));
+                let causes = causes.join(",");
+                write_to(
+                    &mut text,
+                    format_args!(",\"left_out\":{left_out},\"because\":[{causes}]}}\n"),
+                );
+            }
+        }
+        let _ = self.output.write_all(text.as_bytes());
     }
 
     fn built_in(&mut self, place: &Place<'a>, result: Option<&Value>) {
-        let Some(name) = place.function.names.get(&place.position) else {
+        let Some(name) = place.function.details.names.get(&place.position) else {
             return;
         };
         let arguments = std::mem::take(&mut self.arguments);
         let result = result.map(value_text);
-        self.add(
+        let event = self.add(
             place,
             Event::BuiltIn {
                 name,
@@ -495,6 +647,9 @@ impl<'a> Tracer<'a> {
                 result,
             },
         );
+        if name.starts_with("log.") {
+            self.explain(event);
+        }
     }
 
     /// Whether to report a call of this function. What the compiler made would
@@ -508,30 +663,42 @@ impl<'a> Tracer<'a> {
         only.is_none_or(|only| only.contains(&std::ptr::from_ref(function)))
     }
 
-    /// Writes an event that happens inside a function.
-    fn add(&mut self, place: &Place<'a>, event: Event) {
-        if !place.function.locations.is_empty() && self.is_wanted(place.function) {
-            self.write(place, event.without_repetition());
+    /// Writes an event that happens inside a function. Returns its number if
+    /// it is only kept.
+    fn add(&mut self, place: &Place<'a>, event: Event) -> Option<usize> {
+        if place.function.locations.is_empty() || !self.is_wanted(place.function) {
+            return None;
         }
+        self.write(place, event.without_repetition())
     }
 
-    fn write(&mut self, place: &Place<'a>, event: Event) {
+    fn write(&mut self, place: &Place<'a>, event: Event) -> Option<usize> {
         if self.is_over() {
-            return;
+            return None;
         }
         self.count += 1;
         let mut line = match (self.format, self.is_over()) {
             (Format::Text, false) => self.text_line(place, &event),
             (Format::Json, false) => self.json_line(place, &event),
             (Format::Text, true) => format!(
-                "The trace stops here, after {} events. --trace-limit allows more.",
+                "The {} here, after {} events. --trace-limit allows more.",
+                match self.explainer {
+                    Some(_) => "explanations stop",
+                    None => "trace stops",
+                },
                 self.limit
             ),
             (Format::Json, true) => format!("{{\"event\":\"cut\",\"after\":{}}}", self.limit),
         };
+        if let Some(explainer) = &mut self.explainer
+            && !(self.count > self.limit)
+        {
+            return Some(explainer.record(line));
+        }
         line.push('\n');
         // Nobody reads it any more, but the program has to go on.
         let _ = self.output.write_all(line.as_bytes());
+        None
     }
 
     fn text_line(&self, place: &Place, event: &Event) -> String {
@@ -802,7 +969,7 @@ impl Function {
     /// The name of a variable, and nothing for a register that holds something
     /// for the compiler. Variables with the same name get a number at the end.
     fn variable(&self, register: Register) -> Option<&str> {
-        let name = &self.registers[register as usize];
+        let name = self.details.registers.get(register as usize)?;
         let is_variable = !name.starts_with(|c: char| c.is_ascii_digit());
         is_variable.then(|| name.split('.').next().unwrap_or(name))
     }
@@ -870,12 +1037,15 @@ impl Expressions<'_> {
         }
         let inner = depth + 1;
         let operand = |text: &mut String, a: Register| self.operand(text, a, position, inner);
+        // Between commas, nothing needs parentheses. Something is written at
+        // each level, so the length is limit enough.
+        let alone = |text: &mut String, a: Register| self.operand(text, a, position, 0);
         let list = |text: &mut String, registers: Vec<Register>| {
             for (index, register) in registers.into_iter().enumerate() {
                 if index > 0 {
                     text.push_str(", ");
                 }
-                operand(text, register);
+                alone(text, register);
             }
         };
         let binary = |text: &mut String, a: Register, sign: &str, b: Register| {
@@ -1001,9 +1171,9 @@ impl Expressions<'_> {
                     if index > 0 {
                         text.push_str(", ");
                     }
-                    operand(text, key.register);
+                    alone(text, key.register);
                     text.push_str(": ");
-                    operand(text, value.register);
+                    alone(text, value.register);
                 }
                 text.push('}');
             }
@@ -1012,7 +1182,7 @@ impl Expressions<'_> {
                 for (index, (name, value)) in ty.fields.iter().zip(fields).enumerate() {
                     text.push_str(if index > 0 { ", " } else { " " });
                     write_to(text, format_args!("{name}: "));
-                    operand(text, value.register);
+                    alone(text, value.register);
                 }
                 text.push_str(" }");
             }
@@ -1021,10 +1191,12 @@ impl Expressions<'_> {
                 for (index, step) in steps.iter().enumerate() {
                     match step {
                         // Only the value would tell its name.
-                        Step::Field(_) => match self.function.fields.get(&(position, index)) {
-                            Some(name) => write_to(text, format_args!(".{name}")),
-                            None => text.push_str(CUT),
-                        },
+                        Step::Field(_) => {
+                            match self.function.details.fields.get(&(position, index)) {
+                                Some(name) => write_to(text, format_args!(".{name}")),
+                                None => text.push_str(CUT),
+                            }
+                        }
                         Step::Item(register) => {
                             text.push('[');
                             self.operand(text, *register, position, 0);
@@ -1044,7 +1216,7 @@ impl Expressions<'_> {
 
     /// The built-in that an instruction calls, or the type that it tests.
     fn name(&self, position: usize) -> &str {
-        let name = self.function.names.get(&position);
+        let name = self.function.details.names.get(&position);
         name.map_or(CUT, |name| name)
     }
 }

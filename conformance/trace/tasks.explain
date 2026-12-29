@@ -1,0 +1,11 @@
+tasks.caja:6     log.info("result", [4, 2])  because
+  tasks.caja:3     start task 1: tasks.async()
+  tasks.caja:3     task 1: call tasks.half(x = 8)
+  tasks.caja:2     task 1:   return 4  # x / 2
+  tasks.caja:3     task 1: return 4  # tasks.half(8)
+  tasks.caja:4     result = 4  # unwrap task
+  tasks.caja:5     start task 2: tasks.half(x = 2)
+  tasks.caja:2     task 2: return 1  # x / 2
+  tasks.caja:2     task 2: start task 3: tasks.half(x = 4)
+  tasks.caja:2     task 3: return 2  # x / 2
+  tasks.caja:5     all = [1, 2]  # [2, 4] |>> tasks.half

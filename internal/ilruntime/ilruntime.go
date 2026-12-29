@@ -82,7 +82,7 @@ type Options struct {
 	ExportPath string
 	// Port replaces the one that a server chooses, unless it is 0.
 	Port int
-	// Trace writes down what the program does, if it has a format.
+	// Trace writes down what the program does, if one of its formats is set.
 	Trace          Trace
 	Stdin          io.Reader
 	Stdout, Stderr io.Writer
@@ -92,6 +92,9 @@ type Options struct {
 type Trace struct {
 	// Format is text or json, or empty for no trace.
 	Format string
+	// Explain is a format too. It only shows what led to each logged value and
+	// to a failure. Set at most one of the two.
+	Explain string
 	// File gets the trace instead of standard error. It is relative to Dir.
 	File string
 	// Only is a function, to leave out what happens elsewhere.
@@ -104,7 +107,7 @@ type Trace struct {
 func (t Trace) arguments() []string {
 	var arguments []string
 	for _, option := range [][2]string{
-		{"--trace", t.Format}, {"--trace-file", t.File}, {"--trace-only", t.Only}, {"--trace-limit", t.Limit},
+		{"--trace", t.Format}, {"--explain", t.Explain}, {"--trace-file", t.File}, {"--trace-only", t.Only}, {"--trace-limit", t.Limit},
 	} {
 		if option[1] != "" {
 			arguments = append(arguments, option[0]+"="+option[1])

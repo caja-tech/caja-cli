@@ -8,14 +8,20 @@ use std::rc::Rc;
 
 use crate::builtins;
 use crate::program::{
-    self, Arithmetic, Check, Comparison, HttpTypes, Location, Op, Program, Register, Source, Step,
+    self, Arithmetic, Check, Comparison, Details, HttpTypes, Location, Op, Program, Register,
+    Source, Step,
 };
 use crate::syntax::{self, Definition, IlError, Item, Module, Operand, Result, Type, error};
 use crate::value::{StructType, Value};
 
 /// Reads and checks an IL file.
 pub fn load(text: &str) -> Result<Program> {
-    verify(syntax::parse(text)?)
+    verify(syntax::parse(text)?, false)
+}
+
+/// Like `load`, and keeps what a trace needs.
+pub fn load_for_trace(text: &str) -> Result<Program> {
+    verify(syntax::parse(text)?, true)
 }
 
 struct Signature {
@@ -51,6 +57,8 @@ struct Names<'a> {
     memo: HashSet<usize>,
     needs: HashSet<&'a str>,
     files: usize,
+    /// Whether to keep what a trace needs.
+    is_traced: bool,
 }
 
 impl<'a> Names<'a> {
@@ -347,7 +355,7 @@ fn only_values(variables: &[syntax::Variable]) -> Result<()> {
     }
 }
 
-fn verify(module: Module) -> Result<Program> {
+fn verify(module: Module, is_traced: bool) -> Result<Program> {
     for effect in &module.needs {
         if !EFFECTS.contains(&effect.as_str()) {
             return error(1, format!("unknown effect '{effect}'"));
@@ -365,6 +373,7 @@ fn verify(module: Module) -> Result<Program> {
             .collect(),
         needs: module.needs.iter().map(String::as_str).collect(),
         files: module.files.len(),
+        is_traced,
     };
     names.add_types(&module)?;
     let http = names.http_types()?;
@@ -500,8 +509,6 @@ impl<'a> Body<'a> {
         let mut code = Vec::new();
         let mut lines = Vec::new();
         let mut locations = Vec::new();
-        let mut names = HashMap::new();
-        let mut fields = HashMap::new();
         for line in &function.body {
             self.line = line.line;
             match &line.item {
@@ -517,22 +524,6 @@ impl<'a> Body<'a> {
                     });
                 }
                 Item::Instruction { name, operands } => {
-                    match (name.as_str(), operands.as_slice()) {
-                        ("native" | "sys", [_, Operand::Call { target, .. }]) => {
-                            names.insert(code.len(), target.as_str().into());
-                        }
-                        ("is", [.., Operand::Type(ty)]) => {
-                            names.insert(code.len(), ty.to_string().into());
-                        }
-                        ("get", [_, Operand::Path { steps, .. }]) => {
-                            for (index, step) in steps.iter().enumerate() {
-                                if let syntax::Step::Field(name) = step {
-                                    fields.insert((code.len(), index), name.as_str().into());
-                                }
-                            }
-                        }
-                        _ => {}
-                    }
                     code.push(self.instruction(name, operands)?);
                     lines.push(line.line);
                 }
@@ -548,16 +539,17 @@ impl<'a> Body<'a> {
         }
         self.check_assigned(function, &mut code, &lines)?;
         self.mark_last_reads(&mut code);
+        let details = if self.names.is_traced {
+            details(function, &mut code)
+        } else {
+            Details::default()
+        };
         Ok(program::Function {
             name: function.name.as_str().into(),
             is_memo: function.is_memo,
             register_count: self.registers.len(),
             parameters: function.parameters.len(),
-            registers: variables(function)
-                .map(|v| v.name.as_str().into())
-                .collect(),
-            names,
-            fields,
+            details,
             code,
             locations,
         })
@@ -1255,6 +1247,43 @@ impl<'a> Body<'a> {
             }
         }
     }
+}
+
+fn details(function: &syntax::Function, code: &mut [Op]) -> Details {
+    let mut details = Details::default();
+    let names = variables(function).map(|v| v.name.as_str().into());
+    details.registers.extend(names);
+    let instructions = function.body.iter().filter_map(|line| match &line.item {
+        Item::Instruction { name, operands } => Some((name.as_str(), operands.as_slice())),
+        _ => None,
+    });
+    for (position, instruction) in instructions.enumerate() {
+        match instruction {
+            ("native" | "sys", [_, Operand::Call { target, .. }]) => {
+                details.names.insert(position, target.as_str().into());
+            }
+            ("is", [.., Operand::Type(ty)]) => {
+                details.names.insert(position, ty.to_string().into());
+            }
+            ("get", [_, Operand::Path { steps, .. }]) => {
+                for (index, step) in steps.iter().enumerate() {
+                    if let syntax::Step::Field(name) = step {
+                        let name = name.as_str().into();
+                        details.fields.insert((position, index), name);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    for op in code {
+        let accesses = accesses(op);
+        details.reads.extend(accesses.borrowed);
+        let sources = accesses.sources.iter().map(|source| source.register);
+        details.reads.extend(sources);
+        details.read_ends.push(details.reads.len());
+    }
+    details
 }
 
 /// A function's variables, in the order of their registers.

@@ -2,7 +2,7 @@
 
 This continues [PLAN.md](PLAN.md), whose phases 0 to 8 are implemented. It covers trace mode, permissions, record and replay, multi-threading, binary IL and a JIT. The rules of the first plan still apply: one phase at a time, each with its own commit, `IL.md` changes in the same commit, and a phase is done when its "Done when" list passes.
 
-**Status:** phase 9 has its first part, events. The rest is proposed.
+**Status:** phase 9 is implemented. The rest is proposed.
 
 ## Overview
 
@@ -44,7 +44,7 @@ These are two small programs, not a benchmark suite. Phase 12 starts with one.
 
 ## Phase 9: Trace mode
 
-`caja run --trace` answers "why is this the result?". For a program such as
+`caja run --trace` shows what a program does, and `caja run --explain` answers "why is this the result?". For a program such as
 
 ```
 let discount = fn(age: Number, total: Number) -> Number {
@@ -54,13 +54,13 @@ let discount = fn(age: Number, total: Number) -> Number {
 log.info("discount", discount(70, 150))
 ```
 
-it would show something like this (a sketch, the format is part of the phase):
+`--explain` shows:
 
 ```
-[INFO] discount 30
-  30 = total * 0.2          pricing.caja:2   total = 150
-  because age >= 65 is true pricing.caja:2   age = 70
-  in discount(70, 150)      pricing.caja:5
+pricing.caja:5     log.info("discount", 30)  because
+  pricing.caja:5     call pricing.discount(age = 70, total = 150)
+  pricing.caja:2       age >= 65 is true
+  pricing.caja:2       return 30  # total * 0.2
 ```
 
 **Part 1: events.** Implemented, see section 15 of [IL.md](IL.md). `--trace` writes what happened, in order: calls with arguments, values given to variables, branches taken, results, built-ins, and which task did it.
@@ -71,7 +71,7 @@ it would show something like this (a sketch, the format is part of the phase):
 - `--trace=json` writes one JSON object per line for agents. The trace goes to standard error or, with `--trace-file`, to a file, so it never mixes with the program's output.
 - Limits: a maximum number of events, long values cut short, and `--trace-only <function>`. A trace that was cut says so.
 
-**Part 2: explain.** `--explain` shows only what led to each logged value, as in the sketch.
+**Part 2: explain.** Implemented, see section 15 as well. `--explain` shows only what led to each logged value.
 
 - Each register also remembers the event that gave its value, and each event the ones it used. Going back from a `log.info` gives the answer.
 - A branch counts as a cause of what runs inside it. The runtime works that out from the labels of a function.

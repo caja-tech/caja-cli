@@ -160,6 +160,7 @@ fn wrong_trace_options_stop_the_program() {
         (vec!["--trace", "--trace-only=alf"], "no function 'alf'"),
         (vec!["--trace", "--trace-file=/no/such/f"], "cannot write"),
         (vec!["--trace-only=half"], "need --trace"),
+        (vec!["--trace", "--explain"], "either --trace or --explain"),
         (vec!["--tracing"], "unknown option '--tracing'"),
         (vec!["--other"], "unknown option '--other'"),
     ] {
@@ -170,4 +171,64 @@ fn wrong_trace_options_stop_the_program() {
         assert!(out.stdout.is_empty());
         assert!(text(&out.stderr).contains(want), "{}", text(&out.stderr));
     }
+}
+
+#[test]
+fn an_explanation_can_be_json() {
+    assert_eq!(
+        trace("explain.cajail", &["--explain=json"]),
+        r#"{"event":"builtin","in":"main","file":"t.caja","line":6,"task":0,"depth":0,"function":"log.info","arguments":["\"half\"","1"],"left_out":0,"because":[{"event":"call","in":"main","file":"t.caja","line":5,"task":0,"depth":0,"function":"t.half","arguments":{"x":"2"}},{"event":"branch","in":"t.half","file":"t.caja","line":1,"task":0,"depth":1,"condition":"x == 0","result":false},{"event":"return","in":"t.half","file":"t.caja","line":2,"task":0,"depth":1,"value":"1","from":"x / 2"},{"event":"assign","in":"main","file":"t.caja","line":5,"task":0,"depth":0,"variable":"s","value":"1","from":"t.half(2)"}]}
+"#
+    );
+}
+
+#[test]
+fn explanations_stop_at_their_limit() {
+    assert_eq!(
+        trace("explain_limit.cajail", &["--explain", "--trace-limit=2"]),
+        "The explanations stop here, after 2 events. --trace-limit allows more.\n"
+    );
+}
+
+/// Counts down from a number by tail calls. Each round has two events.
+#[test]
+fn a_long_explanation_leaves_out_the_start() {
+    let program = r#".il 1
+.file 0 "t.caja"
+.needs log
+.entry @main
+.func @main() -> Nothing
+.reg %1: Number
+.reg %2: Number
+.reg %3: String
+.loc 0 5
+const %1, 60
+const %3, "left"
+call %2, @t.down(%1)
+sys _, log.info(%3, %2)
+ret
+.end
+.func @t.down(%x: Number) -> Number
+.reg %1: Number
+.reg %2: Boolean
+.reg %3: Number
+.loc 0 1
+const %1, 0
+eq %2, %x, %1
+brtrue %2, zero
+const %3, 1
+sub %3, %x, %3
+tailcall @t.down(%3)
+zero:
+ret %x
+.end
+"#;
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("long.cajail");
+    std::fs::write(&path, program).unwrap();
+    let out = caja_rt(&["--explain", path.to_str().unwrap()]);
+    let lines: Vec<_> = text(&out.stderr).lines().collect();
+    // 61 calls, 61 decisions and one result.
+    assert_eq!(lines.len(), 102);
+    assert_eq!(lines[1], "  ... 23 earlier events");
+    assert!(lines[101].ends_with("return 0  # x"), "{}", lines[101]);
 }

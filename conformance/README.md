@@ -15,6 +15,7 @@ go test ./conformance -run 'TestPrograms/numbers'
 | `name.stdout` | Exactly what it prints. Missing means nothing |
 | `name.trap` | The program must fail, and each line here must appear on standard error |
 | `name.trace` | Exactly what `--trace` writes. Optional |
+| `name.explain` | Exactly what `--explain` writes. Optional |
 | `lib/` | Modules that programs import |
 | `samples/` | Larger programs, one folder each, which only have to run or compile. The language server's tests read them too |
 | `samples_test.go` | Runs every sample, except that it only compiles the ones that need a server |
@@ -24,7 +25,7 @@ go test ./conformance -run 'TestPrograms/numbers'
 ## Rules
 
 - **Write expectations by hand from [IL.md](../docs/runtime/IL.md).** Copying what the runtime prints only proves that it agrees with itself.
-- Every program also runs with `--trace`, which must not change what it does.
+- Every program also runs with `--trace` and with `--explain`, which must not change what it does.
 - A program must give the same result every time: no current time, random numbers or network.
 - What needs the network is tested in `http_test.go`, with servers on this machine.
 

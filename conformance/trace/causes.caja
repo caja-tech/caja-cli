@@ -1,0 +1,20 @@
+import "log"
+type Box struct {
+	size Number
+}
+let clamp = fn(x: Number, limit: Number) -> Number {
+	let result = x
+	let unused = x * 7
+	if (x > limit) {
+		result = limit
+	}
+	return result
+}
+let other = clamp(50, 3)
+let box = Box { size: 1 }
+box.size = clamp(2, 3)
+if (other > 1) {
+	log.info("box", box.size)
+}
+log.info("constant", 1)
+log.info("other", other)

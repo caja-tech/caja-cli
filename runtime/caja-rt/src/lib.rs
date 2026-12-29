@@ -5,6 +5,7 @@
 
 pub mod builtins;
 pub mod bundle;
+mod explain;
 pub mod host;
 pub mod http;
 mod http_values;

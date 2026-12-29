@@ -539,4 +539,29 @@ Values are written as in section 12, but strings have quotes and escapes as in J
 - `--trace-only=<name>` keeps what happens in the functions with that name, and calls of them. The module can be left out: `discount` or `pricing.discount`.
 - After 10,000 events the trace ends with `The trace stops here, after 10000 events. --trace-limit allows more.`, or `{"event":"cut","after":10000}`. The program goes on. `--trace-limit=<count>` changes the number.
 
-A trace shows every value the program handles, **including passwords and personal data**. Treat it like the data itself.
+### Explanations
+
+`--explain` and `--explain=json` write, for each call of a `log` built-in and for each failure, only the events that led to it:
+
+```
+pricing.caja:5     log.info("discount", 30)  because
+  pricing.caja:5     call pricing.discount(age = 70, total = 150)
+  pricing.caja:2       age >= 65 is true
+  pricing.caja:2       return 30  # total * 0.2
+```
+
+The events are in the order in which they happened. If there are more than 100, only the last 100 are shown, after a line such as `  ... 20 earlier events`. A value without causes, such as a constant, has no `because`. In JSON, the event has two more members: `left_out`, a count, and `because`, a list of events.
+
+An event has these causes, and all of theirs:
+
+- What gave the values that it uses. A result comes from its `return`, a parameter from the argument, and a variable from its last `assign`.
+- The last decision that it depends on. A `branch` matters until its two ways meet again. After that, it still matters for each variable that one of the ways could have changed, **even if the other way was taken**.
+- The `call` or `start` of the function it happens in.
+
+An array, map or struct counts as one value: reading one element leads to what gave the whole, and to every later change of any part of it. The result of a stream leads to its elements and to the result of its last stage for each of them. A result that a `memo` function kept leads to the call that computed it.
+
+A failure uses the values that the failed instruction reads. A task that fails because it waited for another isn't explained a second time.
+
+`--trace-only` leaves out events, but not what led to them. The events to remember are limited to 200,000, or to `--trace-limit`. After that, nothing more is explained, and a line says so.
+
+A trace or an explanation shows the values the program handles, **including passwords and personal data**. Treat it like the data itself.

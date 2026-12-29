@@ -187,8 +187,8 @@ struct Machine<'a> {
     raised: Option<Rc<Failure>>,
     /// The tasks that failed while no other waited for them, first one first.
     failed: Vec<Rc<Task>>,
-    /// What memo functions returned.
-    results: HashMap<MemoKey, Value>,
+    /// What memo functions returned, and the tracer's number for it.
+    results: HashMap<MemoKey, (Value, usize)>,
     /// How many reactive variables were created.
     actives: u64,
     network: Network,
@@ -613,7 +613,8 @@ impl<'a> Machine<'a> {
                     };
                     let finished = std::mem::replace(&mut self.now.frame, caller);
                     if let (Some(key), Some(value)) = (finished.memo, &result) {
-                        self.results.insert(*key, value.clone());
+                        let number = self.tracer.as_mut().map_or(0, |t| t.remember());
+                        self.results.insert(*key, (value.clone(), number));
                     }
                     self.deliver(finished.destination, result)?;
                 }
@@ -738,7 +739,7 @@ impl<'a> Machine<'a> {
                         function: function.clone(),
                         sources,
                     }));
-                    let base = self.push_reaction(&function, arguments);
+                    let base = self.push_reaction(&function, arguments, None);
                     self.call(reaction, function.function, base)?;
                 }
                 Op::ActiveGet(d, active) => {
@@ -900,8 +901,15 @@ impl<'a> Machine<'a> {
 
     /// Prepares the call that computes a derived variable, and returns where
     /// its registers start.
-    fn push_reaction(&mut self, function: &Rc<Closure>, arguments: Vec<Value>) -> usize {
-        self.trace(|tracer, now| tracer.reaction(now, function, &arguments));
+    ///
+    /// `variable` is the order of the one to update, if it isn't new.
+    fn push_reaction(
+        &mut self,
+        function: &Rc<Closure>,
+        arguments: Vec<Value>,
+        variable: Option<u64>,
+    ) -> usize {
+        self.trace(|tracer, now| tracer.reaction(now, function, &arguments, variable));
         let base = self.now.registers.len();
         self.now.registers.extend(arguments);
         self.push_captures(function);
@@ -941,10 +949,10 @@ impl<'a> Machine<'a> {
                     .map(current_value)
                     .collect(),
             };
-            if let Some(result) = self.results.get(&key) {
-                let result = result.clone();
+            if let Some((result, number)) = self.results.get(&key) {
+                let (result, number) = (result.clone(), *number);
                 self.now.registers.truncate(base);
-                self.trace(|tracer, now| tracer.kept(now, index, &result));
+                self.trace(|tracer, now| tracer.kept(now, index, &result, number));
                 return Ok(Some((destination, result)));
             }
             memo = Some(Box::new(key));
@@ -1008,8 +1016,9 @@ impl<'a> Machine<'a> {
             };
             let function = function.clone();
             let arguments = arguments.borrow().clone();
+            let order = next.order;
             update.current = next;
-            let base = self.push_reaction(&function, arguments);
+            let base = self.push_reaction(&function, arguments, Some(order));
             match self.enter(Destination::Update(update), function.function, base)? {
                 Some((again, known)) => (destination, result) = (again, Some(known)),
                 None => return Ok(()),

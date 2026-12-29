@@ -32,7 +32,17 @@ pub struct Function {
     /// Parameters come first, then captures, both in order.
     pub register_count: usize,
     pub parameters: usize,
-    /// The names of the registers. They and the next two are for traces.
+    /// Empty, unless the program was loaded for a trace.
+    pub details: Details,
+    pub code: Vec<Op>,
+    /// Where each run of instructions comes from, by increasing start.
+    pub locations: Vec<Location>,
+}
+
+/// What only a trace needs to know about a function.
+#[derive(Debug, Default)]
+pub struct Details {
+    /// The names of the registers.
     pub registers: Vec<Rc<str>>,
     /// The built-ins that are called and the types that are tested, by the
     /// position of the instruction.
@@ -40,9 +50,10 @@ pub struct Function {
     /// The names of the fields that are read, by the position of the
     /// instruction and in its path.
     pub fields: HashMap<(usize, usize), Rc<str>>,
-    pub code: Vec<Op>,
-    /// Where each run of instructions comes from, by increasing start.
-    pub locations: Vec<Location>,
+    /// The registers that each instruction reads, all in one row, and where
+    /// those of each instruction end.
+    pub reads: Vec<Register>,
+    pub read_ends: Vec<usize>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -264,6 +275,14 @@ pub enum Op {
     Is(Register, Register, Check),
     /// The text names the type, for the error.
     Check(Register, Source, Box<(Check, String)>),
+}
+
+impl Details {
+    /// The registers that the instruction at this position reads.
+    pub fn reads(&self, position: usize) -> &[Register] {
+        let start = position.checked_sub(1).map_or(0, |p| self.read_ends[p]);
+        &self.reads[start..self.read_ends[position]]
+    }
 }
 
 impl Op {

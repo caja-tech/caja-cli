@@ -101,7 +101,7 @@ func TestExpectationsAreComplete(t *testing.T) {
 			return err
 		}
 		ext := filepath.Ext(path)
-		if ext != ".stdout" && ext != ".trap" && ext != ".trace" {
+		if ext != ".stdout" && ext != ".trap" && ext != ".trace" && ext != ".explain" {
 			return nil
 		}
 		if base := strings.TrimSuffix(path, ext); !known[base] {
@@ -135,32 +135,32 @@ func check(t *testing.T, want expectation, stdout, stderr string, runErr error) 
 	}
 }
 
-// checkTrace runs a program again, twice, with a trace. That must not change
-// what it does. The trace must be the same each time, and the one in the .trace
-// file if there is one.
-func checkTrace(t *testing.T, base, path, stdout, stderr string) {
+// checkTrace runs a program again, twice, with this trace. That must not change
+// what it does. The trace must be the same each time, and the one in the file
+// with this extension if there is one.
+func checkTrace(t *testing.T, base, extension string, options ilruntime.Trace, path, stdout, stderr string) {
 	t.Helper()
-	file := filepath.Join(t.TempDir(), "trace")
+	options.File = filepath.Join(t.TempDir(), "trace")
 	trace := func() string {
 		var tracedOut, tracedErr bytes.Buffer
 		// A failure has been checked already, and is in stderr.
 		_ = ilruntime.Run(path, ilruntime.Options{
 			Dir: t.TempDir(), Stdout: &tracedOut, Stderr: &tracedErr,
-			Trace: ilruntime.Trace{Format: "text", File: file},
+			Trace: options,
 		})
 		if tracedOut.String() != stdout || tracedErr.String() != stderr {
 			t.Errorf("a trace changes the result\n--- got\n%s%s--- want\n%s%s", &tracedOut, &tracedErr, stdout, stderr)
 		}
-		got, _ := readOptional(t, file)
+		got, _ := readOptional(t, options.File)
 		return got
 	}
 	got := trace()
 	// Its values come from the clock and from chance.
 	if again := trace(); again != got && filepath.ToSlash(base) != "builtins/effects" {
-		t.Errorf("another trace\n--- first\n%s--- second\n%s", got, again)
+		t.Errorf("another %s\n--- first\n%s--- second\n%s", extension, got, again)
 	}
-	if want, ok := readOptional(t, base+".trace"); ok && got != want {
-		t.Errorf("wrong trace\n--- got\n%s--- want\n%s", got, want)
+	if want, ok := readOptional(t, base+extension); ok && got != want {
+		t.Errorf("wrong %s\n--- got\n%s--- want\n%s", extension, got, want)
 	}
 }
 
@@ -188,7 +188,8 @@ func TestPrograms(t *testing.T) {
 				err = ilruntime.Run(path, ilruntime.Options{Dir: t.TempDir(), Stdout: &stdout, Stderr: &stderr})
 				want, _ := readExpectation(t, base)
 				check(t, want, stdout.String(), stderr.String(), err)
-				checkTrace(t, base, path, stdout.String(), stderr.String())
+				checkTrace(t, base, ".trace", ilruntime.Trace{Format: "text"}, path, stdout.String(), stderr.String())
+				checkTrace(t, base, ".explain", ilruntime.Trace{Explain: "text"}, path, stdout.String(), stderr.String())
 				if t.Failed() {
 					t.Logf("IL:\n%s", module)
 				}
