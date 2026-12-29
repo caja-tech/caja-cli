@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"syscall"
 )
 
@@ -80,9 +81,36 @@ type Options struct {
 	// relative to Dir.
 	ExportPath string
 	// Port replaces the one that a server chooses, unless it is 0.
-	Port           int
+	Port int
+	// Trace writes down what the program does, if it has a format.
+	Trace          Trace
 	Stdin          io.Reader
 	Stdout, Stderr io.Writer
+}
+
+// Trace says what to write down about a run. The runtime checks the values.
+type Trace struct {
+	// Format is text or json, or empty for no trace.
+	Format string
+	// File gets the trace instead of standard error. It is relative to Dir.
+	File string
+	// Only is a function, to leave out what happens elsewhere.
+	Only string
+	// Limit is the highest number of events, or empty for the usual one.
+	Limit string
+}
+
+// arguments returns the options for the runtime.
+func (t Trace) arguments() []string {
+	var arguments []string
+	for _, option := range [][2]string{
+		{"--trace", t.Format}, {"--trace-file", t.File}, {"--trace-only", t.Only}, {"--trace-limit", t.Limit},
+	} {
+		if option[1] != "" {
+			arguments = append(arguments, option[0]+"="+option[1])
+		}
+	}
+	return arguments
 }
 
 // Run runs an IL file and waits for it to end. It returns an *ExitError if the
@@ -99,7 +127,7 @@ func Run(file string, options Options) error {
 	if path, err = filepath.Abs(path); err != nil {
 		return err
 	}
-	cmd := exec.Command(path, append([]string{file}, options.Args...)...)
+	cmd := exec.Command(path, slices.Concat(options.Trace.arguments(), []string{file}, options.Args)...)
 	cmd.Dir = options.Dir
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = options.Stdin, options.Stdout, options.Stderr
 	cmd.Env = cmd.Environ()

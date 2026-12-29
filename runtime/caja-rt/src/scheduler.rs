@@ -26,6 +26,8 @@ pub struct Context<'a> {
     pub callers: Vec<Frame<'a>>,
     pub frame: Frame<'a>,
     pub role: Role,
+    /// Its place among all tasks, by when they started. The program itself is 0.
+    pub number: u64,
 }
 
 /// What a task's result is for.

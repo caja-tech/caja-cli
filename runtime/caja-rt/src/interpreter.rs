@@ -19,6 +19,7 @@ use crate::program::{
     Arithmetic, Comparison, Function, HttpTypes, Op, Program, Register, Source, Step, SystemCall,
 };
 use crate::scheduler::{Context, Role, Scheduler, Stage, Stream, TURN};
+use crate::trace::Tracer;
 pub use crate::trap::Trap;
 use crate::trap::{Calls, Failure};
 use crate::value::{Active, Closure, Origin, Router, Task, TaskState, Value};
@@ -45,9 +46,9 @@ impl Default for Limits {
 }
 
 pub(crate) struct Frame<'a> {
-    function: &'a Function,
+    pub(crate) function: &'a Function,
     /// The next instruction.
-    position: usize,
+    pub(crate) position: usize,
     /// Where this call's registers start.
     pub(crate) base: usize,
     destination: Destination,
@@ -100,6 +101,16 @@ pub fn run_on<'a>(
     host: Host<'a>,
     limits: Limits,
 ) -> Result<Option<Value>, Trap> {
+    run_traced(program, host, limits, None)
+}
+
+/// Like `run_on`, and writes down what happens.
+pub fn run_traced<'a>(
+    program: &'a Program,
+    host: Host<'a>,
+    limits: Limits,
+    tracer: Option<Tracer<'a>>,
+) -> Result<Option<Value>, Trap> {
     let entry = &program.functions[program.entry];
     let mut machine = Machine {
         program,
@@ -107,6 +118,8 @@ pub fn run_on<'a>(
         limits,
         globals: vec![Value::Unset; program.globals.len()],
         now: new_context(entry, Vec::new(), Role::Main),
+        contexts: 0,
+        tracer: tracer.map(Box::new),
         others: Scheduler::default(),
         turn: TURN,
         transfers: 0,
@@ -136,6 +149,7 @@ fn new_context(function: &Function, mut registers: Vec<Value>, role: Role) -> Co
             memo: None,
         },
         role,
+        number: 0,
     }
 }
 
@@ -160,6 +174,10 @@ struct Machine<'a> {
     globals: Vec<Value>,
     /// The task that is running.
     now: Context<'a>,
+    /// How many tasks there were, besides the program itself.
+    contexts: u64,
+    /// What writes the trace, if somebody wants one.
+    tracer: Option<Box<Tracer<'a>>>,
     others: Scheduler<'a>,
     /// The jumps and calls left until it is another task's turn.
     turn: u64,
@@ -243,7 +261,14 @@ impl<'a> Machine<'a> {
     /// Runs tasks until the main one ends.
     fn run(&mut self) -> Result<Option<Value>, Failure> {
         loop {
-            match self.execute() {
+            // The two are the same, apart from the trace. A program without one
+            // doesn't even check for it at each instruction.
+            let result = if self.tracer.as_ref().is_some_and(|t| !t.is_over()) {
+                self.execute::<true>()
+            } else {
+                self.execute::<false>()
+            };
+            match result {
                 Ok(Stop::Parked) => {}
                 Ok(Stop::Finished(result)) => match self.now.role.clone() {
                     Role::Main => return self.forgotten_failure().map_or(Ok(result), Err),
@@ -258,6 +283,7 @@ impl<'a> Machine<'a> {
                     Role::Request(reply) => self.reply(&reply, result),
                 },
                 Err(message) => {
+                    self.trace(|tracer, now| tracer.failed(now, &message));
                     let failure = self.describe_failure(message);
                     let task = match &self.now.role {
                         Role::Main => return Err(failure),
@@ -380,8 +406,7 @@ impl<'a> Machine<'a> {
         let request = http_values::request(&self.http_types().request, request);
         let mut arguments = vec![request];
         arguments.extend(held_values(&handler));
-        self.others
-            .add(new_context(function, arguments, Role::Request(reply)));
+        self.start(function, arguments, Role::Request(reply));
     }
 
     fn reply(&self, reply: &Sender<Response>, result: Option<Value>) {
@@ -418,8 +443,27 @@ impl<'a> Machine<'a> {
                 memo: None,
             },
             role: Role::Main,
+            number: 0,
         };
         std::mem::replace(&mut self.now, nothing)
+    }
+
+    /// Lets the tracer look at the running task, if there is a tracer.
+    fn trace(&mut self, report: impl FnOnce(&mut Tracer<'a>, &Context<'a>)) {
+        if let Some(tracer) = &mut self.tracer
+            && !tracer.is_over()
+        {
+            report(tracer, &self.now);
+        }
+    }
+
+    /// Adds a task to those that are ready.
+    fn start(&mut self, function: &'a Function, arguments: Vec<Value>, role: Role) {
+        let mut context = new_context(function, arguments, role);
+        self.contexts += 1;
+        context.number = self.contexts;
+        self.trace(|tracer, now| tracer.started(now, &context));
+        self.others.add(context);
     }
 
     /// Adds a task that calls a function.
@@ -428,7 +472,7 @@ impl<'a> Machine<'a> {
         self.check_room(function)?;
         let task = Task::new(self.others.next_number(), Origin::Spawned(index));
         let role = Role::Task(task.clone());
-        self.others.add(new_context(function, arguments, role));
+        self.start(function, arguments, role);
         Ok(Value::Task(task))
     }
 
@@ -453,7 +497,7 @@ impl<'a> Machine<'a> {
             let role = Role::Stage(stream.clone(), stage);
             let function = &self.program.functions[function.function];
             // Each stage has one task at most, so this needs no limit.
-            self.others.add(new_context(function, arguments, role));
+            self.start(function, arguments, role);
         }
         if !stream.task.is_running() {
             self.others.wake(stream.task.number);
@@ -461,7 +505,10 @@ impl<'a> Machine<'a> {
     }
 
     /// Runs the current task until it ends or has to wait.
-    fn execute(&mut self) -> Result<Stop, String> {
+    fn execute<const TRACE: bool>(&mut self) -> Result<Stop, String> {
+        if TRACE {
+            self.trace(|tracer, now| tracer.resumed(now));
+        }
         loop {
             if self.turn == 0 {
                 self.receive();
@@ -475,6 +522,9 @@ impl<'a> Machine<'a> {
             let function = self.now.frame.function;
             let op = &function.code[self.now.frame.position];
             self.now.frame.position += 1;
+            if TRACE {
+                self.trace(|tracer, now| tracer.before(now, op));
+            }
             match op {
                 Op::Const(d, value) => self.set(*d, value.clone()),
                 Op::Copy(d, a) => {
@@ -821,6 +871,9 @@ impl<'a> Machine<'a> {
                     self.set(*d, value);
                 }
             }
+            if TRACE {
+                self.trace(|tracer, now| tracer.after(now, op));
+            }
         }
     }
 
@@ -848,6 +901,7 @@ impl<'a> Machine<'a> {
     /// Prepares the call that computes a derived variable, and returns where
     /// its registers start.
     fn push_reaction(&mut self, function: &Rc<Closure>, arguments: Vec<Value>) -> usize {
+        self.trace(|tracer, now| tracer.reaction(now, function, &arguments));
         let base = self.now.registers.len();
         self.now.registers.extend(arguments);
         self.push_captures(function);
@@ -890,6 +944,7 @@ impl<'a> Machine<'a> {
             if let Some(result) = self.results.get(&key) {
                 let result = result.clone();
                 self.now.registers.truncate(base);
+                self.trace(|tracer, now| tracer.kept(now, index, &result));
                 return Ok(Some((destination, result)));
             }
             memo = Some(Box::new(key));
@@ -937,6 +992,7 @@ impl<'a> Machine<'a> {
                 }
                 Destination::Update(update) => update,
             };
+            self.trace(|tracer, now| tracer.updated(now, &update.current, &value));
             for (dependent, argument) in update.current.dependents.borrow().iter() {
                 if let Some((_, arguments)) = &dependent.derived {
                     arguments.borrow_mut()[*argument] = value.clone();

@@ -1,5 +1,6 @@
 //! A verified program, in the compact form the interpreter runs.
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::value::{Key, Origin, StructType, Value};
@@ -30,6 +31,15 @@ pub struct Function {
     pub is_memo: bool,
     /// Parameters come first, then captures, both in order.
     pub register_count: usize,
+    pub parameters: usize,
+    /// The names of the registers. They and the next two are for traces.
+    pub registers: Vec<Rc<str>>,
+    /// The built-ins that are called and the types that are tested, by the
+    /// position of the instruction.
+    pub names: HashMap<usize, Rc<str>>,
+    /// The names of the fields that are read, by the position of the
+    /// instruction and in its path.
+    pub fields: HashMap<(usize, usize), Rc<str>>,
     pub code: Vec<Op>,
     /// Where each run of instructions comes from, by increasing start.
     pub locations: Vec<Location>,
@@ -94,6 +104,14 @@ pub enum SystemCall {
     Admit,
     Refusal,
     Finish,
+}
+
+impl SystemCall {
+    /// Whether the task may have to wait for it.
+    pub fn may_wait(self) -> bool {
+        use SystemCall::{Admit, Send, Serve, Sleep};
+        matches!(self, Sleep | Serve | Send | Admit)
+    }
 }
 
 /// An operand whose value ends up somewhere else.
@@ -246,4 +264,59 @@ pub enum Op {
     Is(Register, Register, Check),
     /// The text names the type, for the error.
     Check(Register, Source, Box<(Check, String)>),
+}
+
+impl Op {
+    /// The register that gets a new value.
+    pub fn destination(&self) -> Option<Register> {
+        match self {
+            Op::Const(d, _)
+            | Op::Copy(d, _)
+            | Op::LoadGlobal(d, _)
+            | Op::Arithmetic(_, d, ..)
+            | Op::Compare(_, d, ..)
+            | Op::Negate(d, _)
+            | Op::Equal(d, ..)
+            | Op::NotEqual(d, ..)
+            | Op::Not(d, _)
+            | Op::Xor(d, ..)
+            | Op::Text(d, _)
+            | Op::Concat(d, _)
+            | Op::Spawn(d, ..)
+            | Op::SpawnValue(d, ..)
+            | Op::Stream(d, ..)
+            | Op::Closure(d, ..)
+            | Op::Cell(d, _)
+            | Op::CellGet(d, _)
+            | Op::Active(d, _)
+            | Op::React(d, ..)
+            | Op::ActiveGet(d, _)
+            | Op::Native(d, ..)
+            | Op::Array(d, _)
+            | Op::Map(d, _)
+            | Op::Struct(d, ..)
+            | Op::Get(d, ..)
+            | Op::Is(d, ..)
+            | Op::Check(d, ..) => Some(*d),
+            Op::Call(d, ..) | Op::CallValue(d, ..) | Op::Wait(d, _) | Op::System(d, ..) => *d,
+            // The last three change a variable, not the register that holds it.
+            Op::StoreGlobal(..)
+            | Op::Jump(_)
+            | Op::JumpIf(..)
+            | Op::JumpIfNil(..)
+            | Op::Return(_)
+            | Op::Trap(_)
+            | Op::TailCall(..)
+            | Op::CellSet(..)
+            | Op::ActiveSet(..)
+            | Op::Set(..) => None,
+        }
+    }
+
+    pub fn jump_target(&self) -> Option<usize> {
+        match self {
+            Op::Jump(target) | Op::JumpIf(_, _, target) | Op::JumpIfNil(_, target) => Some(*target),
+            _ => None,
+        }
+    }
 }

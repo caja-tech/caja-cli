@@ -1,0 +1,6 @@
+import "log"
+let double = fn(x: Number) -> Number { return x * 2 }
+let active a = 1
+let active b = double(react a)
+a = b + 3
+log.info("b", b)

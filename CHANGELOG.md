@@ -19,6 +19,7 @@ All notable changes to the Caja Language and CLI will be documented in this file
   - `caja build` makes a single executable that needs neither Caja nor Go. With `--os` and `--arch`, it downloads the runtime for that system once.
   - `caja build --emit-il` also writes the IL (`.cajail`), and `caja start` runs such a file.
   - Whoever builds `caja` from source has to build `runtime/` with Cargo too, and put `caja-rt` next to `caja` or name it in `CAJA_RT`.
+- **Trace mode**: `caja run --trace` shows every call, decision, new value and built-in of a run, with its line and the expression behind it. `--trace=json` is for programs, and `--trace-file`, `--trace-only` and `--trace-limit` say where it goes and how much of it there is. It also works with `caja start` and `caja listen`. A trace contains the values a program handles, including private ones.
 - **Clean stop**: on Ctrl+C or `SIGTERM`, `caja` started through npm now waits for the program to finish.
 - **Code folding for `#region`/`#endregion`** in the language server and the VS Code extension.
 - **`caja init` installs npm dependencies** for any project type whose template has a `package.json`, and now creates nested template folders.

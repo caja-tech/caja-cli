@@ -1,0 +1,17 @@
+branches.caja:7     call branches.discount(age = 70, total = 150)
+branches.caja:3       age >= 65 is true
+branches.caja:3       total > 100 is true
+branches.caja:3       return 30  # total * 0.2
+branches.caja:7     log.info("both", 30)
+branches.caja:8     call branches.discount(age = 20, total = 0)
+branches.caja:3       age >= 65 is false
+branches.caja:4       age < 18 is false
+branches.caja:4       total == 0 is true
+branches.caja:4       return 0  # total
+branches.caja:8     log.info("second", 0)
+branches.caja:9     call branches.discount(age = 20, total = 5)
+branches.caja:3       age >= 65 is false
+branches.caja:4       age < 18 is false
+branches.caja:4       total == 0 is false
+branches.caja:5       return 0
+branches.caja:9     log.info("none", 0)

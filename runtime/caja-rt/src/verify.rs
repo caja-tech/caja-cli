@@ -500,6 +500,8 @@ impl<'a> Body<'a> {
         let mut code = Vec::new();
         let mut lines = Vec::new();
         let mut locations = Vec::new();
+        let mut names = HashMap::new();
+        let mut fields = HashMap::new();
         for line in &function.body {
             self.line = line.line;
             match &line.item {
@@ -515,6 +517,22 @@ impl<'a> Body<'a> {
                     });
                 }
                 Item::Instruction { name, operands } => {
+                    match (name.as_str(), operands.as_slice()) {
+                        ("native" | "sys", [_, Operand::Call { target, .. }]) => {
+                            names.insert(code.len(), target.as_str().into());
+                        }
+                        ("is", [.., Operand::Type(ty)]) => {
+                            names.insert(code.len(), ty.to_string().into());
+                        }
+                        ("get", [_, Operand::Path { steps, .. }]) => {
+                            for (index, step) in steps.iter().enumerate() {
+                                if let syntax::Step::Field(name) = step {
+                                    fields.insert((code.len(), index), name.as_str().into());
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
                     code.push(self.instruction(name, operands)?);
                     lines.push(line.line);
                 }
@@ -534,6 +552,12 @@ impl<'a> Body<'a> {
             name: function.name.as_str().into(),
             is_memo: function.is_memo,
             register_count: self.registers.len(),
+            parameters: function.parameters.len(),
+            registers: variables(function)
+                .map(|v| v.name.as_str().into())
+                .collect(),
+            names,
+            fields,
             code,
             locations,
         })
@@ -1180,7 +1204,7 @@ impl<'a> Body<'a> {
                 if let Some(register) = write {
                     assigned.insert(register);
                 }
-                if let Some(target) = jump_target(op) {
+                if let Some(target) = op.jump_target() {
                     pending.push((target, assigned.clone()));
                 }
                 if is_terminator(op) {
@@ -1211,7 +1235,7 @@ impl<'a> Body<'a> {
                 if is_terminator(op) {
                     live.0.fill(0);
                 }
-                if let Some(target) = jump_target(op) {
+                if let Some(target) = op.jump_target() {
                     live.add(&at_label[&target]);
                 }
                 let accesses = accesses(op);
@@ -1247,13 +1271,6 @@ fn source(register: Register) -> Source {
     }
 }
 
-fn jump_target(op: &Op) -> Option<usize> {
-    match op {
-        Op::Jump(target) | Op::JumpIf(_, _, target) | Op::JumpIfNil(_, target) => Some(*target),
-        _ => None,
-    }
-}
-
 /// Execution never continues to the next instruction.
 fn is_terminator(op: &Op) -> bool {
     matches!(
@@ -1272,66 +1289,68 @@ struct Accesses<'a> {
 }
 
 fn accesses(op: &mut Op) -> Accesses<'_> {
+    let write = op.destination();
     let index = |step: &Step| match step {
         Step::Field(_) => None,
         Step::Item(register) => Some(*register),
     };
-    let (write, borrowed, sources) = match op {
-        Op::Const(d, _) | Op::LoadGlobal(d, _) => (Some(*d), vec![], vec![]),
-        Op::Copy(d, a) | Op::Check(d, a, _) => (Some(*d), vec![], vec![a]),
-        Op::Negate(d, a) | Op::Not(d, a) | Op::Text(d, a) | Op::Is(d, a, _) => {
-            (Some(*d), vec![*a], vec![])
+    let (borrowed, sources) = match op {
+        Op::Copy(_, a)
+        | Op::Check(_, a, _)
+        | Op::Active(_, a)
+        | Op::StoreGlobal(_, a)
+        | Op::Return(Some(a)) => (vec![], vec![a]),
+        Op::Negate(_, a)
+        | Op::Not(_, a)
+        | Op::Text(_, a)
+        | Op::Is(_, a, _)
+        | Op::CellGet(_, a)
+        | Op::ActiveGet(_, a)
+        | Op::Wait(_, a)
+        | Op::JumpIf(_, a, _)
+        | Op::JumpIfNil(a, _) => (vec![*a], vec![]),
+        Op::Arithmetic(_, _, a, b)
+        | Op::Compare(_, _, a, b)
+        | Op::Equal(_, a, b)
+        | Op::NotEqual(_, a, b)
+        | Op::Xor(_, a, b) => (vec![*a, *b], vec![]),
+        Op::Concat(_, parts) => (parts.to_vec(), vec![]),
+        Op::CallValue(_, function, arguments) | Op::SpawnValue(_, function, arguments) => {
+            (vec![*function], arguments.iter_mut().collect())
         }
-        Op::Arithmetic(_, d, a, b)
-        | Op::Compare(_, d, a, b)
-        | Op::Equal(d, a, b)
-        | Op::NotEqual(d, a, b)
-        | Op::Xor(d, a, b) => (Some(*d), vec![*a, *b], vec![]),
-        Op::Concat(d, parts) => (Some(*d), parts.to_vec(), vec![]),
-        Op::CallValue(d, function, arguments) => {
-            (*d, vec![*function], arguments.iter_mut().collect())
-        }
-        Op::Closure(d, _, captures) => (Some(*d), vec![], captures.iter_mut().flatten().collect()),
-        Op::Cell(d, a) => (Some(*d), vec![], a.iter_mut().collect()),
-        Op::Active(d, a) => (Some(*d), vec![], vec![a]),
-        Op::CellGet(d, a) | Op::ActiveGet(d, a) => (Some(*d), vec![*a], vec![]),
-        // The variable is changed, not the register that holds it.
-        Op::CellSet(variable, a) | Op::ActiveSet(variable, a) => (None, vec![*variable], vec![a]),
-        Op::React(d, function, sources) => {
+        Op::Closure(_, _, captures) => (vec![], captures.iter_mut().flatten().collect()),
+        Op::Cell(_, a) => (vec![], a.iter_mut().collect()),
+        Op::CellSet(variable, a) | Op::ActiveSet(variable, a) => (vec![*variable], vec![a]),
+        Op::React(_, function, sources) => {
             let reads = std::iter::once(*function).chain(sources.iter().copied());
-            (Some(*d), reads.collect(), vec![])
+            (reads.collect(), vec![])
         }
-        Op::JumpIf(_, a, _) | Op::JumpIfNil(a, _) => (None, vec![*a], vec![]),
-        Op::StoreGlobal(_, a) | Op::Return(Some(a)) => (None, vec![], vec![a]),
-        Op::Call(d, _, arguments) => (*d, vec![], arguments.iter_mut().collect()),
-        Op::Native(d, _, arguments) | Op::Array(d, arguments) | Op::Struct(d, _, arguments) => {
-            (Some(*d), vec![], arguments.iter_mut().collect())
-        }
-        Op::Spawn(d, _, arguments) => (Some(*d), vec![], arguments.iter_mut().collect()),
-        Op::SpawnValue(d, function, arguments) => {
-            (Some(*d), vec![*function], arguments.iter_mut().collect())
-        }
-        Op::Wait(d, task) => (*d, vec![*task], vec![]),
-        Op::Stream(d, items, stages) => {
+        Op::Call(_, _, arguments)
+        | Op::Spawn(_, _, arguments)
+        | Op::TailCall(_, arguments)
+        | Op::Native(_, _, arguments)
+        | Op::Array(_, arguments)
+        | Op::Struct(_, _, arguments) => (vec![], arguments.iter_mut().collect()),
+        Op::Stream(_, items, stages) => {
             let functions = stages.iter().map(|(function, _)| *function);
-            (Some(*d), functions.collect(), vec![items])
+            (functions.collect(), vec![items])
         }
-        Op::Map(d, pairs) => {
+        Op::Map(_, pairs) => {
             let sources = pairs.iter_mut().flat_map(|(key, value)| [key, value]);
-            (Some(*d), vec![], sources.collect())
+            (vec![], sources.collect())
         }
-        Op::Get(d, root, steps) => {
+        Op::Get(_, root, steps) => {
             let reads = std::iter::once(*root).chain(steps.iter().filter_map(index));
-            (Some(*d), reads.collect(), vec![])
+            (reads.collect(), vec![])
         }
-        // The root is changed, not replaced.
         Op::Set(root, steps, a) => {
             let reads = std::iter::once(*root).chain(steps.iter().filter_map(index));
-            (None, reads.collect(), vec![a])
+            (reads.collect(), vec![a])
         }
-        Op::TailCall(_, arguments) => (None, vec![], arguments.iter_mut().collect()),
-        Op::System(d, _, arguments) => (*d, arguments.to_vec(), vec![]),
-        Op::Jump(_) | Op::Return(None) | Op::Trap(_) => (None, vec![], vec![]),
+        Op::System(_, _, arguments) => (arguments.to_vec(), vec![]),
+        Op::Const(..) | Op::LoadGlobal(..) | Op::Jump(_) | Op::Return(None) | Op::Trap(_) => {
+            (vec![], vec![])
+        }
     };
     Accesses {
         write,

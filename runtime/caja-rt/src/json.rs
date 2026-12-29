@@ -106,7 +106,7 @@ pub fn write(value: &Value) -> Result<String, String> {
     Ok(json)
 }
 
-fn write_string(json: &mut String, text: &str) {
+pub(crate) fn write_string(json: &mut String, text: &str) {
     json.push('"');
     for c in text.chars() {
         match c {

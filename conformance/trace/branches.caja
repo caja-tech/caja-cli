@@ -1,0 +1,9 @@
+import "log"
+let discount = fn(age: Number, total: Number) -> Number {
+	if (age >= 65 and total > 100) { return total * 0.2 }
+	if (age < 18 or total == 0) { return total }
+	return 0
+}
+log.info("both", discount(70, 150))
+log.info("second", discount(20, 0))
+log.info("none", discount(20, 5))

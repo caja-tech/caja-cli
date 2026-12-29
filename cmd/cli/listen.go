@@ -55,12 +55,13 @@ func NewListenCmd() (*cobra.Command, error) {
 			}
 
 			fmt.Printf("Listening on port %d...\n", port)
-			return runIL(filePath, ilruntime.Options{Port: port})
+			return runIL(filePath, ilruntime.Options{Port: port, Trace: traceOptions(cmd)})
 		},
 	}
 
 	cmd.Flags().StringP("file", "f", "", "File path of the http server script to run")
 	cmd.Flags().IntP("port", "p", standardHTTPPort, "Port for the server to listen on")
+	addTraceFlags(cmd)
 
 	return cmd, nil
 }

@@ -1,0 +1,17 @@
+import "log"
+import "array"
+type Item struct {
+	name String
+	price Number
+}
+let item = Item { name: "a \"b\"", price: 1 }
+item.price = item.price * 2 + 1
+let copy = item
+let items = [item, copy]
+let i = 1
+items[i].price = -i
+let prices = {"x": 1}
+prices["y"] = (i + 1) * 2
+let count = array.len(items)
+count = count + 1
+log.info("done", [count, items[0].price])

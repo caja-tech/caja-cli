@@ -1,0 +1,13 @@
+import "log"
+let sum = fn(n: Number, total: Number) -> Number {
+	if (n == 0) { return total }
+	return sum(n - 1, total + n)
+}
+let adder = fn(step: Number) -> fn(Number) -> Number {
+	return fn(x: Number) -> Number { return x + step }
+}
+let square = memo fn(x: Number) -> Number { return x * x }
+let s = sum(2, 0)
+let next = adder(1)
+log.info("closure", next(s))
+log.info("memo", square(4) + square(4))

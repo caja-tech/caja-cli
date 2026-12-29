@@ -504,3 +504,39 @@ Before anything runs:
 6. Every `native` and `sys` name is in `builtins.txt`, is used with the right instruction, and is covered by `.needs`.
 
 A verified program can still trap, but it can never crash the runtime or read invalid memory.
+
+## 15. Traces
+
+With `--trace`, the runtime writes down what a program does: one event on each line, in the order in which they happen. It goes to standard error, or to the file in `--trace-file`, and never changes the output or the exit code.
+
+```
+pricing.caja:5     call pricing.discount(age = 70, total = 150)
+pricing.caja:2       age >= 65 is true
+pricing.caja:2       return 30  # total * 0.2
+pricing.caja:5     log.info("discount", 30)
+```
+
+First comes the Caja location, in a column as wide as the longest file name and seven more. Then comes `task 2: ` if a task does it, two spaces for each call that is still running (up to 20), and the event:
+
+| Event | Text | When |
+|---|---|---|
+| `call` | `call f(a = 1)` | Before the first instruction of a function |
+| `tailcall` | `call again f(a = 1)` | The same for `tailcall`, which replaces the running call |
+| `start` | `start task 2: f(a = 1)` | A task begins: with `async`, for each stage of a stream and element, or for a request |
+| `return` | `return 30  # total * 0.2` | A function ends |
+| | `return 30  # kept from an earlier call` | A `memo` function didn't have to run |
+| `branch` | `age >= 65 is true` | A condition decides what runs next, also in `and`, `or` and `?>` |
+| `assign` | `x = 3  # a + b` | A variable, or a part of one, gets a value. For an `active` one, also when it is updated |
+| `builtin` | `log.info("a", 3)`, `array.len([1]) gives 1` | After a built-in ends. If the task has to wait for the result, once before and once after, with `...` for the arguments |
+| `error` | `error: division by zero` | A task fails |
+
+After `#` is the expression that gave the value, put together from the instructions. It is left out if it says nothing new. `...` stands for a part that has several possible origins.
+
+Values are written as in section 12, but strings have quotes and escapes as in JSON, also inside other values. Values and expressions longer than 200 bytes are cut and end with `...`.
+
+- Functions made by the compiler, which have no `.loc`, and registers with a number for a name are left out. A name such as `x.2`, for the second variable called `x`, is written as `x`.
+- `--trace=json` writes a JSON object on each line. `event` is the name in the table. `in`, `file`, `line`, `task` (0 for the program itself) and `depth` say where. The others are `function`, `arguments`, `started` (the new task), `value`, `from`, `kept`, `condition`, `result`, `variable` and `message`. Values are strings in the form above, so numbers stay exact.
+- `--trace-only=<name>` keeps what happens in the functions with that name, and calls of them. The module can be left out: `discount` or `pricing.discount`.
+- After 10,000 events the trace ends with `The trace stops here, after 10000 events. --trace-limit allows more.`, or `{"event":"cut","after":10000}`. The program goes on. `--trace-limit=<count>` changes the number.
+
+A trace shows every value the program handles, **including passwords and personal data**. Treat it like the data itself.

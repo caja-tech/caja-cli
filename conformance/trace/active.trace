@@ -1,0 +1,9 @@
+active.caja:3     a = 1
+active.caja:4     call active.double(x = 1)
+active.caja:2       return 2  # x * 2
+active.caja:4     b = 2  # active.double(react a)
+active.caja:5     a = 5  # b + 3
+active.caja:5     call active.double(x = 5)
+active.caja:2       return 10  # x * 2
+active.caja:5     b = 10
+active.caja:6     log.info("b", 10)

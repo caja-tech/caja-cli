@@ -2,7 +2,7 @@
 
 This continues [PLAN.md](PLAN.md), whose phases 0 to 8 are implemented. It covers trace mode, permissions, record and replay, multi-threading, binary IL and a JIT. The rules of the first plan still apply: one phase at a time, each with its own commit, `IL.md` changes in the same commit, and a phase is done when its "Done when" list passes.
 
-**Status:** proposed. Nothing here is implemented.
+**Status:** phase 9 has its first part, events. The rest is proposed.
 
 ## Overview
 
@@ -63,7 +63,7 @@ it would show something like this (a sketch, the format is part of the phase):
   in discount(70, 150)      pricing.caja:5
 ```
 
-**Part 1: events.** `--trace` writes what happened, in order: calls with arguments, values given to variables, branches taken, results, built-ins, and which task did it.
+**Part 1: events.** Implemented, see section 15 of [IL.md](IL.md). `--trace` writes what happened, in order: calls with arguments, values given to variables, branches taken, results, built-ins, and which task did it.
 
 - The loader keeps the names of registers, which the compact program drops today.
 - The interpreter gets a tracing version of its loop from the same source, chosen when the program starts. A normal run must not become slower.

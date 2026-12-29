@@ -130,10 +130,11 @@ func NewStartCmd() (*cobra.Command, error) {
 				return fmt.Errorf("invalid file type: expected a %s file, but got '%s'", file.IL_EXTENSION, ext)
 			}
 			return ilruntime.Run(args[0], ilruntime.Options{
-				Args: args[1:], Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr,
+				Args: args[1:], Trace: traceOptions(cmd), Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr,
 			})
 		},
 	}
+	addTraceFlags(cmd)
 	// Everything after the file is the program's, even if it looks like a flag.
 	cmd.Flags().SetInterspersed(false)
 	return cmd, nil

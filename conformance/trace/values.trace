@@ -1,0 +1,12 @@
+values.caja:7     item = Item { name: "a \"b\"", price: 1 }
+values.caja:8     item.price = 3  # (item.price * 2) + 1
+values.caja:9     copy = Item { name: "a \"b\"", price: 3 }  # item
+values.caja:10    items = [Item { name: "a \"b\"", price: 3 }, Item { name: "a \"b\"", price: 3 }]  # [item, copy]
+values.caja:11    i = 1
+values.caja:12    items[1].price = -1  # -i
+values.caja:13    prices = {"x": 1}
+values.caja:14    prices["y"] = 4  # (i + 1) * 2
+values.caja:15    array.len([Item { name: "a \"b\"", price: 3 }, Item { name: "a \"b\"", price: -1 }]) gives 2
+values.caja:15    count = 2  # array.len(items)
+values.caja:16    count = 3  # count + 1
+values.caja:17    log.info("done", [3, 3])

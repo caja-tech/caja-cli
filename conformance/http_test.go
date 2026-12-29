@@ -480,6 +480,37 @@ func TestServerProblems(t *testing.T) {
 	}
 }
 
+// TestTraceOfWaiting traces a built-in that gives its result later, and a
+// request.
+func TestTraceOfWaiting(t *testing.T) {
+	t.Setenv(ilruntime.PathVariable, runtimetest.Build(t))
+	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("hi"))
+	}))
+	defer service.Close()
+	path := compile(t, t.TempDir(), `import "http"
+import "log"
+let client = http.newClient("`+service.URL+`", {})
+let response = client.get("/a")
+log.info("body", response?.body)
+`)
+	var stdout, stderr bytes.Buffer
+	err := ilruntime.Run(path, ilruntime.Options{
+		Stdout: &stdout, Stderr: &stderr, Trace: ilruntime.Trace{Format: "text"},
+	})
+	if err != nil || stdout.String() != "[INFO] body hi\n" {
+		t.Fatalf("got %q, %v, %s", &stdout, err, &stderr)
+	}
+	last := -1
+	for _, want := range []string{`http.send(client, "GET", "/a"`, "http.send(...) gives Response {", "response = Response {", `log.info("body", "hi")`} {
+		at := strings.Index(stderr.String(), want)
+		if at <= last {
+			t.Errorf("%q is missing or too early in\n%s", want, &stderr)
+		}
+		last = at
+	}
+}
+
 // makeCertificate returns a certificate for 127.0.0.1, and the file of the
 // authority that signed it. The one that httptest has is both at once, which
 // the runtime rejects.

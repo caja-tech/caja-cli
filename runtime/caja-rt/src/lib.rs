@@ -15,6 +15,7 @@ pub mod program;
 mod scheduler;
 pub mod syntax;
 pub mod time;
+pub mod trace;
 pub mod trap;
 pub mod value;
 pub mod verify;
