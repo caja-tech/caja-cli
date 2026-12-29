@@ -2423,6 +2423,9 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 				return transpileBuiltinProperty(modSym.Name(), e.Property.Value, ctx)
 			} else if modSym.FilePath != "" {
 				name := sanitizeIdentifier(modSym.FilePath) + "_" + e.Property.Value
+				if member, _ := a.GetSymbol(e); isActive(member) {
+					name += ".Get()"
+				}
 				return name, nil
 			}
 		}

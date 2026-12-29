@@ -835,3 +835,17 @@ if (x > 1) {
 }
 `, "[INFO] small 1\n")
 }
+
+// BUG-25.
+func TestActiveVariableOfAModuleReadByAlias(t *testing.T) {
+	expectOutputOfFiles(t, map[string]string{
+		"lib.caja": "let active count = 1\nlet active list = [1, 2]\n",
+	}, `import "log"
+import "./lib"
+let copied = lib.count
+log.info("sum", lib.count + copied)
+log.info("item", lib.list[1])
+log.info("text", "${lib.count}")
+log.info("list", lib.list)
+`, "[INFO] sum 2\n[INFO] item 2\n[INFO] text 1\n[INFO] list [1, 2]\n")
+}
