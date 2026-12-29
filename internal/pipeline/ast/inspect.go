@@ -362,6 +362,26 @@ func mapValues(fields map[string]Expression) []Expression {
 	return out
 }
 
+// FieldNames returns the names of the literal's fields in the order they were
+// written. Fields itself is a map, and ranging over it gives another order
+// every time.
+func (sl *StructLiteral) FieldNames() []string {
+	names := make([]string, 0, len(sl.Fields))
+	for name := range sl.Fields {
+		names = append(names, name)
+	}
+	sort.Slice(names, func(i, j int) bool {
+		return earlier(StartToken(sl.Fields[names[i]]), StartToken(sl.Fields[names[j]]))
+	})
+	return names
+}
+
+// Keys returns the literal's keys in the order they were written, for the same
+// reason as StructLiteral.FieldNames.
+func (ml *MapLiteral) Keys() []Expression {
+	return sortedBySource(mapKeys(ml.Pairs))
+}
+
 func sortedBySource[T Node](nodes []T) []T {
 	sort.Slice(nodes, func(i, j int) bool {
 		return earlier(StartToken(nodes[i]), StartToken(nodes[j]))

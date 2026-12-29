@@ -7,7 +7,9 @@ import (
 	"caja-cli/internal/pipeline/ast"
 	"caja-cli/internal/pipeline/environment"
 
+	"cmp"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -34,7 +36,11 @@ type transpileContext struct {
 	// []` from a function declared to return [Transition]) resolves against
 	// the function's actual declared type instead of its own "any" default.
 	currentFunctionReturnType string
-	hasTailCall               bool
+	// currentFunction is the symbol of the function being transpiled, nil at
+	// the top level. A returned value and the arguments of a tail call are
+	// checked against its types.
+	currentFunction *symbol.FunctionSymbol
+	hasTailCall     bool
 	usedModules           map[string]bool
 	CurrentModulePath     string
 	// CurrentSourceFile is the .caja file the statement currently being
@@ -45,7 +51,9 @@ type transpileContext struct {
 	CurrentSourceFile string
 	packageLevelCode  *bytes.Buffer
 	inFunction        bool
-	usesAsync         bool
+	// genericContext is what is known about the generic functions around the
+	// code, for generics.go.
+	genericContext
 
 	// currentFunctionBody is the *ast.BlockStatement of the OUTERMOST
 	// enclosing caja function currently being transpiled — never a nested
@@ -83,6 +91,13 @@ type transpileContext struct {
 	// definition already got. Every "is this defined outside the top-level
 	// script" check must compare against this field instead.
 	topLevelFileName string
+
+	// taskReads holds the variables that an async expression reads, by the
+	// name of the copy the task uses instead. Functions inside of the
+	// expression have a context of their own, so they use the variable.
+	taskReads map[*ast.Identifier]string
+	// usedTaskReads holds the ones of taskReads that ended up in the code.
+	usedTaskReads map[*ast.Identifier]bool
 }
 
 // enableValueFormatting marks the shared caja_format_value runtime helper (and
@@ -283,6 +298,16 @@ func ensureUnshared(expr ast.Expression, ctx *transpileContext, buf *bytes.Buffe
 		}
 		exportedName := strings.ToUpper(e.Property.Value[:1]) + e.Property.Value[1:]
 		fieldExpr := fmt.Sprintf("%s.%s", parent, exportedName)
+		if objSym, _ := a.GetSymbol(e.Object); hasNestedNullable(objSym, e.Property.Value, ctx) {
+			// A copy of the object has the same pointer here, so the pointer
+			// must be replaced as well.
+			value := fmt.Sprintf("(*%s)", fieldExpr)
+			if isSharableSymbol(withoutNil(fieldType(objSym, e.Property.Value))) {
+				ctx.usedModules["cow_shared"] = true
+				buf.WriteString(fmt.Sprintf("if %s.cajaShared {\n%s = cajaNest(%s.cajaClone())\n}\n", value, fieldExpr, value))
+			}
+			return value, nil
+		}
 		if sym, ok := a.GetSymbol(e); ok && isSharableSymbol(sym) {
 			ctx.usedModules["cow_shared"] = true
 			buf.WriteString(fmt.Sprintf("if %s.cajaShared {\n%s = %s.cajaClone()\n}\n", fieldExpr, fieldExpr, fieldExpr))
@@ -299,7 +324,7 @@ func ensureUnshared(expr ast.Expression, ctx *transpileContext, buf *bytes.Buffe
 		}
 		leftSym, _ := a.GetSymbol(e.Left)
 		var elemExpr string
-		if _, isArr := leftSym.(*symbol.ArraySymbol); isArr {
+		if _, isArr := symbol.WithoutActive(leftSym).(*symbol.ArraySymbol); isArr {
 			elemExpr = fmt.Sprintf("%s.Data[int(%s)]", parent, index)
 		} else {
 			if indexSym, _ := a.GetSymbol(e.Index); isStructKeySymbol(indexSym) {
@@ -323,13 +348,116 @@ func ensureUnshared(expr ast.Expression, ctx *transpileContext, buf *bytes.Buffe
 			return "", err
 		}
 		if _, ok := expr.(*ast.Identifier); ok {
-			if sym, ok := a.GetSymbol(expr); ok && isSharableSymbol(sym) {
+			sym, ok := a.GetSymbol(expr)
+			if isActive(sym) {
+				name = activeValue // see writeInto
+			}
+			if ok && isSharableSymbol(sym) {
 				ctx.usedModules["cow_shared"] = true
 				buf.WriteString(fmt.Sprintf("if %s.cajaShared {\n%s = %s.cajaClone()\n}\n", name, name, name))
 			}
 		}
 		return name, nil
 	}
+}
+
+// activeValue is the Go variable that holds the contents of an active variable
+// while part of them is written.
+const activeValue = "_active"
+
+// activeRoot returns the active variable that a path starts at, or nil.
+func activeRoot(path ast.Expression, a *analyzer.Analyzer) *ast.Identifier {
+	switch e := path.(type) {
+	case *ast.PropertyExpression:
+		return activeRoot(e.Object, a)
+	case *ast.IndexExpression:
+		return activeRoot(e.Left, a)
+	case *ast.Identifier:
+		if sym, _ := a.GetSymbol(e); isActive(sym) {
+			return e
+		}
+	}
+	return nil
+}
+
+// writeInto returns the statements that store val in one part of container,
+// which place spells given the Go expression for the container.
+func writeInto(container ast.Expression, safe []ast.Expression, val string, ctx *transpileContext, place func(container string) (string, error)) (string, error) {
+	var buf bytes.Buffer
+	left, err := ensureUnshared(container, ctx, &buf)
+	if err != nil {
+		return "", err
+	}
+	target, err := place(left)
+	if err != nil {
+		return "", err
+	}
+
+	root := activeRoot(container, ctx.analyzer)
+	if root == nil {
+		buf.WriteString(fmt.Sprintf("%s = %s", target, val))
+		return guardSafeWrite(safe, buf.String(), ctx)
+	}
+
+	// Set is what updates everything that reacts to the variable. The value
+	// comes first because computing it may write to the same variable.
+	cell := resolveIdentifierGoName(root, ctx)
+	value := val
+	var before string
+	if val != "nil" {
+		value = "_value"
+		before = fmt.Sprintf("_value := %s\n", val)
+	}
+	buf.WriteString(fmt.Sprintf("%s = %s\n%s.Set(%s)", target, value, cell, activeValue))
+	code, err := guardSafeWrite(safe, buf.String(), ctx)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("{\n%s%s := %s.Get()\n%s\n}", before, activeValue, cell, code), nil
+}
+
+func isActive(sym symbol.Symbol) bool {
+	_, ok := sym.(*symbol.ActiveSymbol)
+	return ok
+}
+
+// guardSafeWrite makes the statement code, which writes to a path, run only if
+// everything before a `?.` in that path has a value. objects are the parts of
+// the path that must not be nil, outermost first (see safeObjects).
+func guardSafeWrite(objects []ast.Expression, code string, ctx *transpileContext) (string, error) {
+	if len(objects) == 0 {
+		return code, nil
+	}
+	checks := make([]string, len(objects))
+	for i, object := range objects {
+		// The checks before this one make the plain path safe to read, and
+		// reading it needs no unsharing.
+		path, err := ensureUnshared(object, ctx, &bytes.Buffer{})
+		if err != nil {
+			return "", err
+		}
+		if pointer, isNested := strings.CutPrefix(path, "(*"); isNested {
+			path = fmt.Sprintf("cajaFlatten(%s)", strings.TrimSuffix(pointer, ")"))
+		}
+		checks[i] = path + " != nil"
+	}
+	return fmt.Sprintf("if %s {\n%s\n}", strings.Join(checks, " && "), code), nil
+}
+
+// safeObjects returns the objects read with `?.` in a path, outermost first:
+// a and a?.b for `a?.b?.c`.
+func safeObjects(path ast.Expression) []ast.Expression {
+	switch e := path.(type) {
+	case *ast.PropertyExpression:
+		objects := safeObjects(e.Object)
+		if e.Safe {
+			objects = append(objects, e.Object)
+		}
+		return objects
+	case *ast.IndexExpression:
+		return safeObjects(e.Left)
+	}
+	return nil
 }
 
 // isSharableSymbol unwraps a NullableSymbol (mirroring the exact unwrapping
@@ -349,9 +477,14 @@ func isSharableSymbol(sym symbol.Symbol) bool {
 	if nullableSym, ok := sym.(*symbol.NullableSymbol); ok {
 		return isSharableSymbol(nullableSym.Underlying)
 	}
-	switch sym.(type) {
+	if isActive(sym) {
+		return isSharableSymbol(symbol.WithoutActive(sym))
+	}
+	switch s := sym.(type) {
 	case *symbol.StructInstanceSymbol, *symbol.StructDefSymbol, *symbol.ArraySymbol, *symbol.MapSymbol:
 		return true
+	case *symbol.ConstraintSymbol:
+		return isSharableSymbol(s.BaseType)
 	}
 	return false
 }
@@ -631,7 +764,8 @@ func identifierReadAfterWalk(node ast.Node, name string, afterLine, afterCol int
 // iteration's in-place mutation corrupt what the next iteration reads.
 func maybeShareValue(sourceExpr ast.Expression, code string, ctx *transpileContext) string {
 	sym, _ := ctx.analyzer.GetSymbol(sourceExpr)
-	if !isSharableSymbol(sym) || isOwned(sourceExpr) {
+	_, isGeneric := withoutNil(sym).(*symbol.GenericSymbol)
+	if !isGeneric && !isSharableSymbol(sym) || isOwned(sourceExpr) {
 		return code
 	}
 
@@ -647,6 +781,13 @@ func maybeShareValue(sourceExpr ast.Expression, code string, ctx *transpileConte
 	}
 
 	ctx.usedModules["cow_shared"] = true
+	if isGeneric && isNullableGeneric(sym) {
+		return fmt.Sprintf("cajaShareNullable(%s)", code)
+	}
+	if isGeneric {
+		// Whether it can be shared is only known for the type it stands for.
+		return fmt.Sprintf("cajaShareGeneric(%s)", code)
+	}
 	return fmt.Sprintf("cajaShare(%s)", code)
 }
 
@@ -669,14 +810,31 @@ func isNothingReturnType(sym symbol.Symbol) bool {
 	return ok && structDef.Name == "Nothing"
 }
 
+// isNothingCall tells whether n is a call that gives no value, which Go only
+// accepts as a statement.
+func isNothingCall(n ast.Expression, ctx *transpileContext) bool {
+	switch n.(type) {
+	case *ast.CallExpression, *ast.SafePipeExpression:
+	default:
+		return false
+	}
+	sym, ok := ctx.analyzer.GetSymbol(n)
+	return ok && isNothingReturnType(sym)
+}
+
 // ctx.mapSymbolToGoType converts a semantic symbol to a static Go type string.
 func (ctx *transpileContext) mapSymbolToGoType(sym symbol.Symbol) string {
 	if sym == nil {
 		return "any"
 	}
+	if structDef, ok := sym.(*symbol.StructDefSymbol); ok && structDef.Name == "Nothing" {
+		// As a part of another type, such as the array a stream gives. A
+		// function that returns it has no result in Go.
+		return "any"
+	}
 
 	if constraint, ok := sym.(*symbol.ConstraintSymbol); ok {
-		return "*" + constraint.Name
+		return "*" + goName(constraint.Name)
 	}
 
 	// Interface checks must happen BEFORE sym.Type() because some symbols
@@ -827,7 +985,7 @@ func (ctx *transpileContext) mapSymbolToGoType(sym symbol.Symbol) string {
 	switch sym.Type() {
 	case environment.ANY_OBJ:
 		if genSym, ok := sym.(*symbol.GenericSymbol); ok {
-			return genSym.Name
+			return goName(genSym.Name)
 		}
 		return "any"
 	case environment.NUMBER_OBJ:
@@ -857,6 +1015,7 @@ func Transpile(program *ast.Program, a *analyzer.Analyzer, opts TranspileOptions
 	streamPipeCounter = 0
 
 	var bodyBuf bytes.Buffer
+	var declarations topLevelDeclarations
 	var pkgLevelBuf bytes.Buffer
 
 	topSourceFile := ""
@@ -870,11 +1029,12 @@ func Transpile(program *ast.Program, a *analyzer.Analyzer, opts TranspileOptions
 		packageLevelCode:  &pkgLevelBuf,
 		CurrentSourceFile: topSourceFile,
 		topLevelFileName:  topSourceFile,
+		genericContext:    newGenericContext(),
 	}
 
 	// Prepend imported custom modules in topological order
 	if a.GlobalEnv() != nil {
-		orderedModules := getOrderedModules(program, a.GlobalEnv().ModuleASTs)
+		orderedModules := getOrderedModules(program, a)
 		for _, modPath := range orderedModules {
 			modAST := a.GlobalEnv().ModuleASTs[modPath]
 			modAnalyzer := a.GlobalEnv().ModuleAnalyzers[modPath].(*analyzer.Analyzer)
@@ -900,7 +1060,7 @@ func Transpile(program *ast.Program, a *analyzer.Analyzer, opts TranspileOptions
 
 				bodyBuf.WriteString(lineDirective(ctx.CurrentSourceFile, statementLine(stmt)))
 				bodyBuf.WriteString("\t")
-				bodyBuf.WriteString(code)
+				bodyBuf.WriteString(declarations.add(stmt, code, ctx))
 				bodyBuf.WriteString("\n")
 
 				if letStmt, ok := stmt.(*ast.LetStatement); ok {
@@ -934,7 +1094,9 @@ func Transpile(program *ast.Program, a *analyzer.Analyzer, opts TranspileOptions
 
 		if opts.PrintResult && i == len(program.Statements)-1 {
 			if exprStmt, ok := stmt.(*ast.ExpressionStatement); ok {
-				if sym, ok := a.GetSymbol(exprStmt.Expression); ok && !isNothingReturnType(sym) {
+				// An if is a statement in Go, so it has no value to print.
+				_, isIf := exprStmt.Expression.(*ast.IfExpression)
+				if sym, ok := a.GetSymbol(exprStmt.Expression); ok && !isIf && !isNothingReturnType(sym) {
 					ctx.usedModules["print_result"] = true
 					enableValueFormatting(ctx)
 					bodyBuf.WriteString(lineDirective(ctx.CurrentSourceFile, statementLine(stmt)))
@@ -967,18 +1129,18 @@ func Transpile(program *ast.Program, a *analyzer.Analyzer, opts TranspileOptions
 
 		bodyBuf.WriteString(lineDirective(ctx.CurrentSourceFile, statementLine(stmt)))
 		bodyBuf.WriteString("\t")
-		bodyBuf.WriteString(code)
+		bodyBuf.WriteString(declarations.add(stmt, code, ctx))
 		bodyBuf.WriteString("\n")
 
 		// Add dummy usage for variables to prevent "declared but not used" errors
 		if letStmt, ok := stmt.(*ast.LetStatement); ok {
-			bodyBuf.WriteString(fmt.Sprintf("\t_ = %s\n", letStmt.Name.Value))
+			bodyBuf.WriteString(fmt.Sprintf("\t_ = %s\n", goName(letStmt.Name.Value)))
 		} else if constStmt, ok := stmt.(*ast.ConstStatement); ok {
-			bodyBuf.WriteString(fmt.Sprintf("\t_ = %s\n", constStmt.Name.Value))
+			bodyBuf.WriteString(fmt.Sprintf("\t_ = %s\n", goName(constStmt.Name.Value)))
 		}
 	}
 
-	bodyCode := bodyBuf.String()
+	bodyCode := declarations.place(bodyBuf.String(), &pkgLevelBuf)
 
 	var finalBuf bytes.Buffer
 	finalBuf.WriteString("package main\n\n")
@@ -992,7 +1154,8 @@ func Transpile(program *ast.Program, a *analyzer.Analyzer, opts TranspileOptions
 	finalBuf.WriteString("import \"os\"\n")
 	finalBuf.WriteString("import \"runtime\"\n")
 	finalBuf.WriteString("import \"strings\"\n")
-	if ctx.usedModules["reflect"] {
+	if ctx.usedModules["reflect"] || ctx.usedModules["http"] && ctx.usedModules["json"] {
+		// The JSON helpers of the http module need it.
 		finalBuf.WriteString("import \"reflect\"\n")
 	}
 	if ctx.usedModules["sort"] {
@@ -1030,14 +1193,15 @@ func Transpile(program *ast.Program, a *analyzer.Analyzer, opts TranspileOptions
 	if strings.Contains(bodyCode, "sync.") || ctx.usedModules["sync"] {
 		finalBuf.WriteString("import \"sync\"\n")
 	}
-	if ctx.usedModules["fnv"] {
-		finalBuf.WriteString("import \"hash/fnv\"\n")
+	if ctx.usedModules["unsafe"] {
+		finalBuf.WriteString("import \"unsafe\"\n")
 	}
 	if ctx.usedModules["doc_write"] {
 		finalBuf.WriteString("import \"path/filepath\"\n")
 	}
 
-	if strings.Contains(bodyCode, "time.") || ctx.usedModules["time"] || ctx.usedModules["http"] {
+	importsTime := strings.Contains(bodyCode, "time.") || ctx.usedModules["time"] || ctx.usedModules["http"]
+	if importsTime {
 		finalBuf.WriteString("import \"time\"\n")
 	}
 
@@ -1079,7 +1243,7 @@ func Transpile(program *ast.Program, a *analyzer.Analyzer, opts TranspileOptions
 	// once (e.g. once inside a WaitGroup-style join barrier, then again
 	// individually) — receiving from a closed channel never blocks and can be
 	// done any number of times.
-	if ctx.usesAsync {
+	if ctx.usedModules["async_task"] {
 		finalBuf.WriteString(`
 type asyncTask struct {
 	done chan struct{}
@@ -1088,10 +1252,20 @@ type asyncTask struct {
 `)
 	}
 
+	if importsTime {
+		finalBuf.WriteString(`
+// cajaDateZone is the zone of every Date and of no Instant, which is how they
+// are told apart: both are a time.Time.
+var cajaDateZone = time.FixedZone("UTC", 0)
+`)
+	}
 	if ctx.usedModules["parse_date"] {
 		finalBuf.WriteString(`
 func parseDate(s string) time.Time {
-	t, _ := time.Parse("2006-01-02", s)
+	t, err := time.ParseInLocation("2006-01-02", s, cajaDateZone)
+	if err != nil {
+		panic(fmt.Sprintf("invalid date '%s': write it like 2026-12-28", s))
+	}
 	return t
 }
 `)
@@ -1113,7 +1287,7 @@ func parseDateCall(arg string, ctx *transpileContext) string {
 
 // comparableGoTypes are the Go types produced by mapSymbolToGoType that are
 // already valid map/sync.Map keys on their own. Anything else (slices, maps,
-// struct pointers) is hashed into a uint64 via caja_memo_hash instead.
+// struct pointers) is written into a string via caja_memo_key instead.
 var comparableGoTypes = map[string]bool{
 	"float64":   true,
 	"string":    true,
@@ -1123,7 +1297,8 @@ var comparableGoTypes = map[string]bool{
 
 // transpileMemoBinding emits a memoized function bound via `let`/`const` as
 // two predeclared local closures: `name` is the caching wrapper (checks and
-// populates a package-level sync.Map keyed on the arguments), and
+// populates a sync.Map keyed on the arguments and on what it captured that
+// can change), and
 // `name_impl` holds the original function body. Both are predeclared before
 // either is assigned so they can safely reference each other and anything
 // else in scope — needed for recursive memoized functions (e.g. Fibonacci)
@@ -1144,8 +1319,8 @@ func transpileMemoBinding(name string, fnLit *ast.FunctionLiteral, ctx *transpil
 				pt = t
 			}
 		}
-		params = append(params, fmt.Sprintf("%s %s", param.Name, pt))
-		paramNames = append(paramNames, param.Name)
+		params = append(params, fmt.Sprintf("%s %s", goName(param.Name), pt))
+		paramNames = append(paramNames, goName(param.Name))
 		paramGoTypes = append(paramGoTypes, pt)
 	}
 
@@ -1158,31 +1333,26 @@ func transpileMemoBinding(name string, fnLit *ast.FunctionLiteral, ctx *transpil
 		analyzer:                  a,
 		currentFunctionParams:     paramNames,
 		currentFunctionReturnType: retType,
+		currentFunction:           fnSym,
 		usedModules:               ctx.usedModules,
 		CurrentModulePath:         ctx.CurrentModulePath,
 		CurrentSourceFile:         ctx.CurrentSourceFile,
 		packageLevelCode:          ctx.packageLevelCode,
+		genericContext:            ctx.genericContext,
 		topLevelFileName:          ctx.topLevelFileName,
 		inFunction:                true,
 	}
-	if fnSym != nil {
-		fnCtx.currentFuncName = fnSym.Name
-	}
+	// currentFuncName stays empty: a tail call that jumps back to the start would
+	// leave the results of the calls it replaces out of the cache.
 	if ctx.currentFunctionBody != nil {
 		fnCtx.currentFunctionBody = ctx.currentFunctionBody
 	} else {
 		fnCtx.currentFunctionBody = fnLit.Body
 	}
-	if fnCtx.currentFuncName != "" {
-		fnCtx.inLoop = functionBodyHasSelfTailCall(fnLit.Body, fnCtx.currentFuncName)
-	}
 
 	body, err := transpileStatement(fnLit.Body, fnCtx)
 	if err != nil {
 		return "", err
-	}
-	if fnCtx.hasTailCall {
-		body = fmt.Sprintf("{\nfor %s\n}", body)
 	}
 
 	wrapperName := prefixIdentifier(ctx, name)
@@ -1194,48 +1364,61 @@ func transpileMemoBinding(name string, fnLit *ast.FunctionLiteral, ctx *transpil
 		sig += " " + retType
 	}
 
-	keyParts := make([]string, len(paramNames))
-	keyFieldTypes := make([]string, len(paramNames))
-	for i, pn := range paramNames {
-		if comparableGoTypes[paramGoTypes[i]] {
-			keyParts[i] = pn
-			keyFieldTypes[i] = paramGoTypes[i]
-		} else {
-			keyParts[i] = fmt.Sprintf("caja_memo_hash(%s)", pn)
-			keyFieldTypes[i] = "uint64"
-			ctx.usedModules["fnv"] = true
-			ctx.usedModules["json"] = true
-		}
+	keyParts, keyTypes := paramNames, paramGoTypes
+	captured, err := changingCaptures(name, fnLit, ctx)
+	if err != nil {
+		return "", err
 	}
+	for _, capture := range captured {
+		keyParts = append(keyParts, capture.code)
+		keyTypes = append(keyTypes, capture.goType)
+	}
+	byContent := slices.ContainsFunc(keyTypes, func(goType string) bool { return !comparableGoTypes[goType] })
 
 	var keyExpr string
-	switch len(keyParts) {
-	case 0:
+	switch {
+	case byContent:
+		keyExpr = fmt.Sprintf("caja_memo_key(%s)", strings.Join(keyParts, ", "))
+		ctx.usedModules["memo_key"] = true
+		enableInspection(ctx)
+		ctx.usedModules["sort"] = true
+	case len(keyParts) == 0:
 		keyExpr = "struct{}{}"
-	case 1:
+	case len(keyParts) == 1:
 		keyExpr = keyParts[0]
 	default:
 		var fields []string
 		for i := range keyParts {
-			fields = append(fields, fmt.Sprintf("F%d %s", i, keyFieldTypes[i]))
+			fields = append(fields, fmt.Sprintf("F%d %s", i, keyTypes[i]))
 		}
 		keyExpr = fmt.Sprintf("struct{ %s }{ %s }", strings.Join(fields, "; "), strings.Join(keyParts, ", "))
 	}
 
-	if ctx.packageLevelCode != nil {
-		ctx.packageLevelCode.WriteString(fmt.Sprintf("var %s sync.Map\n", cacheVar))
-	}
 	ctx.usedModules["sync"] = true
 
 	var out bytes.Buffer
+	if ctx.inFunction {
+		// Each call of the enclosing function makes a new closure, whose
+		// results may depend on what that call captured, so the closure gets
+		// a cache of its own.
+		out.WriteString(fmt.Sprintf("var %s sync.Map\n", cacheVar))
+	} else {
+		ctx.packageLevelCode.WriteString(fmt.Sprintf("var %s sync.Map\n", cacheVar))
+	}
 	out.WriteString(fmt.Sprintf("var %s %s\n", wrapperName, sig))
 	out.WriteString(fmt.Sprintf("var %s %s\n", implName, sig))
 	out.WriteString(fmt.Sprintf("%s = %s {\n", wrapperName, sig))
-	out.WriteString(fmt.Sprintf("key := %s\n", keyExpr))
-	out.WriteString(fmt.Sprintf("if v, ok := %s.Load(key); ok {\n", cacheVar))
-	out.WriteString(fmt.Sprintf("return v.(%s)\n", retType))
+	entry, stored := "v", "_result"
+	if byContent {
+		out.WriteString(fmt.Sprintf("_key, _keep := %s\n", keyExpr))
+		entry, stored = "v.(cajaMemoEntry).result", "cajaMemoEntry{_result, _keep}"
+	} else {
+		out.WriteString(fmt.Sprintf("_key := %s\n", keyExpr))
+	}
+	out.WriteString(fmt.Sprintf("if v, ok := %s.Load(_key); ok {\n", cacheVar))
+	out.WriteString(fmt.Sprintf("_cached, _ := %s.(%s) // nil has no type to assert\nreturn _cached\n", entry, retType))
 	out.WriteString("}\n")
-	out.WriteString(fmt.Sprintf("result := %s(%s)\n", implName, strings.Join(paramNames, ", ")))
+	out.WriteString(fmt.Sprintf("_result := %s(%s)\n", implName, strings.Join(paramNames, ", ")))
 	if fnSym != nil && isSharableSymbol(fnSym.ReturnType()) {
 		// The cache is a long-lived second owner of whatever gets stored
 		// here, regardless of whether the impl's own return statement saw
@@ -1248,10 +1431,10 @@ func transpileMemoBinding(name string, fnLit *ast.FunctionLiteral, ctx *transpil
 		// stays set across every future cache hit that hands out this
 		// same pointer (see the `return v.(...)` cache-hit path above).
 		ctx.usedModules["cow_shared"] = true
-		out.WriteString("result = cajaShare(result)\n")
+		out.WriteString("_result = cajaShare(_result)\n")
 	}
-	out.WriteString(fmt.Sprintf("%s.Store(key, result)\n", cacheVar))
-	out.WriteString("return result\n")
+	out.WriteString(fmt.Sprintf("%s.Store(_key, %s)\n", cacheVar, stored))
+	out.WriteString("return _result\n")
 	out.WriteString("}\n")
 	out.WriteString(fmt.Sprintf("%s = %s %s", implName, sig, body))
 
@@ -1267,6 +1450,9 @@ func transpileStatement(stmt ast.Statement, ctx *transpileContext) (string, erro
 		}
 
 		sym, ok := a.GetSymbol(s)
+		if function := genericFunction(sym); function != nil {
+			return bindGenericFunction(s.Name, s.Value, function, ctx)
+		}
 		varType := ""
 		if ok {
 			varType = ctx.mapSymbolToGoType(sym)
@@ -1289,26 +1475,17 @@ func transpileStatement(stmt ast.Statement, ctx *transpileContext) (string, erro
 			// against the *underlying* type (not varType, which is the
 			// wrapped *cajaActive[T]) and wrapped in newCajaActive.
 			underlyingType := ctx.mapSymbolToGoType(activeSym.Underlying)
-			val, err := transpileExpression(s.Value, ctx, underlyingType)
-			if err != nil {
+			val, err := transpileValue(s.Value, ctx, underlyingType, activeSym.Underlying)
+			if err != nil || val == "" {
 				return "", err
 			}
-			if val == "" {
-				return "", nil
-			}
-			val = maybeShareValue(s.Value, val, ctx)
 			return fmt.Sprintf("var %s %s = newCajaActive(%s)", prefixIdentifier(ctx, s.Name.Value), varType, val), nil
 		}
 
-		val, err := transpileExpression(s.Value, ctx, varType, sym)
-		if err != nil {
+		val, err := transpileValue(s.Value, ctx, varType, sym)
+		if err != nil || val == "" {
 			return "", err
 		}
-
-		if val == "" {
-			return "", nil
-		}
-		val = maybeShareValue(s.Value, val, ctx)
 
 		if decl, ok := selfReferencingFunctionDecl(prefixIdentifier(ctx, s.Name.Value), s.Name.Value, s.Value, varType, val); ok {
 			return decl, nil
@@ -1325,20 +1502,18 @@ func transpileStatement(stmt ast.Statement, ctx *transpileContext) (string, erro
 		}
 
 		sym, ok := a.GetSymbol(s)
+		if function := genericFunction(sym); function != nil {
+			return bindGenericFunction(s.Name, s.Value, function, ctx)
+		}
 		varType := ""
 		if ok {
 			varType = ctx.mapSymbolToGoType(sym)
 		}
 
-		val, err := transpileExpression(s.Value, ctx, varType, sym)
-		if err != nil {
+		val, err := transpileValue(s.Value, ctx, varType, sym)
+		if err != nil || val == "" {
 			return "", err
 		}
-
-		if val == "" {
-			return "", nil
-		}
-		val = maybeShareValue(s.Value, val, ctx)
 
 		// See the matching LetStatement case above: a self-referential
 		// function literal can't use Go's ":=" short form either, for the
@@ -1357,11 +1532,10 @@ func transpileStatement(stmt ast.Statement, ctx *transpileContext) (string, erro
 				ctx.hasTailCall = true
 				var buf bytes.Buffer
 				for i, arg := range callNode.Arguments {
-					argStr, err := transpileExpression(arg, ctx, "")
+					argStr, err := transpileValue(arg, ctx, "", parameterType(ctx.currentFunction, i))
 					if err != nil {
 						return "", err
 					}
-					argStr = maybeShareValue(arg, argStr, ctx)
 					buf.WriteString(fmt.Sprintf("_tco%d := %s\n", i, argStr))
 				}
 				for i, param := range ctx.currentFunctionParams {
@@ -1382,12 +1556,13 @@ func transpileStatement(stmt ast.Statement, ctx *transpileContext) (string, erro
 			s = &ast.ReturnStatement{Token: s.Token}
 		}
 
-		val, err := transpileExpression(s.ReturnValue, ctx, ctx.currentFunctionReturnType)
+		var returnType symbol.Symbol
+		if ctx.currentFunction != nil {
+			returnType = ctx.currentFunction.ReturnType()
+		}
+		val, err := transpileValue(s.ReturnValue, ctx, ctx.currentFunctionReturnType, returnType)
 		if err != nil {
 			return "", err
-		}
-		if val != "" {
-			val = maybeShareValue(s.ReturnValue, val, ctx)
 		}
 		// A void Go function (top level, or a "-> Nothing" Caja function —
 		// see isNothingReturnType) can't take a return value even when the
@@ -1408,10 +1583,8 @@ func transpileStatement(stmt ast.Statement, ctx *transpileContext) (string, erro
 				// forEachIndexed/_forEachIndexed wrapper pair, which is
 				// exactly this shape. Only skip the "_ = " wrap for that
 				// specific case; every other discarded value still needs it.
-				if callExpr, isCall := s.ReturnValue.(*ast.CallExpression); isCall {
-					if retSym, ok := a.GetSymbol(callExpr); ok && isNothingReturnType(retSym) {
-						return fmt.Sprintf("%s\n\treturn", val), nil
-					}
+				if isNothingCall(s.ReturnValue, ctx) {
+					return fmt.Sprintf("%s\n\treturn", val), nil
 				}
 				return fmt.Sprintf("_ = %s\n\treturn", val), nil
 			}
@@ -1419,16 +1592,21 @@ func transpileStatement(stmt ast.Statement, ctx *transpileContext) (string, erro
 		}
 		return fmt.Sprintf("return %s", val), nil
 	case *ast.AssignStatement:
-		val, err := transpileExpression(s.Value, ctx, "")
+		targetSym, _ := a.GetSymbol(s.Name)
+		if genericFunction(targetSym) != nil {
+			return "", fmt.Errorf("line %d: '%s' is a generic function, so it can't be replaced by another", s.Token.Line, s.Name.Value)
+		}
+		activeSym, isActive := targetSym.(*symbol.ActiveSymbol)
+		if isActive {
+			targetSym = activeSym.Underlying
+		}
+		val, err := transpileValue(s.Value, ctx, "", targetSym)
 		if err != nil {
 			return "", err
 		}
-		val = maybeShareValue(s.Value, val, ctx)
 		targetName := resolveIdentifierGoName(s.Name, ctx)
-		if targetSym, ok := a.GetSymbol(s.Name); ok {
-			if _, isActive := targetSym.(*symbol.ActiveSymbol); isActive {
-				return fmt.Sprintf("%s.Set(%s)", targetName, val), nil
-			}
+		if isActive {
+			return fmt.Sprintf("%s.Set(%s)", targetName, val), nil
 		}
 		return fmt.Sprintf("%s = %s", targetName, val), nil
 	case *ast.ExpressionStatement:
@@ -1440,53 +1618,45 @@ func transpileStatement(stmt ast.Statement, ctx *transpileContext) (string, erro
 	case *ast.AwaitStatement:
 		return transpileAwaitStatement(s, ctx)
 	case *ast.IndexAssignmentStatement:
-		val, err := transpileExpression(s.Value, ctx, "")
+		container, _ := a.GetSymbol(s.Left)
+		val, err := transpileValue(s.Value, ctx, "", itemType(container))
 		if err != nil {
 			return "", err
 		}
-		val = maybeShareValue(s.Value, val, ctx)
 
-		var buf bytes.Buffer
-		left, err := ensureUnshared(s.Left, ctx, &buf)
-		if err != nil {
-			return "", err
-		}
-		index, err := transpileExpression(s.Index, ctx, "")
-		if err != nil {
-			return "", err
-		}
-		leftSym, _ := a.GetSymbol(s.Left)
-		if _, isArr := leftSym.(*symbol.ArraySymbol); isArr {
-			buf.WriteString(fmt.Sprintf("%s.Data[int(%s)] = %s", left, index, val))
-			return buf.String(), nil
-		}
-
-		if indexSym, _ := a.GetSymbol(s.Index); isStructKeySymbol(indexSym) {
-			index += ".Key()"
-		}
-
-		buf.WriteString(fmt.Sprintf("%s.Data[%s] = %s", left, index, val))
-		return buf.String(), nil
+		return writeInto(s.Left, safeObjects(s.Left), val, ctx, func(left string) (string, error) {
+			index, err := transpileExpression(s.Index, ctx, "")
+			if err != nil {
+				return "", err
+			}
+			if _, isArr := symbol.WithoutActive(container).(*symbol.ArraySymbol); isArr {
+				return fmt.Sprintf("%s.Data[int(%s)]", left, index), nil
+			}
+			if indexSym, _ := a.GetSymbol(s.Index); isStructKeySymbol(indexSym) {
+				index += ".Key()"
+			}
+			return fmt.Sprintf("%s.Data[%s]", left, index), nil
+		})
 	case *ast.PropertyAssignmentStatement:
-		val, err := transpileExpression(s.Value, ctx, "")
+		objSym, _ := a.GetSymbol(s.Object)
+		val, err := transpileValue(s.Value, ctx, "", fieldType(objSym, s.Property.Value))
 		if err != nil {
 			return "", err
 		}
-		val = maybeShareValue(s.Value, val, ctx)
 
-		objSym, _ := a.GetSymbol(s.Object)
+		val = nestNullable(val, genericFieldType(objSym, s.Property.Value), fieldType(objSym, s.Property.Value), ctx)
+
 		if modSym, ok := objSym.(*symbol.ModuleSymbol); ok && modSym.FilePath != "" {
 			return fmt.Sprintf("%s_%s = %s", sanitizeIdentifier(modSym.FilePath), s.Property.Value, val), nil
 		}
 
-		var buf bytes.Buffer
-		left, err := ensureUnshared(s.Object, ctx, &buf)
-		if err != nil {
-			return "", err
+		objects := safeObjects(s.Object)
+		if s.Safe {
+			objects = append(objects, s.Object)
 		}
-		exportedName := strings.ToUpper(s.Property.Value[:1]) + s.Property.Value[1:]
-		buf.WriteString(fmt.Sprintf("%s.%s = %s", left, exportedName, val))
-		return buf.String(), nil
+		return writeInto(s.Object, objects, val, ctx, func(left string) (string, error) {
+			return left + "." + strings.ToUpper(s.Property.Value[:1]) + s.Property.Value[1:], nil
+		})
 	case *ast.BlockStatement:
 		var buf bytes.Buffer
 		buf.WriteString("{\n")
@@ -1512,8 +1682,21 @@ func transpileStatement(stmt ast.Statement, ctx *transpileContext) (string, erro
 			return "", err
 		}
 		var buf bytes.Buffer
-		buf.WriteString(fmt.Sprintf("type %s %s\n", s.Name.Value, baseTypeNoPtr))
-		buf.WriteString(fmt.Sprintf("var validate_%s func(%s) *%s = func(val %s) *%s {\n	pred := %s\n	if pred(val) {\n		res := (*%s)(val)\n		return res\n	}\n	return nil\n}", s.Name.Value, baseTypeGo, s.Name.Value, baseTypeGo, s.Name.Value, predGo, s.Name.Value))
+		// An alias, so that an accepted value keeps the copy-on-write methods
+		// of its base type and can be used as one. Struct types may refer to
+		// it, and those are declared at package level.
+		alias := fmt.Sprintf("type %s = %s\n", goName(s.Name.Value), baseTypeNoPtr)
+		if ctx.packageLevelCode != nil {
+			ctx.packageLevelCode.WriteString(alias)
+		} else {
+			buf.WriteString(alias)
+		}
+		accepts, result := "pred(val)", "&val"
+		if strings.HasPrefix(baseTypeGo, "*") {
+			accepts, result = "val != nil && pred(val)", "val"
+		}
+		buf.WriteString(fmt.Sprintf("var validate_%s func(%s) *%s = func(val %s) *%s {\n	pred := %s\n	if %s {\n		return %s\n	}\n	return nil\n}\n", s.Name.Value, baseTypeGo, goName(s.Name.Value), baseTypeGo, goName(s.Name.Value), predGo, accepts, result))
+		buf.WriteString(fmt.Sprintf("var _ = validate_%s", s.Name.Value)) // Go rejects unused variables
 		return buf.String(), nil
 	case *ast.TypeAliasStatement:
 		if s.StructDefinition != nil {
@@ -1522,15 +1705,20 @@ func transpileStatement(stmt ast.Statement, ctx *transpileContext) (string, erro
 			structName := baseName
 			receiverType := baseName
 			if len(s.TypeParameters) > 0 {
-				var tps []string
+				var tps, names []string
 				for _, tp := range s.TypeParameters {
-					tps = append(tps, fmt.Sprintf("%s any", tp))
+					constraint := "any"
+					if def, ok := a.GetSymbol(s); ok && isKeyOfStruct(symbol.StructDefinition(def), tp, nil) {
+						constraint = "comparable"
+					}
+					tps = append(tps, goName(tp)+" "+constraint)
+					names = append(names, goName(tp))
 				}
 				structName = fmt.Sprintf("%s[%s]", baseName, strings.Join(tps, ", "))
-				receiverType = fmt.Sprintf("%s[%s]", baseName, strings.Join(s.TypeParameters, ", "))
+				receiverType = fmt.Sprintf("%s[%s]", baseName, strings.Join(names, ", "))
 			}
 			buf.WriteString(fmt.Sprintf("type %s struct {\n", structName))
-			var sharableFieldNames []string
+			var sharableFieldNames, genericFieldNames, nullableFieldNames []string
 			sym, ok := a.GetSymbol(s)
 			if ok {
 				if structDef, isStruct := sym.(*symbol.StructDefSymbol); isStruct {
@@ -1545,6 +1733,10 @@ func transpileStatement(stmt ast.Statement, ctx *transpileContext) (string, erro
 						buf.WriteString(fmt.Sprintf("\t%s %s\n", exportedName, goType))
 						if isSharableSymbol(fieldSym.Type) {
 							sharableFieldNames = append(sharableFieldNames, exportedName)
+						} else if _, isGeneric := fieldSym.Type.(*symbol.GenericSymbol); isGeneric {
+							genericFieldNames = append(genericFieldNames, exportedName)
+						} else if isNullableGeneric(fieldSym.Type) {
+							nullableFieldNames = append(nullableFieldNames, exportedName)
 						}
 					}
 				}
@@ -1573,6 +1765,14 @@ func transpileStatement(stmt ast.Statement, ctx *transpileContext) (string, erro
 				// nil-guard makes this safe to call unconditionally even
 				// for a nullable/unset field.
 				cascade.WriteString(fmt.Sprintf("\ts.%s.cajaSetShared()\n", fieldName))
+			}
+			for _, fieldName := range genericFieldNames {
+				// Whether a type parameter stands for something shared is only
+				// known once the struct is instantiated.
+				cascade.WriteString(fmt.Sprintf("\tif v, ok := any(s.%s).(cajaSharable); ok {\n\t\tv.cajaSetShared()\n\t}\n", fieldName))
+			}
+			for _, fieldName := range nullableFieldNames {
+				cascade.WriteString(fmt.Sprintf("\tcajaShareNullable(s.%s)\n", fieldName))
 			}
 			buf.WriteString(fmt.Sprintf(`
 func (s *%s) cajaSetShared() {
@@ -1645,24 +1845,111 @@ func (s *%s) cajaClone() *%s {
 	}
 }
 
-func transpileExpression(expr ast.Expression, ctx *transpileContext, expectedType string, expectedSym ...symbol.Symbol) (string, error) {
-	val, err := transpileExpressionInternal(expr, ctx, expectedType)
-	if err != nil {
+func transpileExpression(expr ast.Expression, ctx *transpileContext, expectedType string) (string, error) {
+	return transpileExpressionInternal(expr, ctx, expectedType, nil)
+}
+
+// transpileValue transpiles a value that is stored in, passed to or returned
+// as something of the type target (nil if unknown). Every such place must use
+// it: this is where a shared value is marked, and where a value becomes nil if
+// it doesn't meet target's constraint.
+func transpileValue(expr ast.Expression, ctx *transpileContext, expectedType string, target symbol.Symbol) (string, error) {
+	val, err := transpileExpressionInternal(expr, ctx, expectedType, target)
+	if err != nil || val == "" {
 		return "", err
 	}
-	if len(expectedSym) > 0 && expectedSym[0] != nil {
-		exprSym, _ := ctx.analyzer.GetSymbol(expr)
-		if exprSym != nil {
-			if nullSym, ok := expectedSym[0].(*symbol.NullableSymbol); ok {
-				if constraint, ok := nullSym.Underlying.(*symbol.ConstraintSymbol); ok {
-					if constraint.BaseType.Equals(exprSym) {
-						return fmt.Sprintf("validate_%s(%s)", constraint.Name, val), nil
-					}
-				}
-			}
+	val = maybeShareValue(expr, val, ctx)
+
+	switch expr.(type) {
+	case *ast.ArrayLiteral, *ast.MapLiteral:
+		return val, nil // each item was checked on its own
+	}
+	given, _ := ctx.analyzer.GetSymbol(expr)
+	if constraint := uncheckedConstraint(given, target); constraint != nil {
+		return fmt.Sprintf("validate_%s(%s)", constraint.Name, val), nil
+	}
+	if uncheckedConstraint(itemType(given), itemType(target)) != nil {
+		return "", fmt.Errorf("line %d: %s can't be used as %s, because its items were not checked", ast.StartToken(expr).Line, given, target)
+	}
+	return makeNullable(val, given, target, ctx), nil
+}
+
+// uncheckedConstraint returns the constraint a value of the type given has to
+// be tested against to be used as wanted, or nil if there is none.
+func uncheckedConstraint(given, wanted symbol.Symbol) *symbol.ConstraintSymbol {
+	nullable, ok := wanted.(*symbol.NullableSymbol)
+	if !ok {
+		return nil
+	}
+	constraint, ok := nullable.Underlying.(*symbol.ConstraintSymbol)
+	if !ok {
+		return nil
+	}
+	if _, isNil := given.(*symbol.NullSymbol); isNil {
+		return nil
+	}
+	if from, ok := withoutNil(given).(*symbol.ConstraintSymbol); ok && from.Name == constraint.Name {
+		return nil
+	}
+	return constraint
+}
+
+func withoutNil(sym symbol.Symbol) symbol.Symbol {
+	sym = symbol.WithoutActive(sym)
+	if nullable, ok := sym.(*symbol.NullableSymbol); ok {
+		return nullable.Underlying
+	}
+	return sym
+}
+
+// itemType returns the type of an array's elements or a map's values, or nil.
+func itemType(container symbol.Symbol) symbol.Symbol {
+	switch c := withoutNil(container).(type) {
+	case *symbol.ArraySymbol:
+		return c.ElementSymbol()
+	case *symbol.MapSymbol:
+		return c.Value
+	}
+	return nil
+}
+
+// fieldType returns the type of a struct's field, or nil.
+func fieldType(object symbol.Symbol, name string) symbol.Symbol {
+	switch s := withoutNil(object).(type) {
+	case *symbol.StructInstanceSymbol:
+		return s.Def.Fields[name].Type
+	case *symbol.StructDefSymbol:
+		return s.Fields[name].Type
+	}
+	return nil
+}
+
+// parameterType returns the type of a function's parameter, or nil.
+func parameterType(function *symbol.FunctionSymbol, index int) symbol.Symbol {
+	if function == nil || index >= len(function.ParamTypes()) {
+		return nil
+	}
+	return function.ParamTypes()[index]
+}
+
+// literalType returns the type to give an array or map literal: target if that
+// one has constrained items, since the literal's own type, own, only knows
+// what the items are before they are checked, or if an empty literal leaves
+// part of it unknown.
+func literalType(own, target symbol.Symbol) symbol.Symbol {
+	for item := itemType(target); item != nil; item = itemType(item) {
+		if _, ok := withoutNil(item).(*symbol.ConstraintSymbol); ok {
+			return withoutNil(target)
 		}
 	}
-	return val, nil
+	wanted := withoutNil(target)
+	if constraint, ok := wanted.(*symbol.ConstraintSymbol); ok {
+		wanted = constraint.BaseType
+	}
+	if itemType(wanted) != nil && symbol.IsVague(own) {
+		return wanted
+	}
+	return own
 }
 
 // reactiveCallInfo reports whether expr is a call expression with at least
@@ -1736,7 +2023,13 @@ func transpileReactiveCallExpression(callExpr *ast.CallExpression, deps []*ast.I
 // case instead, which calls this and then conditionally appends .Get().
 func resolveIdentifierGoName(e *ast.Identifier, ctx *transpileContext) string {
 	a := ctx.analyzer
-	_, filePath, ok := a.GetDefinition(e)
+	if generic := innerGenericOf(e, ctx); generic != nil {
+		return generic.name
+	}
+	token, filePath, ok := a.GetDefinition(e)
+	if name, isCaptured := ctx.captured[definition{token, filePath}]; ok && isCaptured {
+		return name
+	}
 	// Deliberately compared against a.GlobalEnv().FileName here, NOT the
 	// stable ctx.topLevelFileName used for struct/union symbol names
 	// elsewhere: entry.FilePath (see analyzer/scope.go's declare/
@@ -1783,10 +2076,10 @@ func resolveIdentifierGoName(e *ast.Identifier, ctx *transpileContext) string {
 			return sanitizeIdentifier(ctx.CurrentModulePath) + "_" + e.Value
 		}
 	}
-	return e.Value
+	return goName(e.Value)
 }
 
-func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, expectedType string) (string, error) {
+func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, expectedType string, target symbol.Symbol) (string, error) {
 	if expr == nil {
 		return "", nil
 	}
@@ -1796,6 +2089,13 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 		importedMod := a.GetImportedModule(e)
 		if importedMod != "" && builtinModules[importedMod] {
 			return transpileBuiltinProperty(importedMod, e.Value, ctx)
+		}
+		if name, ok := ctx.taskReads[e]; ok {
+			ctx.usedTaskReads[e] = true
+			return name, nil
+		}
+		if generic := innerGenericOf(e, ctx); generic != nil && generic.isMaker {
+			return makeFunctionFor(e, generic, target, ctx)
 		}
 		name := resolveIdentifierGoName(e, ctx)
 		// An ordinary read of an `active` identifier transparently unwraps
@@ -1814,6 +2114,8 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 			}
 		}
 		return name, nil
+	case *ast.GenericIdentifier:
+		return transpileGenericIdentifier(e, ctx)
 	case *ast.NumberLiteral:
 		return formatNumberLiteral(e.Value), nil
 	case *ast.StringLiteral:
@@ -1842,12 +2144,13 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 		// literal's field/element isn't addressable. The parens make `&`
 		// bind to the whole literal first, matching what's actually meant.
 		buf.WriteString(fmt.Sprintf("(&%s{\n", goType))
-		for name, val := range e.Fields {
-			valStr, err := transpileExpression(val, ctx, "")
+		for _, name := range e.FieldNames() {
+			val := e.Fields[name]
+			valStr, err := transpileValue(val, ctx, "", fieldType(sym, name))
 			if err != nil {
 				return "", err
 			}
-			valStr = maybeShareValue(val, valStr, ctx)
+			valStr = nestNullable(valStr, genericFieldType(sym, name), fieldType(sym, name), ctx)
 			exportedName := strings.ToUpper(name[:1]) + name[1:]
 			buf.WriteString(fmt.Sprintf("%s: %s,\n", exportedName, valStr))
 		}
@@ -1855,6 +2158,7 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 		return buf.String(), nil
 	case *ast.ArrayLiteral:
 		sym, _ := a.GetSymbol(e)
+		sym = literalType(sym, target)
 		goType := ctx.mapSymbolToGoType(sym)
 		usedFallback := false
 		// An empty array literal's own symbol is ArraySymbol(Any) — a
@@ -1881,17 +2185,17 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 		}
 		var elements []string
 		for _, el := range e.Elements {
-			elStr, err := transpileExpression(el, ctx, "")
+			elStr, err := transpileValue(el, ctx, "", itemType(sym))
 			if err != nil {
 				return "", err
 			}
-			elStr = maybeShareValue(el, elStr, ctx)
 			elements = append(elements, elStr)
 		}
 		// Parenthesized for the same reason StructLiteral's is — see its comment.
 		return fmt.Sprintf("(&%s{Data: []%s{%s}})", wrapperType, elemType, strings.Join(elements, ", ")), nil
 	case *ast.MapLiteral:
 		sym, _ := a.GetSymbol(e)
+		sym = literalType(sym, target)
 		goType := ctx.mapSymbolToGoType(sym)
 		usedFallback := false
 		if goType == "" || goType == "*cajaMap[any, any]" {
@@ -1923,7 +2227,8 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 			kType, vType = args[0], args[1]
 		}
 		var pairs []string
-		for k, v := range e.Pairs {
+		for _, k := range e.Keys() {
+			v := e.Pairs[k]
 			kStr, err := transpileExpression(k, ctx, "")
 			if err != nil {
 				return "", err
@@ -1932,11 +2237,10 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 				kStr += ".Key()"
 			}
 
-			vStr, err := transpileExpression(v, ctx, "")
+			vStr, err := transpileValue(v, ctx, "", itemType(sym))
 			if err != nil {
 				return "", err
 			}
-			vStr = maybeShareValue(v, vStr, ctx)
 			pairs = append(pairs, fmt.Sprintf("%s: %s", kStr, vStr))
 		}
 		// Parenthesized for the same reason StructLiteral's is — see its comment.
@@ -1951,6 +2255,7 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 			return "", err
 		}
 		leftSym, _ := a.GetSymbol(e.Left)
+		leftSym = symbol.WithoutActive(leftSym)
 		if _, isArr := leftSym.(*symbol.ArraySymbol); isArr {
 			return fmt.Sprintf("%s.Data[int(%s)]", left, index), nil
 		}
@@ -2026,6 +2331,12 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 		if err != nil {
 			return "", err
 		}
+		if e.Operator == "==" {
+			return transpileEquality(e, left, right, ctx), nil
+		}
+		if e.Operator == "!=" {
+			return "(!" + transpileEquality(e, left, right, ctx) + ")", nil
+		}
 		if e.Operator == "%" {
 			ctx.usedModules["math"] = true
 			return fmt.Sprintf("math.Mod(%s, %s)", left, right), nil
@@ -2074,7 +2385,7 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 
 		return fmt.Sprintf("func() %s { if v, ok := (%s).(%s); ok { return v }; return nil }()", variantGoType, left, variantGoType), nil
 	case *ast.SafePipeExpression:
-		leftExpr, err := transpileExpressionInternal(e.Left, ctx, "")
+		leftExpr, err := transpileExpressionInternal(e.Left, ctx, "", nil)
 		if err != nil {
 			return "", err
 		}
@@ -2109,7 +2420,7 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 		originalArg := e.Call.Arguments[0]
 		e.Call.Arguments[0] = &ast.Identifier{Value: valName}
 
-		callExpr, err := transpileExpressionInternal(e.Call, ctx, "")
+		callExpr, err := transpileExpressionInternal(e.Call, ctx, "", nil)
 
 		e.Call.Arguments[0] = originalArg
 
@@ -2117,7 +2428,15 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 			return "", err
 		}
 
-		return fmt.Sprintf("func(_val %s) %s { if _val != nil { return %s }; return nil }(%s)", leftGoType, resultGoType, callExpr, leftExpr), nil
+		if isNothingReturnType(resultSym) {
+			return fmt.Sprintf("func(_val %s) { if _val != nil { %s } }(%s)", leftGoType, callExpr, leftExpr), nil
+		}
+		give := "return " + callExpr
+		if callSym, _ := ctx.analyzer.GetSymbol(e.Call); resultGoType != "any" && ctx.mapSymbolToGoType(callSym) != resultGoType {
+			// The function gives a plain value, which can't be nil in Go.
+			give = fmt.Sprintf("v := %s; return &v", callExpr)
+		}
+		return fmt.Sprintf("func(_val %s) %s { if _val != nil { %s }; return nil }(%s)", leftGoType, resultGoType, give, leftExpr), nil
 	case *ast.StreamPipeExpression:
 		return transpileStreamPipeExpression(e, ctx)
 	case *ast.AsyncExpression:
@@ -2138,7 +2457,7 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 			// codegen the direct/qualified call form for that function
 			// already uses, with the receiver spliced in as argument 0.
 			if modulePath, isUFCS := a.GetUFCSModulePath(prop); isUFCS {
-				return transpileUFCSCall(modulePath, prop, e.Arguments, ctx)
+				return transpileUFCSCall(modulePath, e, prop, ctx)
 			}
 		} else if ident, ok := e.Function.(*ast.Identifier); ok {
 			importedMod := a.GetImportedModule(ident)
@@ -2147,7 +2466,7 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 			}
 		}
 
-		fn, err := transpileExpression(e.Function, ctx, "")
+		fn, err := transpileCallee(e, ctx)
 		if err != nil {
 			return "", err
 		}
@@ -2155,32 +2474,22 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 			fn = "fmt.Println"
 		}
 
-		if len(e.TypeArguments) > 0 {
-			var typeArgsGo []string
-			for _, t := range e.TypeArguments {
-				if sym, ok := ctx.analyzer.GetGlobalType(t); ok {
-					typeArgsGo = append(typeArgsGo, ctx.mapSymbolToGoType(sym))
-				} else {
-					typeArgsGo = append(typeArgsGo, "any")
-				}
-			}
-			fn = fmt.Sprintf("%s[%s]", fn, strings.Join(typeArgsGo, ", "))
-		}
-
 		callArgs := e.Arguments
 		if resolved, ok := a.GetResolvedCallArguments(e); ok {
 			callArgs = resolved
 		}
-		return transpileCallWithArgs(fn, callArgs, ctx)
+		return transpileCallWithArgs(fn, e, e.Function, callArgs, ctx)
 	case *ast.PropertyExpression:
 		objSym, _ := a.GetSymbol(e.Object)
 		if modSym, ok := objSym.(*symbol.ModuleSymbol); ok {
 			if builtinModules[modSym.Name()] {
-				if ident, ok := e.Object.(*ast.Identifier); ok {
-					return transpileBuiltinProperty(ident.Value, e.Property.Value, ctx)
-				}
+				return transpileBuiltinProperty(modSym.Name(), e.Property.Value, ctx)
 			} else if modSym.FilePath != "" {
-				return sanitizeIdentifier(modSym.FilePath) + "_" + e.Property.Value, nil
+				name := sanitizeIdentifier(modSym.FilePath) + "_" + e.Property.Value
+				if member, _ := a.GetSymbol(e); isActive(member) {
+					name += ".Get()"
+				}
+				return name, nil
 			}
 		}
 		if enumSym, ok := objSym.(*symbol.EnumSymbol); ok {
@@ -2218,6 +2527,9 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 			if nullableObj, isNullable := objSym.(*symbol.NullableSymbol); isNullable {
 				objSym = nullableObj.Underlying
 			}
+			if constraint, isConstraint := objSym.(*symbol.ConstraintSymbol); isConstraint {
+				objSym = constraint.BaseType
+			}
 			var structDef *symbol.StructDefSymbol
 			if inst, isInst := objSym.(*symbol.StructInstanceSymbol); isInst {
 				structDef = inst.Def
@@ -2235,13 +2547,14 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 			}
 
 			if !fieldIsValueType {
-				return fmt.Sprintf(`func(obj %s) %s { if obj != nil { return obj.%s }; return nil }(%s)`, objType, propType, prop, obj), nil
+				field := flattenNullable("obj."+prop, genericFieldType(objSym, e.Property.Value), fieldType(objSym, e.Property.Value), ctx)
+				return fmt.Sprintf(`func(obj %s) %s { if obj != nil { return %s }; return nil }(%s)`, objType, propType, field, obj), nil
 			} else {
 				return fmt.Sprintf(`func(obj %s) %s { if obj != nil { v := obj.%s; return &v }; return nil }(%s)`, objType, propType, prop, obj), nil
 			}
 		}
 
-		return fmt.Sprintf("%s.%s", obj, prop), nil
+		return flattenNullable(fmt.Sprintf("%s.%s", obj, prop), genericFieldType(objSym, e.Property.Value), fieldType(objSym, e.Property.Value), ctx), nil
 	case *ast.FunctionLiteral:
 		sym, _ := a.GetSymbol(e)
 		fnSym, _ := sym.(*symbol.FunctionSymbol)
@@ -2255,8 +2568,8 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 					pt = t
 				}
 			}
-			params = append(params, fmt.Sprintf("%s %s", param.Name, pt))
-			paramNames = append(paramNames, param.Name)
+			params = append(params, fmt.Sprintf("%s %s", goName(param.Name), pt))
+			paramNames = append(paramNames, goName(param.Name))
 		}
 		retType := ""
 		if fnSym != nil && !isNothingReturnType(fnSym.ReturnType()) {
@@ -2268,12 +2581,15 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 			currentFuncName:           "",
 			currentFunctionParams:     paramNames,
 			currentFunctionReturnType: retType,
+			currentFunction:           fnSym,
 			hasTailCall:               false,
 			usedModules:               ctx.usedModules,
 			CurrentModulePath:         ctx.CurrentModulePath,
 			CurrentSourceFile:         ctx.CurrentSourceFile,
+			packageLevelCode:          ctx.packageLevelCode,
+			genericContext:            ctx.genericContext,
 			topLevelFileName:          ctx.topLevelFileName,
-			inFunction:            true,
+			inFunction:                true,
 		}
 		if fnSym != nil {
 			fnCtx.currentFuncName = fnSym.Name
@@ -2299,22 +2615,16 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 		goFunc := fmt.Sprintf("func(%s)", strings.Join(params, ", "))
 
 		isGeneric := fnSym != nil && len(fnSym.TypeParameters) > 0
-		if isGeneric {
-			var typeParamsGo []string
-			for _, tp := range fnSym.TypeParameters {
-				typeParamsGo = append(typeParamsGo, fmt.Sprintf("%s comparable", tp))
-			}
-			goFunc = fmt.Sprintf("func %s[%s](%s)", prefixIdentifier(ctx, fnSym.Name), strings.Join(typeParamsGo, ", "), strings.Join(params, ", "))
+		if isGeneric && !ctx.declared.isMaker {
+			goFunc = fmt.Sprintf("func %s[%s](%s)", ctx.declared.name, ctx.declared.params, strings.Join(params, ", "))
 		}
 
 		if retType != "" {
 			goFunc += " " + retType
 		}
 
-		if isGeneric {
-			if ctx.packageLevelCode != nil {
-				ctx.packageLevelCode.WriteString(fmt.Sprintf("%s %s\n", goFunc, body))
-			}
+		if isGeneric && !ctx.declared.isMaker {
+			ctx.packageLevelCode.WriteString(fmt.Sprintf("%s %s\n", goFunc, body))
 			return "", nil
 		}
 
@@ -2361,7 +2671,7 @@ func transpileStreamPipeExpression(e *ast.StreamPipeExpression, ctx *transpileCo
 	}
 
 	sourceExpr := stages[0].Left
-	sourceStr, err := transpileExpressionInternal(sourceExpr, ctx, "")
+	sourceStr, err := transpileExpressionInternal(sourceExpr, ctx, "", nil)
 	if err != nil {
 		return "", err
 	}
@@ -2395,7 +2705,7 @@ func transpileStreamPipeExpression(e *ast.StreamPipeExpression, ctx *transpileCo
 	buf.WriteString(fmt.Sprintf("%s_ch0 := make(chan %s)\n", prefix, elemType))
 	buf.WriteString("go func() {\n")
 	buf.WriteString(fmt.Sprintf("defer close(%s_ch0)\n", prefix))
-	buf.WriteString("defer func() {\nif r := recover(); r != nil {\ncaja_report_async_panic(r)\n}\n}()\n")
+	buf.WriteString("defer caja_catch_async_panic()\n")
 	buf.WriteString(fmt.Sprintf("for _, v := range %s.Data {\n", sourceStr))
 	buf.WriteString("select {\n")
 	buf.WriteString(fmt.Sprintf("case %s_ch0 <- v:\n", prefix))
@@ -2425,18 +2735,18 @@ func transpileStreamPipeExpression(e *ast.StreamPipeExpression, ctx *transpileCo
 		} else {
 			originalArg := stage.Call.Arguments[0]
 			stage.Call.Arguments[0] = &ast.Identifier{Value: "v"}
-			callExpr, err := transpileExpressionInternal(stage.Call, ctx, "")
+			callExpr, err := transpileExpressionInternal(stage.Call, ctx, "", nil)
 			stage.Call.Arguments[0] = originalArg
 			if err != nil {
 				return "", err
 			}
-			stageBody.WriteString(fmt.Sprintf("out := %s\n", callExpr))
+			writeStageResult(&stageBody, stage, callExpr, ctx)
 		}
 
 		buf.WriteString(fmt.Sprintf("%s := make(chan %s)\n", outCh, outElemType))
 		buf.WriteString("go func() {\n")
 		buf.WriteString(fmt.Sprintf("defer close(%s)\n", outCh))
-		buf.WriteString("defer func() {\nif r := recover(); r != nil {\ncaja_report_async_panic(r)\n}\n}()\n")
+		buf.WriteString("defer caja_catch_async_panic()\n")
 		buf.WriteString(fmt.Sprintf("for v := range %s {\n", prevCh))
 		if stage.Safe {
 			buf.WriteString("if v == nil {\ncontinue\n}\n")
@@ -2495,28 +2805,38 @@ func writeJoinStageBody(buf *bytes.Buffer, stage *ast.StreamPipeExpression, ctx 
 	for j, joinCall := range stage.Join.Calls {
 		originalArg := joinCall.Arguments[0]
 		joinCall.Arguments[0] = &ast.Identifier{Value: "v"}
-		callExpr, err := transpileExpressionInternal(joinCall, ctx, "")
+		callExpr, err := transpileExpressionInternal(joinCall, ctx, "", nil)
 		joinCall.Arguments[0] = originalArg
 		if err != nil {
 			return err
 		}
-		buf.WriteString(fmt.Sprintf("go func() {\ndefer %s.Done()\ndefer func() {\nif r := recover(); r != nil {\ncaja_report_async_panic(r)\n}\n}()\n%s = %s\n}()\n", wgName, joinVarNames[j], callExpr))
+		buf.WriteString(fmt.Sprintf("go func() {\ndefer %s.Done()\ndefer caja_catch_async_panic()\n%s = %s\n}()\n", wgName, joinVarNames[j], callExpr))
 	}
 	buf.WriteString(fmt.Sprintf("%s.Wait()\n", wgName))
 
 	for j, name := range joinVarNames {
 		stage.Call.Arguments[j] = &ast.Identifier{Value: name}
 	}
-	callExpr, err := transpileExpressionInternal(stage.Call, ctx, "")
+	callExpr, err := transpileExpressionInternal(stage.Call, ctx, "", nil)
 	for j := range joinVarNames {
 		stage.Call.Arguments[j] = nil
 	}
 	if err != nil {
 		return err
 	}
-	buf.WriteString(fmt.Sprintf("out := %s\n", callExpr))
+	writeStageResult(buf, stage, callExpr, ctx)
 
 	return nil
+}
+
+// writeStageResult puts what a stage gives for an element in out. That is nil
+// for a function that returns nothing.
+func writeStageResult(buf *bytes.Buffer, stage *ast.StreamPipeExpression, callExpr string, ctx *transpileContext) {
+	if sym, ok := ctx.analyzer.GetStreamStageType(stage); ok && isNothingReturnType(sym) {
+		buf.WriteString(fmt.Sprintf("%s\nvar out any\n", callExpr))
+		return
+	}
+	buf.WriteString(fmt.Sprintf("out := %s\n", callExpr))
 }
 
 // transpileAsyncExpression compiles `async <expr>` to an IIFE that starts a
@@ -2529,24 +2849,110 @@ func writeJoinStageBody(buf *bytes.Buffer, stage *ast.StreamPipeExpression, ctx 
 // memory model guarantees a receive that observes the close happens-after
 // the write to `val` that preceded it, so no extra locking is needed.
 func transpileAsyncExpression(node *ast.AsyncExpression, ctx *transpileContext) (string, error) {
-	ctx.usesAsync = true
+	ctx.usedModules["async_task"] = true
 	ctx.usedModules["async_panic_guard"] = true
 	ctx.usedModules["sync"] = true
+
+	// The task may start after the code below it has changed a variable, so it
+	// gets copies that are made here.
+	reads := taskReads(node.Right, ctx.analyzer)
+	copies := make([]string, len(reads))
+	names := map[*ast.Identifier]string{}
+	for i, read := range reads {
+		code, err := transpileExpression(read, ctx, "")
+		if err != nil {
+			return "", err
+		}
+		names[read] = fmt.Sprintf("_task_%d", i)
+		copies[i] = fmt.Sprintf("%s := %s\n", names[read], maybeShareValue(read, code, ctx))
+	}
+	ctx.taskReads, ctx.usedTaskReads = names, map[*ast.Identifier]bool{}
+	defer func() { ctx.taskReads, ctx.usedTaskReads = nil, nil }()
 
 	rightExpr, err := transpileExpression(node.Right, ctx, "")
 	if err != nil {
 		return "", err
+	}
+	var setup strings.Builder
+	for i, read := range reads {
+		if ctx.usedTaskReads[read] {
+			setup.WriteString(copies[i])
+		}
 	}
 
 	// close(t.done) must be deferred (not a plain trailing statement) so a
 	// panic in the task body still wakes up any unwrap/await waiting on it
 	// instead of leaving them blocked forever; the recover-defer is
 	// registered after it so the panic is recorded before that close fires.
+	run := "t.val = " + rightExpr
+	if isNothingCall(node.Right, ctx) {
+		run = rightExpr
+	}
 	code := fmt.Sprintf(
-		"func() *asyncTask {\nt := &asyncTask{done: make(chan struct{})}\ngo func() {\ndefer close(t.done)\ndefer func() {\nif r := recover(); r != nil {\ncaja_report_async_panic(r)\n}\n}()\nt.val = %s\n}()\nreturn t\n}()",
-		rightExpr,
+		"func() *asyncTask {\n%st := &asyncTask{done: make(chan struct{})}\ngo func() {\ndefer close(t.done)\ndefer caja_catch_async_panic()\n%s\n}()\nreturn t\n}()",
+		setup.String(), run,
 	)
 	return pinRangeToLine(code, ctx.CurrentSourceFile, node.Token.Line), nil
+}
+
+// taskReads returns the names in an expression that read a variable, except
+// for the ones in functions inside of it.
+func taskReads(root ast.Expression, a *analyzer.Analyzer) []*ast.Identifier {
+	var reads []*ast.Identifier
+	seen := map[ast.Node]bool{}
+	var visit func(node ast.Node)
+	children := func(node ast.Node) {
+		for _, child := range ast.Children(node) {
+			visit(child)
+		}
+	}
+	visit = func(node ast.Node) {
+		// The parser puts the input of a pipe in the call after it as well.
+		if seen[node] {
+			return
+		}
+		seen[node] = true
+		switch n := node.(type) {
+		case *ast.FunctionLiteral, *ast.GenericIdentifier:
+			// A generic function is not a value in Go.
+		case *ast.Identifier:
+			if module := a.GetImportedModule(n); module != "" && builtinModules[module] {
+				return
+			}
+			sym, ok := a.GetSymbol(n)
+			if function, isFunction := sym.(*symbol.FunctionSymbol); ok && !(isFunction && len(function.TypeParameters) > 0) {
+				reads = append(reads, n)
+			}
+		case *ast.PropertyExpression:
+			switch sym, _ := a.GetSymbol(n.Object); sym.(type) {
+			case *symbol.ModuleSymbol:
+				return
+			case *symbol.EnumSymbol:
+				// The name of a member, not a field of a value.
+				return
+			}
+			visit(n.Object)
+		case *ast.IsExpression:
+			visit(n.Left)
+		case *ast.NamedArgument:
+			visit(n.Value)
+		case *ast.StructLiteral:
+			for _, value := range n.Fields {
+				visit(value)
+			}
+		case *ast.PrefixExpression:
+			if n.Operator != "react" {
+				children(n)
+			}
+		default:
+			children(n)
+		}
+	}
+	visit(root)
+	slices.SortFunc(reads, func(x, y *ast.Identifier) int {
+		return cmp.Or(cmp.Compare(x.Token.Line, y.Token.Line), cmp.Compare(x.Token.Column, y.Token.Column))
+	})
+	return reads
 }
 
 // transpileUnwrapExpression compiles `unwrap <expr>` to blocking on the
@@ -2556,17 +2962,21 @@ func transpileAsyncExpression(node *ast.AsyncExpression, ctx *transpileContext) 
 // does (see transpileAwaitStatement). Safe to call any number of times on
 // the same task, since closing `done` is repeatable.
 func transpileUnwrapExpression(node *ast.UnwrapExpression, ctx *transpileContext) (string, error) {
-	ctx.usesAsync = true
+	ctx.usedModules["async_task"] = true
 	ctx.usedModules["async_panic_guard"] = true
 	ctx.usedModules["sync"] = true
 
-	rightExpr, err := transpileExpressionInternal(node.Right, ctx, "")
+	rightExpr, err := transpileExpressionInternal(node.Right, ctx, "", nil)
 	if err != nil {
 		return "", err
 	}
 
 	elemType := "any"
 	if sym, ok := ctx.analyzer.GetSymbol(node); ok {
+		if isNothingReturnType(sym) {
+			code := fmt.Sprintf("func() {\n<-(%s).done\ncaja_check_async_panic()\n}()", rightExpr)
+			return pinRangeToLine(code, ctx.CurrentSourceFile, node.Token.Line), nil
+		}
 		if t := ctx.mapSymbolToGoType(sym); t != "" {
 			elemType = t
 		}
@@ -2590,13 +3000,13 @@ func transpileUnwrapExpression(node *ast.UnwrapExpression, ctx *transpileContext
 // already started its own goroutine at creation (eager start), so the
 // sequential waits achieve the same result.
 func transpileAwaitStatement(node *ast.AwaitStatement, ctx *transpileContext) (string, error) {
-	ctx.usesAsync = true
+	ctx.usedModules["async_task"] = true
 	ctx.usedModules["async_panic_guard"] = true
 	ctx.usedModules["sync"] = true
 
 	var buf bytes.Buffer
 	for i, p := range node.Pipelines {
-		pExpr, err := transpileExpressionInternal(p, ctx, "")
+		pExpr, err := transpileExpressionInternal(p, ctx, "", nil)
 		if err != nil {
 			return "", err
 		}
@@ -2612,23 +3022,27 @@ func transpileAwaitStatement(node *ast.AwaitStatement, ctx *transpileContext) (s
 	return buf.String(), nil
 }
 
-func getOrderedModules(p *ast.Program, asts map[string]*ast.Program) []string {
+// getOrderedModules returns the IDs of the modules p imports, directly or
+// not, each one after the modules it imports itself. a is p's analyzer.
+func getOrderedModules(p *ast.Program, a *analyzer.Analyzer) []string {
+	asts := a.GlobalEnv().ModuleASTs
+	analyzers := a.GlobalEnv().ModuleAnalyzers
 	var ordered []string
 	visited := make(map[string]bool)
-	var visit func(prog *ast.Program)
-	visit = func(prog *ast.Program) {
+	var visit func(prog *ast.Program, a *analyzer.Analyzer)
+	visit = func(prog *ast.Program, a *analyzer.Analyzer) {
 		for _, stmt := range prog.Statements {
 			if imp, ok := stmt.(*ast.ImportStatement); ok {
-				modPath := imp.Path
+				modPath := a.ImportedModuleID(imp)
 				if asts[modPath] != nil && !visited[modPath] {
 					visited[modPath] = true
-					visit(asts[modPath])
+					visit(asts[modPath], analyzers[modPath].(*analyzer.Analyzer))
 					ordered = append(ordered, modPath)
 				}
 			}
 		}
 	}
-	visit(p)
+	visit(p, a)
 	return ordered
 }
 
@@ -2660,18 +3074,32 @@ func sanitizeIdentifier(path string) string {
 }
 
 // transpileCallWithArgs transpiles a call to fn (a Go expression string
-// already resolved to callable form) applied to args, sharing the
-// per-argument transpileExpression + maybeShareValue logic used by every
+// already resolved to callable form) applied to args. callee is the node whose
+// symbol is the function called. It shares the per-argument logic used by every
 // non-builtin call path: the generic function-call codegen and UFCS calls
 // routed to a real module's function or a same-file top-level function.
-func transpileCallWithArgs(fn string, args []ast.Expression, ctx *transpileContext) (string, error) {
+func transpileCallWithArgs(fn string, call *ast.CallExpression, callee ast.Expression, args []ast.Expression, ctx *transpileContext) (string, error) {
+	calleeSym, _ := ctx.analyzer.GetSymbol(callee)
+	function, _ := calleeSym.(*symbol.FunctionSymbol)
+	generic, isGeneric := ctx.analyzer.GetGenericCall(call)
 	argStrs := make([]string, len(args))
 	for i, arg := range args {
-		argStr, err := transpileExpression(arg, ctx, "")
+		target := parameterType(function, i)
+		if isGeneric && i < len(generic.ParamTypes) {
+			target = generic.ParamTypes[i]
+		}
+		argStr, err := transpileValue(arg, ctx, "", target)
 		if err != nil {
 			return "", err
 		}
-		argStrs[i] = maybeShareValue(arg, argStr, ctx)
+		argStrs[i] = nestNullable(argStr, parameterType(function, i), target, ctx)
+	}
+	if isGeneric {
+		if inner := innerGenericOf(callee, ctx); (inner == nil || !inner.isMaker) && needsTypeArguments(call, generic) {
+			fn = fmt.Sprintf("%s[%s]", fn, strings.Join(goTypes(generic.TypeArguments, ctx), ", "))
+		}
+		result, _ := ctx.analyzer.GetSymbol(call)
+		return flattenNullable(fmt.Sprintf("%s(%s)", fn, strings.Join(argStrs, ", ")), generic.Function.ReturnType(), result, ctx), nil
 	}
 	return fmt.Sprintf("%s(%s)", fn, strings.Join(argStrs, ", ")), nil
 }
@@ -2696,15 +3124,15 @@ func transpileCallWithArgs(fn string, args []ast.Expression, ctx *transpileConte
 //     transpiling the entry script under a non-empty CurrentModulePath (the
 //     entry script is transpiled like any other module), so a bare name is
 //     NOT always correct here.
-func transpileUFCSCall(modulePath string, prop *ast.PropertyExpression, callArgs []ast.Expression, ctx *transpileContext) (string, error) {
-	args := append([]ast.Expression{prop.Object}, callArgs...)
+func transpileUFCSCall(modulePath string, call *ast.CallExpression, prop *ast.PropertyExpression, ctx *transpileContext) (string, error) {
+	args := append([]ast.Expression{prop.Object}, call.Arguments...)
 	if modulePath == "" {
-		return transpileCallWithArgs(prefixIdentifier(ctx, prop.Property.Value), args, ctx)
+		return transpileCallWithArgs(prefixIdentifier(ctx, prop.Property.Value), call, prop.Property, args, ctx)
 	}
 	if builtinModules[modulePath] {
 		return transpileBuiltinCall(modulePath, prop.Property.Value, args, ctx)
 	}
-	return transpileCallWithArgs(sanitizeIdentifier(modulePath)+"_"+prop.Property.Value, args, ctx)
+	return transpileCallWithArgs(sanitizeIdentifier(modulePath)+"_"+prop.Property.Value, call, prop.Property, args, ctx)
 }
 
 func prefixIdentifier(ctx *transpileContext, name string) string {
@@ -2715,5 +3143,5 @@ func prefixIdentifier(ctx *transpileContext, name string) string {
 			return sanitizeIdentifier(ctx.CurrentModulePath) + "_" + name
 		}
 	}
-	return name
+	return goName(name)
 }

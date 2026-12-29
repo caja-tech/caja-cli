@@ -8,10 +8,12 @@ import (
 	"caja-cli/internal/pipeline/modules"
 	"context"
 	"path/filepath"
+	"slices"
 
 	"fmt"
 	"sort"
 	"strings"
+	"unicode"
 )
 
 // Analyzer performs semantic analysis on an AST.
@@ -31,6 +33,7 @@ type Analyzer struct {
 	globalEnv           *environment.Environment
 	cache               map[string]*Analyzer
 	loading             map[string]bool
+	importedModuleIDs   map[*ast.ImportStatement]string
 	privates            map[string]bool
 	unwrappedPipeArgs   map[ast.Node]symbol.Symbol
 	expectedTypeStack   []symbol.Symbol
@@ -38,6 +41,7 @@ type Analyzer struct {
 	memoBindingAllowed  bool
 	topLevelAwaitAsync  map[ast.Node]bool
 	resolvedCallArgs    map[*ast.CallExpression][]callArgSource
+	genericCalls        map[ast.Expression]GenericCall
 	// typeDeclarations remembers where each named type was declared, giving
 	// go-to-definition on a type reference something to point at. Keyed by name
 	// rather than threaded through declareType because generic parameters and
@@ -94,12 +98,14 @@ func New(globalEnv *environment.Environment) *Analyzer {
 		globalEnv:              globalEnv,
 		cache:                  make(map[string]*Analyzer),
 		loading:                make(map[string]bool),
+		importedModuleIDs:      make(map[*ast.ImportStatement]string),
 		privates:               make(map[string]bool),
 		unwrappedPipeArgs:      make(map[ast.Node]symbol.Symbol),
 		expectedTypeStack:      make([]symbol.Symbol, 0),
 		streamStageTypes:       make(map[*ast.StreamPipeExpression]symbol.Symbol),
 		topLevelAwaitAsync:     make(map[ast.Node]bool),
 		resolvedCallArgs:       make(map[*ast.CallExpression][]callArgSource),
+		genericCalls:           make(map[ast.Expression]GenericCall),
 		typeDeclarations:       make(map[string]typeDeclSite),
 		wildcardTypes:          make(map[string][]string),
 		importedTypes:          make(map[string]bool),
@@ -130,6 +136,17 @@ func (a *Analyzer) peekExpectedType() symbol.Symbol {
 		return a.expectedTypeStack[len(a.expectedTypeStack)-1]
 	}
 	return nil
+}
+
+// analyzeExpecting analyzes a part of a literal, whose place asks for the type
+// expected (nil if it asks for none).
+func (a *Analyzer) analyzeExpecting(node ast.Node, expected symbol.Symbol) symbol.Symbol {
+	if nullable, ok := expected.(*symbol.NullableSymbol); ok {
+		expected = nullable.Underlying
+	}
+	a.pushExpectedType(expected)
+	defer a.popExpectedType()
+	return a.analyze(node)
 }
 
 func (a *Analyzer) WithContext(ctx context.Context) *Analyzer {
@@ -396,6 +413,8 @@ func (a *Analyzer) analyzeNode(node ast.Node) symbol.Symbol {
 		return a.analyzePropertyAssignmentStatement(n)
 	case *ast.Identifier:
 		return a.analyzeIdentifier(n)
+	case *ast.GenericIdentifier:
+		return a.analyzeGenericIdentifier(n)
 	case *ast.IfExpression:
 		return a.analyzeIfExpression(n)
 	case *ast.ReturnStatement:
@@ -579,11 +598,19 @@ func (a *Analyzer) analyzeArrayLiteral(n *ast.ArrayLiteral) symbol.Symbol {
 		return symbol.NewArraySymbol(symbol.AnySymbol())
 	}
 
-	firstElSymbol := a.analyze(n.Elements[0])
+	// An active variable in a literal is only read, so the literal holds
+	// plain values.
+	var expected symbol.Symbol
+	if array, ok := a.peekExpectedType().(*symbol.ArraySymbol); ok {
+		expected = array.ElementSymbol()
+	}
+	firstElSymbol := symbol.WithoutActive(a.analyzeExpecting(n.Elements[0], expected))
 	for _, el := range n.Elements[1:] {
-		elSymbol := a.analyze(el)
+		elSymbol := symbol.WithoutActive(a.analyzeExpecting(el, expected))
 		if !firstElSymbol.Equals(elSymbol) {
 			a.reportError(n.Token, fmt.Sprintf("type error: array elements must have the same type, expected %s, got %s", firstElSymbol.Type(), elSymbol.Type()))
+		} else if symbol.IsVague(firstElSymbol) {
+			firstElSymbol = elSymbol // an empty literal came first
 		}
 	}
 
@@ -614,13 +641,18 @@ func (a *Analyzer) analyzeMapLiteral(n *ast.MapLiteral) symbol.Symbol {
 		return symbol.NewMapSymbol(symbol.AnySymbol(), symbol.AnySymbol())
 	}
 
+	var expected symbol.Symbol
+	if m, ok := a.peekExpectedType().(*symbol.MapSymbol); ok {
+		expected = m.Value
+	}
 	var firstKeySymbol symbol.Symbol
 	var firstValueSymbol symbol.Symbol
 	first := true
 
-	for keyNode, valueNode := range n.Pairs {
-		keySym := a.analyze(keyNode)
-		valSym := a.analyze(valueNode)
+	for _, keyNode := range n.Keys() {
+		valueNode := n.Pairs[keyNode]
+		keySym := symbol.WithoutActive(a.analyzeExpecting(keyNode, nil))
+		valSym := symbol.WithoutActive(a.analyzeExpecting(valueNode, expected))
 
 		if first {
 			firstKeySymbol = keySym
@@ -630,8 +662,8 @@ func (a *Analyzer) analyzeMapLiteral(n *ast.MapLiteral) symbol.Symbol {
 			isValidKey := false
 			if keySym.Type() == environment.STRING_OBJ || keySym.Type() == environment.NUMBER_OBJ || keySym.Type() == environment.ANY_OBJ {
 				isValidKey = true
-			} else if structSym, ok := keySym.(*symbol.StructInstanceSymbol); ok {
-				if keyField, exists := structSym.Def.Fields["key"]; exists {
+			} else if structDef := symbol.StructDefinition(keySym); structDef != nil {
+				if keyField, exists := structDef.Fields["key"]; exists {
 					if fnSym, ok := keyField.Type.(*symbol.FunctionSymbol); ok {
 						if fnSym.ReturnType().Type() == environment.STRING_OBJ {
 							isValidKey = true
@@ -650,6 +682,8 @@ func (a *Analyzer) analyzeMapLiteral(n *ast.MapLiteral) symbol.Symbol {
 			}
 			if !firstValueSymbol.Equals(valSym) {
 				a.reportError(n.Token, fmt.Sprintf("type error: map literal has mixed value types, expected %s, got %s", firstValueSymbol.Type(), valSym.Type()))
+			} else if symbol.IsVague(firstValueSymbol) {
+				firstValueSymbol = valSym
 			}
 		}
 	}
@@ -851,14 +885,15 @@ func (a *Analyzer) analyzeStructLiteral(n *ast.StructLiteral) symbol.Symbol {
 	}
 
 	// Check excess fields and types
-	for fieldName, expr := range n.Fields {
+	for _, fieldName := range n.FieldNames() {
+		expr := n.Fields[fieldName]
 		fieldDef, exists := structDef.Fields[fieldName]
 		if !exists {
 			a.reportError(n.Token, fmt.Sprintf("semantic error: undefined field '%s' in struct literal", fieldName))
 			continue
 		}
 
-		valSym := a.analyze(expr)
+		valSym := a.analyzeExpecting(expr, fieldDef.Type)
 		if !fieldDef.Type.Equals(valSym) {
 			a.reportError(n.Token, fmt.Sprintf("type error: field '%s' expects %s, got %s", fieldName, fieldDef.Type.String(), valSym.String()))
 		}
@@ -1159,22 +1194,31 @@ func (a *Analyzer) analyzeConstStatement(n *ast.ConstStatement) symbol.Symbol {
 // analyzeImportStatement uses the ImportLoader to statically analyze the imported module
 func (a *Analyzer) analyzeImportStatement(n *ast.ImportStatement) symbol.Symbol {
 	modPath := n.Path
+	modID := modPath
 	modName := n.Name.Value
 
 	var modSymbol symbol.Symbol
 	if symbols, exportedTypes, ok := symbol.GetStandardModule(modPath); ok {
 		modSymbol = symbol.NewModuleSymbol(modName, symbols, exportedTypes, nil, nil, nil, modPath)
 	} else {
+		resolvedModPath, err := modules.Resolve(a.globalEnv.BaseDir, modPath)
+		if err != nil {
+			a.reportError(n.Token, fmt.Sprintf("semantic error: failed to import '%s': %v", modPath, err))
+			return symbol.AnySymbol()
+		}
+		modID = a.moduleID(modPath, resolvedModPath)
+		a.importedModuleIDs[n] = modID
+
 		// Check circular dependencies
-		if a.loading[modPath] {
+		if a.loading[modID] {
 			a.reportError(n.Token, fmt.Sprintf("circular import detected: '%s'", modPath))
 			return symbol.AnySymbol()
 		}
 
-		a.loading[modPath] = true
-		defer func() { a.loading[modPath] = false }()
+		a.loading[modID] = true
+		defer func() { a.loading[modID] = false }()
 
-		modProgram, resolvedModPath, err := modules.Load(a.globalEnv.BaseDir, modPath)
+		modProgram, _, err := modules.Load(a.globalEnv.BaseDir, modPath)
 		if err != nil {
 			a.reportError(n.Token, fmt.Sprintf("semantic error: failed to import '%s': %v", modPath, err))
 			return symbol.AnySymbol()
@@ -1182,11 +1226,11 @@ func (a *Analyzer) analyzeImportStatement(n *ast.ImportStatement) symbol.Symbol 
 
 		// Cache the parsed AST for the evaluator to reuse
 		if a.globalEnv != nil {
-			a.globalEnv.ModuleASTs[modPath] = modProgram
+			a.globalEnv.ModuleASTs[modID] = modProgram
 			if a.globalEnv.ModuleFilePaths == nil {
 				a.globalEnv.ModuleFilePaths = make(map[string]string)
 			}
-			a.globalEnv.ModuleFilePaths[modPath] = resolvedModPath
+			a.globalEnv.ModuleFilePaths[modID] = resolvedModPath
 		}
 
 		// modEnv's BaseDir is the RESOLVED module's own directory
@@ -1199,26 +1243,8 @@ func (a *Analyzer) analyzeImportStatement(n *ast.ImportStatement) symbol.Symbol 
 		// consumer would have its own internal imports resolve against the
 		// CONSUMER's directory instead of the package's own, since (before
 		// this fix) every nesting level inherited the same original
-		// top-level BaseDir no matter how deep. Confirmed safe to change:
-		// BaseDir has exactly one write site (NewEnvironment) and two read
-		// sites in the whole repo, both in this function; it feeds nothing
-		// else (not error text, not the ModuleASTs/ModuleFilePaths/
-		// ModuleAnalyzers cache keys, which are keyed by the raw import
-		// specifier string, not BaseDir or a resolved path).
-		//
-		// Known, deliberately deferred residual risk: the circular-import
-		// guard right above (a.loading[modPath]) is keyed by the raw
-		// specifier string too, not a resolved path. Two unrelated files in
-		// different directories that each have their own same-named
-		// relative import (e.g. two different "./helper"s pointing at two
-		// different files) could theoretically collide on that string key
-		// now that resolution is per-directory instead of globally
-		// anchored. Fixing that would need modules.Load's resolve step
-		// split out and run before the circular check above (currently the
-		// check runs first, before the path is even resolved) — a larger
-		// restructure, not needed for this fix, and nothing in this repo
-		// exercises the collision today.
-		modEnv := environment.NewEnvironment(filepath.Dir(resolvedModPath), modPath, true)
+		// top-level BaseDir no matter how deep.
+		modEnv := environment.NewEnvironment(filepath.Dir(resolvedModPath), modID, true)
 		modEnv.ModuleASTs = a.globalEnv.ModuleASTs
 		// Share these maps (not just re-derive them) so a TRANSITIVE import
 		// processed while analyzing this module — modAnalyzer's own
@@ -1228,6 +1254,7 @@ func (a *Analyzer) analyzeImportStatement(n *ast.ImportStatement) symbol.Symbol 
 		// copies (which nothing outside this module would ever see).
 		modEnv.ModuleAnalyzers = a.globalEnv.ModuleAnalyzers
 		modEnv.ModuleFilePaths = a.globalEnv.ModuleFilePaths
+		modEnv.ModuleIDs = a.globalEnv.ModuleIDs
 		modAnalyzer := New(modEnv)
 		modAnalyzer.loading = a.loading // Share loading state to detect circular dependencies
 		modSymbol = modAnalyzer.analyze(modProgram)
@@ -1236,7 +1263,7 @@ func (a *Analyzer) analyzeImportStatement(n *ast.ImportStatement) symbol.Symbol 
 			if a.globalEnv.ModuleAnalyzers == nil {
 				a.globalEnv.ModuleAnalyzers = make(map[string]interface{})
 			}
-			a.globalEnv.ModuleAnalyzers[modPath] = modAnalyzer
+			a.globalEnv.ModuleAnalyzers[modID] = modAnalyzer
 		}
 
 		if len(modAnalyzer.diagnosticErrors) > 0 {
@@ -1254,7 +1281,7 @@ func (a *Analyzer) analyzeImportStatement(n *ast.ImportStatement) symbol.Symbol 
 			a.reportError(n.Token, fmt.Sprintf("semantic error: '%s' is not a module", modPath))
 			return symbol.AnySymbol()
 		}
-		a.bindWildcardImport(n, modSym, modPath, modName)
+		a.bindWildcardImport(n, modSym, modID, modName)
 	}
 
 	if len(n.NamedImports) > 0 {
@@ -1265,11 +1292,53 @@ func (a *Analyzer) analyzeImportStatement(n *ast.ImportStatement) symbol.Symbol 
 		}
 
 		for _, named := range n.NamedImports {
-			a.bindNamedImport(named, modSym, modPath)
+			a.bindNamedImport(named, modSym, modPath, modID)
 		}
 	}
 
 	return modSymbol
+}
+
+// moduleID returns the name that identifies the module file at path, imported
+// as specifier: the specifier it was first imported with, plus a number if
+// that one already names another file.
+func (a *Analyzer) moduleID(specifier, path string) string {
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real
+	}
+	if id, ok := a.globalEnv.ModuleIDs[path]; ok {
+		return id
+	}
+
+	// Generated names are made of IDs without their punctuation, so "./a-b"
+	// and "./a_b" are the same there.
+	taken := make(map[string]bool, len(a.globalEnv.ModuleIDs))
+	for _, id := range a.globalEnv.ModuleIDs {
+		taken[wordCharacters(id)] = true
+	}
+	id := specifier
+	for i := 2; taken[wordCharacters(id)]; i++ {
+		id = fmt.Sprintf("%s_%d", specifier, i)
+	}
+	a.globalEnv.ModuleIDs[path] = id
+	return id
+}
+
+// wordCharacters returns s with an underscore in place of anything that can't
+// be part of a name.
+func wordCharacters(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return r
+		}
+		return '_'
+	}, s)
+}
+
+// ImportedModuleID returns the key under which the environment's module maps
+// keep the file an import names, or "" for a builtin or missing module.
+func (a *Analyzer) ImportedModuleID(n *ast.ImportStatement) string {
+	return a.importedModuleIDs[n]
 }
 
 // bindNamedImport binds one entry of `import { a, b } from mod` into the
@@ -1284,7 +1353,7 @@ func (a *Analyzer) analyzeImportStatement(n *ast.ImportStatement) symbol.Symbol 
 // bindWildcardImport's own two independent loops don't have. struct/union/
 // define names exist only in the type registry, so this is a no-op for
 // them: symExists is simply false.
-func (a *Analyzer) bindNamedImport(named *ast.Identifier, modSym *symbol.ModuleSymbol, modPath string) {
+func (a *Analyzer) bindNamedImport(named *ast.Identifier, modSym *symbol.ModuleSymbol, modPath, modID string) {
 	sym, symExists := modSym.GetSymbol(named.Value)
 	typeSym, typeExists := modSym.GetType(named.Value)
 
@@ -1310,7 +1379,7 @@ func (a *Analyzer) bindNamedImport(named *ast.Identifier, modSym *symbol.ModuleS
 		if existing, alreadyDeclared := a.findVarSymbolInScope(named.Value); alreadyDeclared && len(existing.WildcardModules) == 0 {
 			a.reportError(named.Token, fmt.Sprintf("import conflict: variable '%s' is already declared. Suggestion: create an alias for the module", named.Value))
 		} else {
-			a.declareImport(named.Value, sym, true, named.Token, modPath)
+			a.declareImport(named.Value, sym, true, named.Token, modID)
 		}
 	}
 
@@ -1350,7 +1419,7 @@ func (a *Analyzer) recordImportedNodeOrigin(named *ast.Identifier, modSym *symbo
 // Both loops iterate a sorted key list because GetSymbols/GetTypes hand back
 // live Go maps: unsorted iteration would make which wildcard wins, and the
 // module order inside ambiguity messages, vary between runs.
-func (a *Analyzer) bindWildcardImport(n *ast.ImportStatement, modSym *symbol.ModuleSymbol, modPath, modName string) {
+func (a *Analyzer) bindWildcardImport(n *ast.ImportStatement, modSym *symbol.ModuleSymbol, modID, modName string) {
 	symbols := modSym.GetSymbols()
 	valueNames := make([]string, 0, len(symbols))
 	for name := range symbols {
@@ -1384,7 +1453,7 @@ func (a *Analyzer) bindWildcardImport(n *ast.ImportStatement, modSym *symbol.Mod
 			if tok, ok := modSym.Definitions[name]; ok {
 				defTok = tok
 			}
-			a.declareWildcardImport(name, sym, defTok, modPath, modName)
+			a.declareWildcardImport(name, sym, defTok, modID, modName)
 		}
 	}
 
@@ -1490,6 +1559,7 @@ func (a *Analyzer) analyzeAssignStatement(n *ast.AssignStatement) symbol.Symbol 
 		// analyzeIdentifier's purity/moved-variable checks against a write
 		// target, not a read.
 		a.nodeSymbols[n.Name] = entry.Sym
+		a.nodeDefinitions[n.Name] = entry.DefinitionToken
 		a.enforcePurity(n.Name, n.Token)
 		expectedType := entry.Sym
 		if !expectedType.Equals(sym) && expectedType.Type() != environment.ANY_OBJ && sym.Type() != environment.ANY_OBJ {
@@ -1897,6 +1967,12 @@ func (a *Analyzer) reportMoveReactConflict(n *ast.PrefixExpression) bool {
 func (a *Analyzer) analyzePrefixExpression(n *ast.PrefixExpression) symbol.Symbol {
 	rightSymbol := a.analyze(n.Right)
 	switch n.Operator {
+	case "!", "-":
+		if a.reportNullable(n.Token, fmt.Sprintf("operator '%s'", n.Operator), rightSymbol) {
+			return symbol.AnySymbol()
+		}
+	}
+	switch n.Operator {
 	case "!":
 		if rightSymbol.Type() != environment.BOOLEAN_OBJ {
 			a.reportError(n.Token, fmt.Sprintf("type error: operator '!' requires a Boolean, got %s", rightSymbol.Type()))
@@ -1955,9 +2031,26 @@ func (a *Analyzer) analyzePrefixExpression(n *ast.PrefixExpression) symbol.Symbo
 
 // analyzeInfixExpression ensures that both the left and right operands
 // are of appropriate types for the given operator.
+// reportNullable reports the first of the values that can be nil, for a place
+// that needs the value itself. Type() doesn't tell the two apart, because a
+// nullable type gives the one of the value.
+func (a *Analyzer) reportNullable(token lexer.Token, place string, values ...symbol.Symbol) bool {
+	for _, value := range values {
+		if nullable, ok := symbol.WithoutActive(value).(*symbol.NullableSymbol); ok {
+			a.reportError(token, fmt.Sprintf("type error: %s requires a value that can't be nil, got %s: use '?>' to call a function with it if there is one", place, nullable))
+			return true
+		}
+	}
+	return false
+}
+
 func (a *Analyzer) analyzeInfixExpression(n *ast.InfixExpression) symbol.Symbol {
 	leftSymbol := a.analyze(n.Left)
 	rightSymbol := a.analyze(n.Right)
+
+	if n.Operator != "==" && n.Operator != "!=" && a.reportNullable(n.Token, fmt.Sprintf("operator '%s'", n.Operator), leftSymbol, rightSymbol) {
+		return symbol.AnySymbol()
+	}
 
 	if leftSymbol.Type() == environment.ANY_OBJ || rightSymbol.Type() == environment.ANY_OBJ {
 		return symbol.NewBasicSymbol(environment.ANY_OBJ)
@@ -2020,7 +2113,9 @@ func (a *Analyzer) analyzeInfixExpression(n *ast.InfixExpression) symbol.Symbol 
 // It returns the type of the consequence branch.
 func (a *Analyzer) analyzeIfExpression(n *ast.IfExpression) symbol.Symbol {
 	condSymbol := a.analyze(n.Condition)
-	if condSymbol.Type() != environment.BOOLEAN_OBJ && condSymbol.Type() != environment.ANY_OBJ {
+	if a.reportNullable(n.Token, "condition", condSymbol) {
+		// already reported
+	} else if condSymbol.Type() != environment.BOOLEAN_OBJ && condSymbol.Type() != environment.ANY_OBJ {
 		a.reportError(n.Token, fmt.Sprintf("type error: condition must be a Boolean, got %s", condSymbol.Type()))
 	}
 
@@ -2203,25 +2298,23 @@ func (a *Analyzer) analyzeCallExpression(n *ast.CallExpression) symbol.Symbol {
 			if len(n.TypeArguments) != len(fnSymbol.TypeParameters) {
 				a.reportError(n.Token, fmt.Sprintf("arity error: expected %d generic type arguments, got %d", len(fnSymbol.TypeParameters), len(n.TypeArguments)))
 			} else {
-				for i, typeArgName := range n.TypeArguments {
-					resolvedArg, ok := a.resolveTypeRef(n.Token, typeArgName)
-					if !ok {
-						a.reportError(n.Token, fmt.Sprintf("type error: cannot resolve type name for %s", typeArgName))
-						resolvedArg = symbol.AnySymbol()
-					}
-					tParam := fnSymbol.TypeParameters[i]
-					inferredTypes[tParam] = resolvedArg
-				}
+				inferredTypes = a.resolveTypeArguments(n.Token, fnSymbol, n.TypeArguments)
 			}
 		} else {
 			for i := range argsToCheck {
-				if i < len(fnSymbol.ParamTypes()) {
+				// An empty literal says nothing about the types.
+				if i < len(fnSymbol.ParamTypes()) && !isEmptyLiteral(argsToCheck[i]) {
 					expectedType := fnSymbol.ParamTypes()[i]
 					err := inferTypes(expectedType, argSymbols[i], inferredTypes)
 					if err != nil {
 						a.reportError(n.Token, fmt.Sprintf("type inference error: %v", err))
 					}
 				}
+			}
+		}
+		for i, arg := range argsToCheck {
+			if i < len(fnSymbol.ParamTypes()) && isEmptyLiteral(arg) {
+				argSymbols[i] = a.typeEmptyLiteral(arg, instantiate(fnSymbol.ParamTypes()[i], fnSymbol, inferredTypes))
 			}
 		}
 	} else if len(n.TypeArguments) > 0 {
@@ -2233,20 +2326,63 @@ func (a *Analyzer) analyzeCallExpression(n *ast.CallExpression) symbol.Symbol {
 
 		if i < len(fnSymbol.ParamTypes()) {
 			expectedType := fnSymbol.ParamTypes()[i]
-			// Substitute inferred types
-			finalExpected := substituteTypes(expectedType, inferredTypes)
-
-			if !finalExpected.Equals(argSymbol) {
+			if !instantiate(expectedType, fnSymbol, inferredTypes).Equals(argSymbol) {
+				finalExpected := substituteTypes(expectedType, inferredTypes)
 				a.reportError(n.Token, fmt.Sprintf("type error: argument %d expected %s, got %s", i+1, finalExpected.String(), argSymbol.String()))
 			}
 		}
 	}
 
+	if len(fnSymbol.TypeParameters) > 0 {
+		a.genericCalls[n] = newGenericCall(fnSymbol, inferredTypes)
+	}
+
 	if fnSymbol.ReturnType() != nil {
-		return substituteTypes(fnSymbol.ReturnType(), inferredTypes)
+		return instantiate(fnSymbol.ReturnType(), fnSymbol, inferredTypes)
 	}
 
 	return symbol.AnySymbol()
+}
+
+// isEmptyLiteral reports whether expr is an array or a map without items, or
+// an array of only those.
+func isEmptyLiteral(expr ast.Expression) bool {
+	switch e := expr.(type) {
+	case *ast.ArrayLiteral:
+		return !slices.ContainsFunc(e.Elements, func(element ast.Expression) bool { return !isEmptyLiteral(element) })
+	case *ast.MapLiteral:
+		return len(e.Pairs) == 0
+	}
+	return false
+}
+
+// typeEmptyLiteral gives an empty literal the type that its place asks for, and
+// returns the type it got.
+func (a *Analyzer) typeEmptyLiteral(expr ast.Expression, wanted symbol.Symbol) symbol.Symbol {
+	if nullable, ok := wanted.(*symbol.NullableSymbol); ok {
+		wanted = nullable.Underlying
+	}
+	var sym symbol.Symbol
+	switch e := expr.(type) {
+	case *ast.ArrayLiteral:
+		var item symbol.Symbol = symbol.AnySymbol()
+		if array, ok := wanted.(*symbol.ArraySymbol); ok {
+			item = array.ElementSymbol()
+		}
+		for i, element := range e.Elements {
+			if elementType := a.typeEmptyLiteral(element, item); i == 0 && item.Type() == environment.ANY_OBJ {
+				item = elementType
+			}
+		}
+		sym = symbol.NewArraySymbol(item)
+	default:
+		sym = symbol.NewMapSymbol(symbol.AnySymbol(), symbol.AnySymbol())
+		if m, ok := wanted.(*symbol.MapSymbol); ok {
+			sym = m
+		}
+	}
+	a.nodeSymbols[expr] = sym
+	return sym
 }
 
 // callArgSource records where one parameter slot's argument expression lives
@@ -2374,8 +2510,11 @@ func (a *Analyzer) resolveNamedCallArguments(n *ast.CallExpression, fnSymbol *sy
 
 // analyzeIndexExpression ensures the left side is an array or map and the index is valid.
 func (a *Analyzer) analyzeIndexExpression(n *ast.IndexExpression) symbol.Symbol {
-	leftSym := a.analyze(n.Left)
+	leftSym := symbol.WithoutActive(a.analyze(n.Left))
 	indexSym := a.analyze(n.Index)
+	if a.reportNullable(n.Token, "index", indexSym) {
+		indexSym = symbol.AnySymbol()
+	}
 
 	if leftSym.Type() == environment.ARRAY_OBJ {
 		if indexSym.Type() != environment.NUMBER_OBJ && indexSym.Type() != environment.ANY_OBJ {
@@ -2402,8 +2541,11 @@ func (a *Analyzer) analyzeIndexExpression(n *ast.IndexExpression) symbol.Symbol 
 // the index is a number, and then evaluates the assigned value.
 func (a *Analyzer) analyzeIndexAssignmentStatement(n *ast.IndexAssignmentStatement) symbol.Symbol {
 	a.enforcePurity(n.Left, n.Token)
-	leftSym := a.analyze(n.Left)
+	leftSym := symbol.WithoutActive(a.analyze(n.Left))
 	idxSym := a.analyze(n.Index)
+	if a.reportNullable(n.Token, "index", idxSym) {
+		idxSym = symbol.AnySymbol()
+	}
 	valSym := a.analyze(n.Value)
 
 	if leftSym.Type() == environment.ARRAY_OBJ {
@@ -2692,8 +2834,12 @@ func (a *Analyzer) analyzeSafePipeExpression(n *ast.SafePipeExpression) symbol.S
 	a.unwrappedPipeArgs[n.Left] = underlying
 	resultSym := a.analyzeCallExpression(n.Call)
 	delete(a.unwrappedPipeArgs, n.Left)
+	a.nodeSymbols[n.Call] = resultSym
 
 	if resultSym.Type() == environment.ANY_OBJ || resultSym.Type() == environment.NULL_OBJ {
+		return resultSym
+	}
+	if def, ok := resultSym.(*symbol.StructDefSymbol); ok && def.Name == "Nothing" {
 		return resultSym
 	}
 	if _, isNullable := resultSym.(*symbol.NullableSymbol); isNullable {

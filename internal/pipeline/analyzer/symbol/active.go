@@ -44,3 +44,12 @@ func (as *ActiveSymbol) Equals(other Symbol) bool {
 func (as *ActiveSymbol) String() string {
 	return fmt.Sprintf("active %s", as.Underlying.String())
 }
+
+// WithoutActive returns the type of what an active variable holds, and any
+// other type as it is.
+func WithoutActive(sym Symbol) Symbol {
+	if active, ok := sym.(*ActiveSymbol); ok {
+		return active.Underlying
+	}
+	return sym
+}
