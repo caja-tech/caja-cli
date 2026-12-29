@@ -2744,8 +2744,12 @@ func (a *Analyzer) analyzeSafePipeExpression(n *ast.SafePipeExpression) symbol.S
 	a.unwrappedPipeArgs[n.Left] = underlying
 	resultSym := a.analyzeCallExpression(n.Call)
 	delete(a.unwrappedPipeArgs, n.Left)
+	a.nodeSymbols[n.Call] = resultSym
 
 	if resultSym.Type() == environment.ANY_OBJ || resultSym.Type() == environment.NULL_OBJ {
+		return resultSym
+	}
+	if def, ok := resultSym.(*symbol.StructDefSymbol); ok && def.Name == "Nothing" {
 		return resultSym
 	}
 	if _, isNullable := resultSym.(*symbol.NullableSymbol); isNullable {

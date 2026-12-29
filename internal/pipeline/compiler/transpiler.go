@@ -789,7 +789,9 @@ func isNothingReturnType(sym symbol.Symbol) bool {
 // isNothingCall tells whether n is a call that gives no value, which Go only
 // accepts as a statement.
 func isNothingCall(n ast.Expression, ctx *transpileContext) bool {
-	if _, ok := n.(*ast.CallExpression); !ok {
+	switch n.(type) {
+	case *ast.CallExpression, *ast.SafePipeExpression:
+	default:
 		return false
 	}
 	sym, ok := ctx.analyzer.GetSymbol(n)
@@ -1544,10 +1546,8 @@ func transpileStatement(stmt ast.Statement, ctx *transpileContext) (string, erro
 				// forEachIndexed/_forEachIndexed wrapper pair, which is
 				// exactly this shape. Only skip the "_ = " wrap for that
 				// specific case; every other discarded value still needs it.
-				if callExpr, isCall := s.ReturnValue.(*ast.CallExpression); isCall {
-					if retSym, ok := a.GetSymbol(callExpr); ok && isNothingReturnType(retSym) {
-						return fmt.Sprintf("%s\n\treturn", val), nil
-					}
+				if isNothingCall(s.ReturnValue, ctx) {
+					return fmt.Sprintf("%s\n\treturn", val), nil
 				}
 				return fmt.Sprintf("_ = %s\n\treturn", val), nil
 			}
@@ -2351,7 +2351,15 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 			return "", err
 		}
 
-		return fmt.Sprintf("func(_val %s) %s { if _val != nil { return %s }; return nil }(%s)", leftGoType, resultGoType, callExpr, leftExpr), nil
+		if isNothingReturnType(resultSym) {
+			return fmt.Sprintf("func(_val %s) { if _val != nil { %s } }(%s)", leftGoType, callExpr, leftExpr), nil
+		}
+		give := "return " + callExpr
+		if callSym, _ := ctx.analyzer.GetSymbol(e.Call); resultGoType != "any" && ctx.mapSymbolToGoType(callSym) != resultGoType {
+			// The function gives a plain value, which can't be nil in Go.
+			give = fmt.Sprintf("v := %s; return &v", callExpr)
+		}
+		return fmt.Sprintf("func(_val %s) %s { if _val != nil { %s }; return nil }(%s)", leftGoType, resultGoType, give, leftExpr), nil
 	case *ast.StreamPipeExpression:
 		return transpileStreamPipeExpression(e, ctx)
 	case *ast.AsyncExpression:

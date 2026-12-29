@@ -782,3 +782,37 @@ let one = fn(who: User) -> map[User]Number { return {who: 3} }
 log.info("parameter", one(bob)[bob])
 `, "[INFO] ana 2\n[INFO] bob 1\n[INFO] parameter 3\n")
 }
+
+// BUG-23.
+func TestSafePipeIntoAFunctionThatGivesAPlainValue(t *testing.T) {
+	expectOutput(t, `import "log"
+type Point struct {
+	x Number
+}
+let size = fn(p: Point) -> Number { return p.x }
+let name = fn(p: Point) -> String { return "point ${p.x}" }
+let big = fn(p: Point) -> Boolean { return p.x > 1 }
+let grow = fn(p: Point) -> Point { return Point { x: p.x + 1 } }
+let show = fn(p: Point) -> Nothing { log.info("show", p.x) }
+let showAll = fn(p: Point?) -> Nothing { return p ?> show }
+let some: Point? = Point { x: 1 }
+let none: Point? = nil
+log.info("size", some ?> size)
+log.info("name", some ?> name)
+log.info("big", some ?> big)
+log.info("chain", some ?> grow ?> size)
+log.info("none", none ?> size)
+some ?> show
+none ?> show
+showAll(some)
+let shown = async some ?> show
+await shown
+`, `[INFO] size 1
+[INFO] name point 1
+[INFO] big false
+[INFO] chain 2
+[INFO] none nil
+[INFO] show 1
+[INFO] show 1
+[INFO] show 1`)
+}
