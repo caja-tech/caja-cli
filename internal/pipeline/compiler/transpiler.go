@@ -1101,7 +1101,8 @@ func Transpile(program *ast.Program, a *analyzer.Analyzer, opts TranspileOptions
 	finalBuf.WriteString("import \"os\"\n")
 	finalBuf.WriteString("import \"runtime\"\n")
 	finalBuf.WriteString("import \"strings\"\n")
-	if ctx.usedModules["reflect"] {
+	if ctx.usedModules["reflect"] || ctx.usedModules["http"] && ctx.usedModules["json"] {
+		// The JSON helpers of the http module need it.
 		finalBuf.WriteString("import \"reflect\"\n")
 	}
 	if ctx.usedModules["sort"] {

@@ -448,3 +448,15 @@ log.info("arrays", strings[0] + fmt[0])
 log.info("constraint", p != nil)
 `, "[INFO] sum 2 10 3 108\n[INFO] arrays 9\n[INFO] constraint true\n")
 }
+
+// BUG-11.
+func TestParseJSONIsTheOnlyUseOfHTTP(t *testing.T) {
+	expectOutput(t, `import "http"
+let data = http.parseJSON("{}")
+`, "")
+	expectOutput(t, `import "http"
+let size = memo fn(xs: [Number]) -> Number { return xs[0] }
+let response = http.ok("a")
+let one = size([1])
+`, "")
+}
