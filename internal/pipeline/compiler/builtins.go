@@ -2500,14 +2500,7 @@ func transpileBuiltinValue(module, fn string, ctx *transpileContext) (string, er
 	}
 	var typeParams string
 	if len(sym.TypeParameters) > 0 {
-		names := make([]string, len(sym.TypeParameters))
-		for i, param := range sym.TypeParameters {
-			names[i] = goName(param) + " any"
-			if module == "map" && param == "K" {
-				names[i] = goName(param) + " comparable"
-			}
-		}
-		typeParams = "[" + strings.Join(names, ", ") + "]"
+		typeParams = "[" + typeParameters(sym) + "]"
 	}
 	fmt.Fprintf(ctx.packageLevelCode, "func %s%s(%s) %s {\n\t%s\n}\n", name, typeParams, strings.Join(params, ", "), result, call)
 	return name, nil

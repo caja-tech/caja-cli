@@ -51,6 +51,11 @@ type transpileContext struct {
 	CurrentSourceFile string
 	packageLevelCode  *bytes.Buffer
 	inFunction        bool
+	// innerGenerics holds the Go names of the generic functions declared
+	// inside other functions, and genericName the one of the generic function
+	// being declared.
+	innerGenerics map[definition]string
+	genericName   string
 
 	// currentFunctionBody is the *ast.BlockStatement of the OUTERMOST
 	// enclosing caja function currently being transpiled — never a nested
@@ -1005,6 +1010,7 @@ func Transpile(program *ast.Program, a *analyzer.Analyzer, opts TranspileOptions
 		packageLevelCode:  &pkgLevelBuf,
 		CurrentSourceFile: topSourceFile,
 		topLevelFileName:  topSourceFile,
+		innerGenerics:     map[definition]string{},
 	}
 
 	// Prepend imported custom modules in topological order
@@ -1312,6 +1318,7 @@ func transpileMemoBinding(name string, fnLit *ast.FunctionLiteral, ctx *transpil
 		CurrentModulePath:         ctx.CurrentModulePath,
 		CurrentSourceFile:         ctx.CurrentSourceFile,
 		packageLevelCode:          ctx.packageLevelCode,
+		innerGenerics:             ctx.innerGenerics,
 		topLevelFileName:          ctx.topLevelFileName,
 		inFunction:                true,
 	}
@@ -1422,6 +1429,9 @@ func transpileStatement(stmt ast.Statement, ctx *transpileContext) (string, erro
 		}
 
 		sym, ok := a.GetSymbol(s)
+		if function := genericFunction(sym); function != nil {
+			return "", bindGenericFunction(s.Name, s.Value, function, ctx)
+		}
 		varType := ""
 		if ok {
 			varType = ctx.mapSymbolToGoType(sym)
@@ -1471,6 +1481,9 @@ func transpileStatement(stmt ast.Statement, ctx *transpileContext) (string, erro
 		}
 
 		sym, ok := a.GetSymbol(s)
+		if function := genericFunction(sym); function != nil {
+			return "", bindGenericFunction(s.Name, s.Value, function, ctx)
+		}
 		varType := ""
 		if ok {
 			varType = ctx.mapSymbolToGoType(sym)
@@ -1559,6 +1572,9 @@ func transpileStatement(stmt ast.Statement, ctx *transpileContext) (string, erro
 		return fmt.Sprintf("return %s", val), nil
 	case *ast.AssignStatement:
 		targetSym, _ := a.GetSymbol(s.Name)
+		if genericFunction(targetSym) != nil {
+			return "", fmt.Errorf("line %d: '%s' is a generic function, so it can't be replaced by another", s.Token.Line, s.Name.Value)
+		}
 		activeSym, isActive := targetSym.(*symbol.ActiveSymbol)
 		if isActive {
 			targetSym = activeSym.Underlying
@@ -1967,7 +1983,10 @@ func transpileReactiveCallExpression(callExpr *ast.CallExpression, deps []*ast.I
 // case instead, which calls this and then conditionally appends .Get().
 func resolveIdentifierGoName(e *ast.Identifier, ctx *transpileContext) string {
 	a := ctx.analyzer
-	_, filePath, ok := a.GetDefinition(e)
+	token, filePath, ok := a.GetDefinition(e)
+	if name, isGeneric := ctx.innerGenerics[definition{token, filePath}]; ok && isGeneric {
+		return name
+	}
 	// Deliberately compared against a.GlobalEnv().FileName here, NOT the
 	// stable ctx.topLevelFileName used for struct/union symbol names
 	// elsewhere: entry.FilePath (see analyzer/scope.go's declare/
@@ -2524,6 +2543,7 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 			CurrentModulePath:         ctx.CurrentModulePath,
 			CurrentSourceFile:         ctx.CurrentSourceFile,
 			packageLevelCode:          ctx.packageLevelCode,
+			innerGenerics:             ctx.innerGenerics,
 			topLevelFileName:          ctx.topLevelFileName,
 			inFunction:                true,
 		}
@@ -2552,11 +2572,7 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 
 		isGeneric := fnSym != nil && len(fnSym.TypeParameters) > 0
 		if isGeneric {
-			var typeParamsGo []string
-			for _, tp := range fnSym.TypeParameters {
-				typeParamsGo = append(typeParamsGo, fmt.Sprintf("%s comparable", goName(tp)))
-			}
-			goFunc = fmt.Sprintf("func %s[%s](%s)", prefixIdentifier(ctx, fnSym.Name), strings.Join(typeParamsGo, ", "), strings.Join(params, ", "))
+			goFunc = fmt.Sprintf("func %s[%s](%s)", ctx.genericName, typeParameters(fnSym), strings.Join(params, ", "))
 		}
 
 		if retType != "" {
@@ -2564,9 +2580,7 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 		}
 
 		if isGeneric {
-			if ctx.packageLevelCode != nil {
-				ctx.packageLevelCode.WriteString(fmt.Sprintf("%s %s\n", goFunc, body))
-			}
+			ctx.packageLevelCode.WriteString(fmt.Sprintf("%s %s\n", goFunc, body))
 			return "", nil
 		}
 

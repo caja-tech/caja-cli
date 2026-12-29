@@ -947,3 +947,71 @@ log.info("outside", inc(1) + array.len(names))
 [INFO] module 11
 [INFO] outside 13`)
 }
+
+// BUG-30.
+func TestGenericFunctionInsideAFunction(t *testing.T) {
+	expectOutput(t, `import "log"
+import "array"
+let same = fn<T>(v: T) -> T { return v }
+let first = fn(n: Number) -> Number {
+	let same = fn<T>(v: T) -> T { return v }
+	let pair = fn<T>(v: T) -> [T] { return [same(v), v] }
+	return array.len(pair("a")) + same(n)
+}
+let second = fn(n: Number) -> Number {
+	let same = fn<T>(v: T) -> Number { return 100 }
+	return same(n)
+}
+if (first(1) > 0) {
+	let seven = fn<T>(v: T) -> Number { return 7 }
+	log.info("if", seven("a"))
+}
+log.info("first", first(1))
+log.info("second", second(1))
+log.info("same", same(1))
+`, "[INFO] if 7\n[INFO] first 3\n[INFO] second 100\n[INFO] same 1\n")
+	expectFailure(t, `let f = fn(k: Number) -> Number {
+	let plus = fn<T>(v: T) -> Number { return k }
+	return plus(1)
+}
+f(1)
+`, "line 2: the generic function 'plus' can't use 'k', which is declared around it")
+}
+
+// BUG-31.
+func TestGenericFunctionUnderAnotherName(t *testing.T) {
+	expectOutputOfFiles(t, map[string]string{
+		"lib.caja": "import \"array\"\nlet wrap = fn<T>(v: T) -> [T] { return [v] }\nlet size = array.len\n",
+	}, `import "log"
+import "array"
+import "./lib"
+let size = array.len
+const last = array.last
+let same = fn<T>(v: T) -> T { return v }
+let other = same
+let again = other
+let wrap = lib.wrap
+let use = fn(xs: [Number], f: fn([Number]) -> Number) -> Number { return f(xs) }
+let inside = fn(xs: [String]) -> Number {
+	let size = array.len
+	return size(xs)
+}
+log.info("built-in", size([1, 2, 3]) + size(["a"]))
+log.info("const", last([1, 2, 3]))
+log.info("as an argument", use([1, 2], size))
+log.info("in a function", inside(["a", "b"]))
+log.info("own", again("a"))
+log.info("module", wrap(1))
+log.info("module", lib.size([1]))
+`, `[INFO] built-in 4
+[INFO] const 3
+[INFO] as an argument 2
+[INFO] in a function 2
+[INFO] own a
+[INFO] module [1]
+[INFO] module 1`)
+	expectFailure(t, `import "array"
+let pick = array.head
+pick = array.last
+`, "line 3: 'pick' is a generic function, so it can't be replaced by another")
+}
