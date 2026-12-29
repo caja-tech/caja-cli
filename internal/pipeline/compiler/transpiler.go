@@ -2522,8 +2522,9 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 			usedModules:               ctx.usedModules,
 			CurrentModulePath:         ctx.CurrentModulePath,
 			CurrentSourceFile:         ctx.CurrentSourceFile,
+			packageLevelCode:          ctx.packageLevelCode,
 			topLevelFileName:          ctx.topLevelFileName,
-			inFunction:            true,
+			inFunction:                true,
 		}
 		if fnSym != nil {
 			fnCtx.currentFuncName = fnSym.Name

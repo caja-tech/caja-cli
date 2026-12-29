@@ -895,3 +895,19 @@ log.info("wrap", wrap(2)[0] + 1)
 [INFO] explicit [a]
 [INFO] wrap 3`)
 }
+
+// BUG-28.
+func TestBuiltInAsAValueInsideAFunction(t *testing.T) {
+	expectOutput(t, `import "log"
+import "math"
+import "array"
+let apply = fn(n: Number) -> Number {
+	let g = math.abs
+	return g(n)
+}
+let use = fn(xs: [Number], f: fn([Number]) -> Number) -> Number { return f(xs) }
+let total = fn(xs: [Number]) -> Number { return use(xs, array.len) + use(xs, array.head) }
+log.info("abs", apply(-1))
+log.info("total", total([5, 6]))
+`, "[INFO] abs 1\n[INFO] total 7\n")
+}
