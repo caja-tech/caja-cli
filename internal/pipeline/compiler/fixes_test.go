@@ -623,3 +623,22 @@ await third
 [INFO] say b
 [INFO] built-in c`)
 }
+
+func TestStreamStagesThatReturnNothing(t *testing.T) {
+	expectOutput(t, `import "log"
+let say = fn(n: Number) -> Nothing { log.info("say", n) }
+let double = fn(n: Number) -> Number { return n * 2 }
+let both = fn(a: Number, b: Number) -> Nothing { log.info("both", a + b) }
+let ns = [1, 2]
+ns |>> say
+ns |>> double |>> say
+let results = ns |>> (double & double) |>> both
+log.info("done", ns)
+`, `[INFO] say 1
+[INFO] say 2
+[INFO] say 2
+[INFO] say 4
+[INFO] both 4
+[INFO] both 8
+[INFO] done [1, 2]`)
+}

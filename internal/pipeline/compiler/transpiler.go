@@ -792,6 +792,11 @@ func (ctx *transpileContext) mapSymbolToGoType(sym symbol.Symbol) string {
 	if sym == nil {
 		return "any"
 	}
+	if structDef, ok := sym.(*symbol.StructDefSymbol); ok && structDef.Name == "Nothing" {
+		// As a part of another type, such as the array a stream gives. A
+		// function that returns it has no result in Go.
+		return "any"
+	}
 
 	if constraint, ok := sym.(*symbol.ConstraintSymbol); ok {
 		return "*" + goName(constraint.Name)
@@ -2648,7 +2653,7 @@ func transpileStreamPipeExpression(e *ast.StreamPipeExpression, ctx *transpileCo
 			if err != nil {
 				return "", err
 			}
-			stageBody.WriteString(fmt.Sprintf("out := %s\n", callExpr))
+			writeStageResult(&stageBody, stage, callExpr, ctx)
 		}
 
 		buf.WriteString(fmt.Sprintf("%s := make(chan %s)\n", outCh, outElemType))
@@ -2732,9 +2737,19 @@ func writeJoinStageBody(buf *bytes.Buffer, stage *ast.StreamPipeExpression, ctx 
 	if err != nil {
 		return err
 	}
-	buf.WriteString(fmt.Sprintf("out := %s\n", callExpr))
+	writeStageResult(buf, stage, callExpr, ctx)
 
 	return nil
+}
+
+// writeStageResult puts what a stage gives for an element in out. That is nil
+// for a function that returns nothing.
+func writeStageResult(buf *bytes.Buffer, stage *ast.StreamPipeExpression, callExpr string, ctx *transpileContext) {
+	if sym, ok := ctx.analyzer.GetStreamStageType(stage); ok && isNothingReturnType(sym) {
+		buf.WriteString(fmt.Sprintf("%s\nvar out any\n", callExpr))
+		return
+	}
+	buf.WriteString(fmt.Sprintf("out := %s\n", callExpr))
 }
 
 // transpileAsyncExpression compiles `async <expr>` to an IIFE that starts a
