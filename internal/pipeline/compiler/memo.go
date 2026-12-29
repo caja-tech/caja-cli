@@ -5,20 +5,26 @@ import (
 	"caja-cli/internal/pipeline/ast"
 )
 
-// capture is a variable of the code around a function that the function reads.
-type capture struct {
+// memoCapture is a variable of the code around a function that the function reads.
+type memoCapture struct {
 	code   string // reads it
 	goType string
 }
 
 // changingCaptures returns what the memo function name captures that may have
 // another value in a later call, which makes it a part of the cache key.
-func changingCaptures(name string, function *ast.FunctionLiteral, ctx *transpileContext) ([]capture, error) {
-	var captures []capture
+func changingCaptures(name string, function *ast.FunctionLiteral, ctx *transpileContext) ([]memoCapture, error) {
+	var captures []memoCapture
 	seen := map[definition]bool{}
 	written := writtenVariables(ctx)
 	unknown := ctx.currentFunctionBody == nil // in a block of the top level
-	for _, variable := range capturedLocals(function, ctx) {
+	variables, generics := capturedLocals(function, ctx)
+	for _, generic := range generics {
+		for _, captured := range generic.captures {
+			variables = append(variables, captured.variable)
+		}
+	}
+	for _, variable := range variables {
 		token, file, _ := ctx.analyzer.GetDefinition(variable)
 		place := definition{token, file}
 		sym, _ := ctx.analyzer.GetSymbol(variable)
@@ -30,7 +36,7 @@ func changingCaptures(name string, function *ast.FunctionLiteral, ctx *transpile
 		if err != nil {
 			return nil, err
 		}
-		captures = append(captures, capture{code, ctx.mapSymbolToGoType(symbol.WithoutActive(sym))})
+		captures = append(captures, memoCapture{code, ctx.mapSymbolToGoType(symbol.WithoutActive(sym))})
 	}
 	return captures, nil
 }

@@ -51,11 +51,9 @@ type transpileContext struct {
 	CurrentSourceFile string
 	packageLevelCode  *bytes.Buffer
 	inFunction        bool
-	// innerGenerics holds the Go names of the generic functions declared
-	// inside other functions, and genericName the one of the generic function
-	// being declared.
-	innerGenerics map[definition]string
-	genericName   string
+	// genericContext is what is known about the generic functions around the
+	// code, for generics.go.
+	genericContext
 
 	// currentFunctionBody is the *ast.BlockStatement of the OUTERMOST
 	// enclosing caja function currently being transpiled — never a nested
@@ -1032,7 +1030,7 @@ func Transpile(program *ast.Program, a *analyzer.Analyzer, opts TranspileOptions
 		packageLevelCode:  &pkgLevelBuf,
 		CurrentSourceFile: topSourceFile,
 		topLevelFileName:  topSourceFile,
-		innerGenerics:     map[definition]string{},
+		genericContext:    newGenericContext(),
 	}
 
 	// Prepend imported custom modules in topological order
@@ -1341,7 +1339,7 @@ func transpileMemoBinding(name string, fnLit *ast.FunctionLiteral, ctx *transpil
 		CurrentModulePath:         ctx.CurrentModulePath,
 		CurrentSourceFile:         ctx.CurrentSourceFile,
 		packageLevelCode:          ctx.packageLevelCode,
-		innerGenerics:             ctx.innerGenerics,
+		genericContext:            ctx.genericContext,
 		topLevelFileName:          ctx.topLevelFileName,
 		inFunction:                true,
 	}
@@ -1454,7 +1452,7 @@ func transpileStatement(stmt ast.Statement, ctx *transpileContext) (string, erro
 
 		sym, ok := a.GetSymbol(s)
 		if function := genericFunction(sym); function != nil {
-			return "", bindGenericFunction(s.Name, s.Value, function, ctx)
+			return bindGenericFunction(s.Name, s.Value, function, ctx)
 		}
 		varType := ""
 		if ok {
@@ -1506,7 +1504,7 @@ func transpileStatement(stmt ast.Statement, ctx *transpileContext) (string, erro
 
 		sym, ok := a.GetSymbol(s)
 		if function := genericFunction(sym); function != nil {
-			return "", bindGenericFunction(s.Name, s.Value, function, ctx)
+			return bindGenericFunction(s.Name, s.Value, function, ctx)
 		}
 		varType := ""
 		if ok {
@@ -1711,7 +1709,11 @@ func transpileStatement(stmt ast.Statement, ctx *transpileContext) (string, erro
 			if len(s.TypeParameters) > 0 {
 				var tps, names []string
 				for _, tp := range s.TypeParameters {
-					tps = append(tps, fmt.Sprintf("%s any", goName(tp)))
+					constraint := "any"
+					if def, ok := a.GetSymbol(s); ok && isKeyOfStruct(symbol.StructDefinition(def), tp, nil) {
+						constraint = "comparable"
+					}
+					tps = append(tps, goName(tp)+" "+constraint)
 					names = append(names, goName(tp))
 				}
 				structName = fmt.Sprintf("%s[%s]", baseName, strings.Join(tps, ", "))
@@ -2023,8 +2025,11 @@ func transpileReactiveCallExpression(callExpr *ast.CallExpression, deps []*ast.I
 // case instead, which calls this and then conditionally appends .Get().
 func resolveIdentifierGoName(e *ast.Identifier, ctx *transpileContext) string {
 	a := ctx.analyzer
+	if generic := innerGenericOf(e, ctx); generic != nil {
+		return generic.name
+	}
 	token, filePath, ok := a.GetDefinition(e)
-	if name, isGeneric := ctx.innerGenerics[definition{token, filePath}]; ok && isGeneric {
+	if name, isCaptured := ctx.captured[definition{token, filePath}]; ok && isCaptured {
 		return name
 	}
 	// Deliberately compared against a.GlobalEnv().FileName here, NOT the
@@ -2091,6 +2096,9 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 			ctx.usedTaskReads[e] = true
 			return name, nil
 		}
+		if generic := innerGenericOf(e, ctx); generic != nil && generic.isMaker {
+			return makeFunctionFor(e, generic, target, ctx)
+		}
 		name := resolveIdentifierGoName(e, ctx)
 		// An ordinary read of an `active` identifier transparently unwraps
 		// to its underlying value here — the one, centralized place every
@@ -2108,6 +2116,8 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 			}
 		}
 		return name, nil
+	case *ast.GenericIdentifier:
+		return transpileGenericIdentifier(e, ctx)
 	case *ast.NumberLiteral:
 		return formatNumberLiteral(e.Value), nil
 	case *ast.StringLiteral:
@@ -2464,7 +2474,7 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 			}
 		}
 
-		fn, err := transpileExpression(e.Function, ctx, "")
+		fn, err := transpileCallee(e, ctx)
 		if err != nil {
 			return "", err
 		}
@@ -2585,7 +2595,7 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 			CurrentModulePath:         ctx.CurrentModulePath,
 			CurrentSourceFile:         ctx.CurrentSourceFile,
 			packageLevelCode:          ctx.packageLevelCode,
-			innerGenerics:             ctx.innerGenerics,
+			genericContext:            ctx.genericContext,
 			topLevelFileName:          ctx.topLevelFileName,
 			inFunction:                true,
 		}
@@ -2613,15 +2623,15 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 		goFunc := fmt.Sprintf("func(%s)", strings.Join(params, ", "))
 
 		isGeneric := fnSym != nil && len(fnSym.TypeParameters) > 0
-		if isGeneric {
-			goFunc = fmt.Sprintf("func %s[%s](%s)", ctx.genericName, typeParameters(fnSym), strings.Join(params, ", "))
+		if isGeneric && !ctx.declared.isMaker {
+			goFunc = fmt.Sprintf("func %s[%s](%s)", ctx.declared.name, ctx.declared.params, strings.Join(params, ", "))
 		}
 
 		if retType != "" {
 			goFunc += " " + retType
 		}
 
-		if isGeneric {
+		if isGeneric && !ctx.declared.isMaker {
 			ctx.packageLevelCode.WriteString(fmt.Sprintf("%s %s\n", goFunc, body))
 			return "", nil
 		}
@@ -3093,12 +3103,8 @@ func transpileCallWithArgs(fn string, call *ast.CallExpression, callee ast.Expre
 		argStrs[i] = nestNullable(argStr, parameterType(function, i), target, ctx)
 	}
 	if isGeneric {
-		if needsTypeArguments(call, generic, ctx) {
-			typeArgs := make([]string, len(generic.TypeArguments))
-			for i, typeArg := range generic.TypeArguments {
-				typeArgs[i] = ctx.mapSymbolToGoType(typeArg)
-			}
-			fn = fmt.Sprintf("%s[%s]", fn, strings.Join(typeArgs, ", "))
+		if inner := innerGenericOf(callee, ctx); (inner == nil || !inner.isMaker) && needsTypeArguments(call, generic) {
+			fn = fmt.Sprintf("%s[%s]", fn, strings.Join(goTypes(generic.TypeArguments, ctx), ", "))
 		}
 		result, _ := ctx.analyzer.GetSymbol(call)
 		return flattenNullable(fmt.Sprintf("%s(%s)", fn, strings.Join(argStrs, ", ")), generic.Function.ReturnType(), result, ctx), nil

@@ -4661,3 +4661,30 @@ func TestElementsOfActiveVariablesHaveTypes(t *testing.T) {
 		},
 	})
 }
+
+// BUG-42.
+func TestTypeArgumentsWithoutACall(t *testing.T) {
+	same := "let same = fn<T>(v: T) -> T { return v }\n"
+	runTestScenarios(t, []testScenario{
+		{
+			name:           "too many",
+			input:          same + "let a = same::<Number, String>\n",
+			expectedErrors: []string{"expected 1 generic type arguments, got 2"},
+		},
+		{
+			name:           "not a generic function",
+			input:          "let n = 1\nlet a = n::<Number>\n",
+			expectedErrors: []string{"'n' is not a generic function"},
+		},
+		{
+			name:           "unknown type",
+			input:          same + "let a = same::<Nope>\n",
+			expectedErrors: []string{"cannot resolve type name for Nope"},
+		},
+		{
+			name:           "another type",
+			input:          same + "let a: fn(String) -> String = same::<Number>\n",
+			expectedErrors: []string{"cannot assign"},
+		},
+	})
+}

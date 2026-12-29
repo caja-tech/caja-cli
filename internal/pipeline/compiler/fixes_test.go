@@ -970,12 +970,6 @@ log.info("first", first(1))
 log.info("second", second(1))
 log.info("same", same(1))
 `, "[INFO] if 7\n[INFO] first 3\n[INFO] second 100\n[INFO] same 1\n")
-	expectFailure(t, `let f = fn(k: Number) -> Number {
-	let plus = fn<T>(v: T) -> Number { return k }
-	return plus(1)
-}
-f(1)
-`, "line 2: the generic function 'plus' can't use 'k', which is declared around it")
 }
 
 // BUG-31.
@@ -1427,4 +1421,111 @@ if (p?.seen) {
 [INFO] item 8
 [INFO] if 2`)
 	expectFailure(t, program+"log.info(\"sum\", none?.x + 1)\n", "value is nil\n    at")
+}
+
+// BUG-41.
+func TestFunctionAsATypeArgument(t *testing.T) {
+	expectOutput(t, `import "log"
+import "map"
+import "array"
+type Bag<K> struct {
+	items map[K]Number
+}
+let same = fn<T>(v: T) -> T { return v }
+let equal = fn<T>(a: T, b: T) -> Boolean { return a == b }
+let both = fn<T>(a: T, b: T) -> [T] { return [a, b] }
+let one = fn(n: Number) -> Number { return n + 1 }
+let two = fn(n: Number) -> Number { return n + 2 }
+log.info("same", same(one)(1))
+log.info("both", both(one, two)[1](1))
+log.info("equal", [equal(one, one), equal(one, two), equal(1, 1), equal([1], [1])])
+
+let count = fn<K, V>(m: map[K]V) -> Number { return m |> map.keys |> array.len }
+let countAgain = fn<K, V>(m: map[K]V) -> Number { return count(m) }
+let items = fn<K>(b: Bag<K>) -> Number { return countAgain(b.items) }
+log.info("keys", items(Bag::<String> { items: {"a": 1} }))
+`, `[INFO] same 2
+[INFO] both 3
+[INFO] equal [true, false, true, true]
+[INFO] keys 1`)
+}
+
+// BUG-42.
+func TestGenericFunctionWithTypeArgumentsAsAValue(t *testing.T) {
+	expectOutput(t, `import "log"
+import "array"
+type Point struct {
+	x Number
+}
+let same = fn<T>(v: T) -> T { return v }
+let isNil = fn<T>(v: T?) -> Boolean { return v == nil }
+let use = fn(f: fn(Number) -> Number) -> Number { return f(4) }
+let size = array.len
+let g = same::<Number>
+let sizeOf = size::<Number>
+let noPoint = isNil::<Point>
+log.info("g", [g(3), use(same::<Number>), sizeOf([1, 2])])
+log.info("nil", [noPoint(nil), noPoint(Point { x: 1 })])
+`, `[INFO] g [3, 4, 2]
+[INFO] nil [true, false]`)
+}
+
+// BUG-43.
+func TestGenericFunctionUsesTheVariablesAroundIt(t *testing.T) {
+	expectOutput(t, `import "log"
+let changes = fn(n: Number) -> [Number] {
+	let k = n
+	let get = fn<T>(v: T) -> Number { return k }
+	let before = get("x")
+	k = k + 1
+	let again = fn<T>(v: T) -> Number { return get(v) }
+	let other = get
+	let value = get::<String>
+	return [before, get(1), again(true), other(1), value("z")]
+}
+log.info("changes", changes(1))
+let pair = fn<T>(v: T) -> [T] {
+	let make = fn<U>(u: U) -> [T] { return [v, v] }
+	return make(1)
+}
+log.info("pair", pair("s"))
+let deep = fn(n: Number) -> Number {
+	let a = fn<T>(v: T) -> Number {
+		let b = fn<U>(u: U) -> Number { return n }
+		return b(v) + 1
+	}
+	return a("q")
+}
+log.info("deep", deep(5))
+let calls = fn(n: Number) -> Number {
+	let down = fn<T>(v: T, i: Number) -> Number {
+		if (i == 0) {
+			return n
+		}
+		return down(v, i - 1)
+	}
+	return down("a", 3)
+}
+log.info("calls", [calls(9), calls(8)])
+let inMemo = fn(n: Number) -> [Number] {
+	let k = n
+	let get = fn<T>(v: T) -> Number { return k }
+	let cached = memo fn(i: Number) -> Number { return get(i) + i }
+	let a = cached(1)
+	k = 5
+	return [a, cached(1)]
+}
+log.info("memo", inMemo(1))
+`, `[INFO] changes [1, 2, 2, 2, 2]
+[INFO] pair [s, s]
+[INFO] deep 6
+[INFO] calls [9, 8]
+[INFO] memo [2, 6]`)
+	expectFailure(t, `let outer = fn<T>(v: T) -> T {
+	let inner = fn<T>(u: T) -> Boolean { return v == nil }
+	inner(1)
+	return v
+}
+outer(2)
+`, "the type parameter 'T' of 'inner' has the name of one around it")
 }

@@ -2521,7 +2521,7 @@ func transpileBuiltinValue(module, fn string, ctx *transpileContext) (string, er
 	}
 	var typeParams string
 	if len(sym.TypeParameters) > 0 {
-		typeParams = "[" + typeParameters(sym) + "]"
+		typeParams = "[" + typeParameters(sym, ctx) + "]"
 	}
 	fmt.Fprintf(ctx.packageLevelCode, "func %s%s(%s) %s {\n\t%s\n}\n", name, typeParams, strings.Join(params, ", "), result, call)
 	return name, nil
