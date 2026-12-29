@@ -1154,8 +1154,8 @@ func Transpile(program *ast.Program, a *analyzer.Analyzer, opts TranspileOptions
 	finalBuf.WriteString("import \"os\"\n")
 	finalBuf.WriteString("import \"runtime\"\n")
 	finalBuf.WriteString("import \"strings\"\n")
-	if ctx.usedModules["reflect"] || ctx.usedModules["http"] && ctx.usedModules["json"] {
-		// The JSON helpers of the http module need it.
+	if ctx.usedModules["reflect"] || ctx.usedModules["json"] {
+		// caja_to_jsonable needs it.
 		finalBuf.WriteString("import \"reflect\"\n")
 	}
 	if ctx.usedModules["sort"] {
@@ -1200,7 +1200,7 @@ func Transpile(program *ast.Program, a *analyzer.Analyzer, opts TranspileOptions
 		finalBuf.WriteString("import \"path/filepath\"\n")
 	}
 
-	importsTime := strings.Contains(bodyCode, "time.") || ctx.usedModules["time"] || ctx.usedModules["http"]
+	importsTime := strings.Contains(bodyCode, "time.") || ctx.usedModules["time"] || ctx.usedModules["http"] || ctx.usedModules["json"]
 	if importsTime {
 		finalBuf.WriteString("import \"time\"\n")
 	}

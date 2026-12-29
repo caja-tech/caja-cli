@@ -1489,3 +1489,30 @@ let f = fn(n: Number) -> Number {
 log.info("f", f(1))
 `, "[INFO] f 1")
 }
+
+// BUG-46.
+func TestLogExportWritesPlainJSON(t *testing.T) {
+	expectOutput(t, `import "log"
+type Person struct {
+	name String
+	born Date
+	tags [String]
+}
+log.export("text")
+log.export([1, 2.5])
+log.export({"b": [1], "a": []})
+log.export([Person { name: "Ana", born: '2026-12-28', tags: ["x"] }])
+`, `"text"
+[1,2.5]
+{"a":[],"b":[1]}
+[{"born":"2026-12-28","name":"Ana","tags":["x"]}]`)
+}
+
+// BUG-47.
+func TestRandomNumbersWithoutOtherMath(t *testing.T) {
+	expectOutput(t, `import "log"
+import "math"
+let n = math.rand()
+log.info("in range", n >= 0 and n < 1)
+`, "[INFO] in range true")
+}
