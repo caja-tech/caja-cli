@@ -2422,6 +2422,52 @@ func transpileBuiltinProperty(module string, prop string, ctx *transpileContext)
 		}
 	}
 
-	// Fallback to capitalizing first letter
-	return fmt.Sprintf("%s.%s", module, strings.Title(prop)), nil
+	return transpileBuiltinValue(module, prop, ctx)
+}
+
+// transpileBuiltinValue returns the name of a Go function that calls a
+// built-in, for a built-in that is used as a value.
+func transpileBuiltinValue(module, fn string, ctx *transpileContext) (string, error) {
+	functions, _, _ := symbol.GetStandardModule(module)
+	sym, ok := functions[fn].(*symbol.FunctionSymbol)
+	if !ok || module == "cast" {
+		// The analyzer doesn't know the type of these, and what cast.to does
+		// depends on the types of its arguments.
+		return "", fmt.Errorf("%s.%s can't be used as a value: call it inside a function instead", module, fn)
+	}
+	name := "caja_value_" + module + "_" + fn
+	if ctx.usedModules[name] {
+		return name, nil
+	}
+	ctx.usedModules[name] = true
+
+	args := make([]ast.Expression, len(sym.ParamTypes()))
+	params := make([]string, len(args))
+	for i, typ := range sym.ParamTypes() {
+		param := fmt.Sprintf("caja_arg%d", i+1)
+		args[i] = &ast.Identifier{Value: param}
+		params[i] = param + " " + ctx.mapSymbolToGoType(typ)
+	}
+	call, err := transpileBuiltinCall(module, fn, args, ctx)
+	if err != nil {
+		return "", err
+	}
+	result := ""
+	if !isNothingReturnType(sym.ReturnType()) {
+		result = ctx.mapSymbolToGoType(sym.ReturnType())
+		call = "return " + call
+	}
+	var typeParams string
+	if len(sym.TypeParameters) > 0 {
+		names := make([]string, len(sym.TypeParameters))
+		for i, param := range sym.TypeParameters {
+			names[i] = goName(param) + " any"
+			if module == "map" && param == "K" {
+				names[i] = goName(param) + " comparable"
+			}
+		}
+		typeParams = "[" + strings.Join(names, ", ") + "]"
+	}
+	fmt.Fprintf(ctx.packageLevelCode, "func %s%s(%s) %s {\n\t%s\n}\n", name, typeParams, strings.Join(params, ", "), result, call)
+	return name, nil
 }

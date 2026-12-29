@@ -515,3 +515,38 @@ func TestParseOfAnInvalidDate(t *testing.T) {
 			fmt.Sprintf("invalid date '%s': write it like 2026-12-28", text))
 	}
 }
+
+// BUG-14.
+func TestBuiltinsAsValues(t *testing.T) {
+	expectOutput(t, `import "log"
+import "array"
+import "http"
+import "map"
+import "math"
+import { trim } from "string"
+import "string"
+let apply = fn(f: fn(String) -> String, text: String) -> String { return f(text) }
+log.info("argument", apply(string.toUpper, "é"))
+log.info("named import", apply(trim, " a "))
+let root = math.sqrt
+log.info("variable", root(9))
+let functions = [math.floor, math.ceil]
+log.info("in an array", functions[1](1.5))
+let measure = fn(f: fn([Number]) -> Number) -> Number { return f([1, 2]) }
+log.info("generic", measure(array.len) + measure(array.head))
+let keysOf = fn(f: fn(map[String]Number) -> [String]) -> [String] { return f({"a": 1}) }
+log.info("keys", keysOf(map.keys))
+let respond = fn(f: fn(String) -> http.Response) -> http.Response { return f("no") }
+log.info("response", respond(http.notFound).status)
+log.info("stream", ["a", "b"] |>> string.toUpper)
+`, `[INFO] argument É
+[INFO] named import a
+[INFO] variable 3
+[INFO] in an array 2
+[INFO] generic 3
+[INFO] keys [a]
+[INFO] response 404
+[INFO] stream [A, B]
+`)
+	expectFailure(t, "import \"date\"\nlet f = [date.year]\n", "date.year can't be used as a value")
+}

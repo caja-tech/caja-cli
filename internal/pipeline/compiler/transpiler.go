@@ -2391,9 +2391,7 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 		objSym, _ := a.GetSymbol(e.Object)
 		if modSym, ok := objSym.(*symbol.ModuleSymbol); ok {
 			if builtinModules[modSym.Name()] {
-				if ident, ok := e.Object.(*ast.Identifier); ok {
-					return transpileBuiltinProperty(ident.Value, e.Property.Value, ctx)
-				}
+				return transpileBuiltinProperty(modSym.Name(), e.Property.Value, ctx)
 			} else if modSym.FilePath != "" {
 				return sanitizeIdentifier(modSym.FilePath) + "_" + e.Property.Value, nil
 			}
