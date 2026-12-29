@@ -1188,3 +1188,113 @@ log.info("map", {"a": [], "b": [1]})
 [INFO] last [[1], []]
 [INFO] map {a: [], b: [1]}`)
 }
+
+// BUG-35.
+func TestEqualityByContent(t *testing.T) {
+	expectOutput(t, `import "log"
+import "date"
+type Point struct {
+	x Number
+	tags [String]
+	next Point?
+}
+type Other struct {
+	x Number
+}
+union Shape = Point | Other
+let point = fn(x: Number) -> Point { return Point { x: x, tags: ["a"], next: Point { x: 2, tags: [], next: nil } } }
+let same = fn<T>(a: T, b: T) -> Boolean { return a == b }
+let isNil = fn<T>(a: T) -> Boolean { return a == nil }
+let a = [1, 2]
+log.info("arrays", a == [1, 2])
+log.info("arrays", a == [1, 3])
+log.info("arrays", a != [1, 3])
+log.info("arrays", a == [1])
+log.info("empty", [] == [])
+log.info("structs", point(1) == point(1))
+log.info("structs", point(1) == point(2))
+log.info("structs", point(1) != point(2))
+log.info("maps", {"a": [1], "b": [2]} == {"b": [2], "a": [1]})
+log.info("maps", {"a": 1} == {"b": 1})
+log.info("maps", {"a": 1} == {"a": 2})
+log.info("nested", [[point(1)]] == [[point(1)]])
+log.info("generic", same(point(1), point(1)))
+log.info("generic", same("a", "b"))
+log.info("generic", isNil(1))
+let maybe: Point? = point(1)
+let none: Point? = nil
+log.info("nullable", maybe == point(1))
+log.info("nullable", maybe?.x == 1)
+log.info("nullable", none?.x == 1)
+log.info("nullable", none == nil)
+log.info("nullable", maybe != nil)
+log.info("dates", '2026-12-28' == '2026-12-28')
+let shape: Shape = point(1)
+let round: Shape = Other { x: 1 }
+log.info("unions", shape == round)
+let active list = [1]
+log.info("active", list == [1])
+let copy = a
+copy[0] = 5
+log.info("copies", a == copy)
+`, `[INFO] arrays true
+[INFO] arrays false
+[INFO] arrays true
+[INFO] arrays false
+[INFO] empty true
+[INFO] structs true
+[INFO] structs false
+[INFO] structs true
+[INFO] maps true
+[INFO] maps false
+[INFO] maps false
+[INFO] nested true
+[INFO] generic true
+[INFO] generic false
+[INFO] generic false
+[INFO] nullable true
+[INFO] nullable true
+[INFO] nullable false
+[INFO] nullable true
+[INFO] nullable true
+[INFO] dates true
+[INFO] unions false
+[INFO] active true
+[INFO] copies false`)
+}
+
+// BUG-36.
+func TestEqualityOfFunctions(t *testing.T) {
+	expectOutput(t, `import "log"
+import "math"
+type Button struct {
+	click fn() -> Number
+}
+let one = fn(n: Number) -> Number { return n }
+let two = fn(n: Number) -> Number { return n + 1 }
+let adder = fn(k: Number) -> fn(Number) -> Number {
+	return fn(n: Number) -> Number { return n + k }
+}
+let alias = one
+let add = adder(1)
+let again = add
+log.info("same", one == alias)
+log.info("other", one == two)
+log.info("not", one != two)
+log.info("closure", add == again)
+log.info("closures", adder(1) == adder(1))
+log.info("built-in", math.abs == math.abs)
+let click = fn() -> Number { return 1 }
+log.info("field", Button { click: click } == Button { click: click })
+log.info("field", Button { click: click } == Button { click: fn() -> Number { return 1 } })
+log.info("array", [one] == [one])
+`, `[INFO] same true
+[INFO] other false
+[INFO] not true
+[INFO] closure true
+[INFO] closures false
+[INFO] built-in true
+[INFO] field true
+[INFO] field false
+[INFO] array true`)
+}

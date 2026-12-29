@@ -15,7 +15,7 @@ var reservedNames = wordSet(`
 	rune string true uint uint8 uint16 uint32 uint64 uintptr
 
 	bufio context csv filepath fmt fnv http io json math net os rand reflect
-	runtime signal sort strconv strings sync syscall time utf8
+	runtime signal sort strconv strings sync syscall time unsafe utf8
 
 	asyncTask init main parseDate
 `)

@@ -614,6 +614,13 @@ type cajaContainer interface {
 }
 `)
 
+	if ctx.usedModules["inspect"] {
+		buf.WriteString(inspectionRuntime)
+	}
+	if ctx.usedModules["equal"] {
+		buf.WriteString(equalityRuntime)
+	}
+
 	if ctx.usedModules["nullable"] {
 		buf.WriteString(`
 func cajaSome[T any](v T) *T { return &v }

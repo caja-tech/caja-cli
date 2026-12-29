@@ -1198,6 +1198,9 @@ func Transpile(program *ast.Program, a *analyzer.Analyzer, opts TranspileOptions
 	if ctx.usedModules["fnv"] {
 		finalBuf.WriteString("import \"hash/fnv\"\n")
 	}
+	if ctx.usedModules["unsafe"] {
+		finalBuf.WriteString("import \"unsafe\"\n")
+	}
 	if ctx.usedModules["doc_write"] {
 		finalBuf.WriteString("import \"path/filepath\"\n")
 	}
@@ -2318,6 +2321,12 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 		right, err := transpileExpression(e.Right, ctx, "")
 		if err != nil {
 			return "", err
+		}
+		if e.Operator == "==" {
+			return transpileEquality(e, left, right, ctx), nil
+		}
+		if e.Operator == "!=" {
+			return "(!" + transpileEquality(e, left, right, ctx) + ")", nil
 		}
 		if e.Operator == "%" {
 			ctx.usedModules["math"] = true
