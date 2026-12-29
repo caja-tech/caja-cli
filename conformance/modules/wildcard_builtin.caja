@@ -1,0 +1,7 @@
+import "log"
+import * from "array"
+import * from "string"
+let items = push([1, 2], 3)
+log.info("array", head(items))
+log.info("string", toUpper("caja"))
+log.info("in both modules", [array.len(items), string.len("caja")])

@@ -1,0 +1,3 @@
+import "log"
+import "./lib/texts" as texts
+log.info("escaped", texts.escape("a & b"))

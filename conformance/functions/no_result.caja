@@ -8,3 +8,8 @@ let note = fn(x: Number) -> Nothing {
 }
 note(3)
 note(30)
+let nothing = fn() -> Nothing {
+	log.info("called", 1)
+	return Nothing {}
+}
+nothing()

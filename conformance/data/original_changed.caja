@@ -1,0 +1,43 @@
+import "log"
+type Point struct {
+	x Number
+	y Number
+}
+type Line struct {
+	from Point
+}
+type Box struct {
+	items [Number]
+}
+let a = Point { x: 1, y: 2 }
+let b = a
+log.info("printed", b)
+a.x = 99
+log.info("struct", [a.x, b.x])
+
+let xs = [1, 2, 3]
+let ys = xs
+xs[0] = 99
+log.info("array", [xs, ys])
+
+let m = {"x": 1}
+let n = m
+m["x"] = 99
+log.info("map", [m, n])
+
+let rows = [[1, 2], [3, 4]]
+let same = rows
+rows[0][0] = 99
+log.info("array of arrays", [rows, same])
+
+let point = Point { x: 1, y: 2 }
+let line = Line { from: point }
+let copy = line
+line.from.x = 99
+log.info("struct in a struct", [line.from.x, copy.from.x, point.x])
+
+let shared = [1, 2]
+let one = Box { items: shared }
+let two = Box { items: shared }
+one.items[0] = 99
+log.info("array in two structs", [one.items, two.items, shared])

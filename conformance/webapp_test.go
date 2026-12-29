@@ -62,6 +62,47 @@ func TestWebAppTemplate(t *testing.T) {
 	}
 }
 
+// TestJsLibraryRejectsUnsafeIdentifiers checks that @caja/js never writes a
+// name that isn't a plain JavaScript identifier. One such as "semi;colon"
+// would end the statement early, and put any code into a page.
+func TestJsLibraryRejectsUnsafeIdentifiers(t *testing.T) {
+	const placeholder = "__caja_invalid_identifier__"
+	tests := []struct{ code, contains, notContains string }{
+		{`renderExpr(jsIdent("bad name"))`, placeholder, "bad name"},
+		{`renderExpr(jsIdent("2legit"))`, placeholder, "2legit"},
+		{`renderExpr(jsIdent(""))`, placeholder, ""},
+		{`renderExpr(jsIdent("semi;colon"))`, placeholder, "semi;colon"},
+		{`renderExpr(jsIdent("ok_$1"))`, "ok_$1", placeholder},
+		{`renderStmt(jsConst("semi;colon", jsNum(1)))`, "const " + placeholder, "semi;colon"},
+		{`renderStmt(jsLet("bad name", jsNum(2)))`, "let " + placeholder, "bad name"},
+		{`renderStmt(jsFunction("2legit", noNames, nothing))`, "function " + placeholder, "2legit"},
+		{`renderStmt(jsForOf("semi;colon", jsIdent("xs"), nothing))`, "const " + placeholder, "semi;colon"},
+	}
+	source := "import \"log\"\nimport * from \"@caja/js\"\nlet nothing: [JsStmt] = []\nlet noNames: [String] = []\n"
+	for _, tt := range tests {
+		source += "log.info(\"code\", " + tt.code + ")\n"
+	}
+
+	project := t.TempDir()
+	copyFolder(t, filepath.Join("..", "js"), filepath.Join(project, "node_modules", "@caja", "js"))
+	stdout, stderr, err := runSource(t, project, source)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, stderr)
+	}
+	lines := strings.Split(strings.TrimSuffix(stdout, "\n"), "\n")
+	if len(lines) != len(tests) {
+		t.Fatalf("got %d lines, want %d:\n%s", len(lines), len(tests), stdout)
+	}
+	for i, tt := range tests {
+		if !strings.Contains(lines[i], tt.contains) {
+			t.Errorf("%s has no %q: %s", tt.code, tt.contains, lines[i])
+		}
+		if tt.notContains != "" && strings.Contains(lines[i], tt.notContains) {
+			t.Errorf("%s has %q: %s", tt.code, tt.notContains, lines[i])
+		}
+	}
+}
+
 // copyFolder copies the files of a template or a package, without what npm
 // installed there.
 func copyFolder(t *testing.T, from, to string) {

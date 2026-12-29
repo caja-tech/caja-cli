@@ -1,0 +1,5 @@
+import "string"
+const text = fn(content: String) -> String { return content }
+
+# The parameter has the name of the function above.
+const escape = fn(text: String) -> String { return string.replace(text, "&", "&amp;") }

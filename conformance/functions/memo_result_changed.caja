@@ -1,0 +1,15 @@
+import "log"
+type Point struct {
+	x Number
+}
+let point = memo fn(x: Number) -> Point {
+	log.info("computing", x)
+	return Point { x: x }
+}
+let a = point(1)
+a.x = 999
+log.info("struct", point(1))
+let list = memo fn(x: Number) -> [Number] { return [x, x] }
+let b = list(1)
+b[0] = 999
+log.info("array", list(1))

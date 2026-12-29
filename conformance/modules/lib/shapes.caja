@@ -10,4 +10,8 @@ let double = fn(n: Number) -> Number {
 	return n * 2
 }
 
+let quadruple = fn(n: Number) -> Number {
+	return n.double().double()
+}
+
 private let hidden = 99

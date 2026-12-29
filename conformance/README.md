@@ -15,9 +15,10 @@ go test ./conformance -run 'TestPrograms/numbers'
 | `name.stdout` | Exactly what it prints. Missing means nothing |
 | `name.trap` | The program must fail, and each line here must appear on standard error |
 | `lib/` | Modules that programs import |
-| `samples/` | Larger programs, one folder each, which the Go tests here run or compile. The language server's tests read them too |
-| `language_test.go`, `fixes_test.go` | Programs written inside the test. `fixes_test.go` has one test for each bug in [fixes](../fixes) |
-| `samples_http_test.go`, `http_test.go`, `webapp_test.go` | Servers, clients and web apps |
+| `samples/` | Larger programs, one folder each, which only have to run or compile. The language server's tests read them too |
+| `samples_test.go` | Runs every sample, except that it only compiles the ones that need a server |
+| `fixes_test.go` | One test for each bug in [fixes](../fixes), with the program inside the test |
+| `samples_http_test.go`, `http_test.go`, `webapp_test.go` | Servers, clients, web apps and the `@caja/js` package |
 
 ## Rules
 

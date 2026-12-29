@@ -1,5 +1,7 @@
-[INFO] and false
-[INFO] or true
-[INFO] xor false
+[INFO] and [true, false, false, false]
+[INFO] or [true, true, true, false]
+[INFO] xor [false, true, true, false]
 [INFO] not true
 [INFO] eq false
+[INFO] chained true
+[INFO] in a condition true

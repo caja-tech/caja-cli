@@ -1,0 +1,4 @@
+import "log"
+private let active name = "before"
+name = "after"
+log.info("name", name)

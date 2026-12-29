@@ -1,0 +1,8 @@
+[INFO] argument [100, 1]
+[INFO] piped [100, 1]
+[INFO] through a generic function [9, 1]
+[INFO] two results [[9, 2], [1, 2]]
+[INFO] pipeline [[10, 20], [10, 20, 30, 40]]
+[INFO] captured 1
+[INFO] moved Point { x: 5 }
+[INFO] tail calls [Point { x: -1 }, Point { x: 3 }, Point { x: 5 }, Point { x: 6 }]

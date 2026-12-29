@@ -11,3 +11,8 @@ log.info("block", total("sum") {
 	8
 })
 log.info("lambda", applyTo(5) n => n * 2)
+log.info("block after a name", total(label: "sum") {
+	1
+	2
+})
+log.info("lambda after a name", applyTo(n: 6) n => n * 2)

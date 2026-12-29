@@ -13,3 +13,7 @@
 [INFO] unixSeconds -1
 [INFO] unixMilli -750
 [INFO] leap day 2000-02-29 00:00:00
+[INFO] before an earlier one false
+[INFO] after an earlier one true
+[INFO] not equal false
+[INFO] recent [1700000000, 1700000000123, 123456789]

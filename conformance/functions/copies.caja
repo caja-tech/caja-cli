@@ -1,0 +1,65 @@
+import "log"
+import "array"
+type Point struct {
+	x Number
+}
+let change = fn(p: Point) -> Number {
+	let own = p
+	own.x = 100
+	return own.x
+}
+let a = Point { x: 1 }
+log.info("argument", [change(a), a.x])
+
+let changeFirst = fn(xs: [Number]) -> Number {
+	let own = xs
+	own[0] = 100
+	return own[0]
+}
+let xs = [1, 2]
+log.info("piped", [xs |> changeFirst, xs[0]])
+
+let same = fn<T>(value: T) -> T { return value }
+let b = same(a)
+a.x = 9
+log.info("through a generic function", [a.x, b.x])
+
+let make = fn() -> [Number] {
+	let data = [1, 2]
+	return data
+}
+let first = make()
+let second = make()
+first[0] = 9
+log.info("two results", [first, second])
+
+let numbers = [10, 20]
+let more = numbers |> array.push(30) |> array.push(40)
+log.info("pipeline", [numbers, more])
+
+# The closure is made before the copy, and called after it changes.
+let captured = fn(p: Point) -> Number {
+	let read = fn() -> Number { return p.x }
+	let own = p
+	own.x = 999
+	return read()
+}
+let c = Point { x: 1 }
+log.info("captured", captured(move c))
+
+let moved = Point { x: 1 }
+let owner = move moved
+owner.x = 5
+log.info("moved", owner)
+
+# Each round changes the point that the round before has stored.
+let build = fn(n: Number, p: Point, points: [Point]) -> [Point] {
+	if (n == 0) {
+		return points
+	}
+	let own = p
+	own.x = own.x + n
+	let next = array.push(points, own)
+	return build(n - 1, own, next)
+}
+log.info("tail calls", build(3, Point { x: 0 }, [Point { x: -1 }]))
