@@ -596,3 +596,16 @@ log.info("date", show('2026-12-28') + " " + show("text"))
 [INFO] date 2026-12-28 text
 `)
 }
+
+func TestAsyncOnlyInsideAFunction(t *testing.T) {
+	expectOutput(t, `import "log"
+let double = fn(n: Number) -> Number { return n * 2 }
+let run = fn(n: Number) -> Number {
+	let task = async double(n)
+	await task
+	let result = unwrap task
+	return result
+}
+log.info("result", run(4))
+`, "[INFO] result 8")
+}

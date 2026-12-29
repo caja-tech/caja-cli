@@ -49,7 +49,6 @@ type transpileContext struct {
 	CurrentSourceFile string
 	packageLevelCode  *bytes.Buffer
 	inFunction        bool
-	usesAsync         bool
 
 	// currentFunctionBody is the *ast.BlockStatement of the OUTERMOST
 	// enclosing caja function currently being transpiled — never a nested
@@ -1190,7 +1189,7 @@ func Transpile(program *ast.Program, a *analyzer.Analyzer, opts TranspileOptions
 	// once (e.g. once inside a WaitGroup-style join barrier, then again
 	// individually) — receiving from a closed channel never blocks and can be
 	// done any number of times.
-	if ctx.usesAsync {
+	if ctx.usedModules["async_task"] {
 		finalBuf.WriteString(`
 type asyncTask struct {
 	done chan struct{}
@@ -2738,7 +2737,7 @@ func writeJoinStageBody(buf *bytes.Buffer, stage *ast.StreamPipeExpression, ctx 
 // memory model guarantees a receive that observes the close happens-after
 // the write to `val` that preceded it, so no extra locking is needed.
 func transpileAsyncExpression(node *ast.AsyncExpression, ctx *transpileContext) (string, error) {
-	ctx.usesAsync = true
+	ctx.usedModules["async_task"] = true
 	ctx.usedModules["async_panic_guard"] = true
 	ctx.usedModules["sync"] = true
 
@@ -2765,7 +2764,7 @@ func transpileAsyncExpression(node *ast.AsyncExpression, ctx *transpileContext) 
 // does (see transpileAwaitStatement). Safe to call any number of times on
 // the same task, since closing `done` is repeatable.
 func transpileUnwrapExpression(node *ast.UnwrapExpression, ctx *transpileContext) (string, error) {
-	ctx.usesAsync = true
+	ctx.usedModules["async_task"] = true
 	ctx.usedModules["async_panic_guard"] = true
 	ctx.usedModules["sync"] = true
 
@@ -2799,7 +2798,7 @@ func transpileUnwrapExpression(node *ast.UnwrapExpression, ctx *transpileContext
 // already started its own goroutine at creation (eager start), so the
 // sequential waits achieve the same result.
 func transpileAwaitStatement(node *ast.AwaitStatement, ctx *transpileContext) (string, error) {
-	ctx.usesAsync = true
+	ctx.usedModules["async_task"] = true
 	ctx.usedModules["async_panic_guard"] = true
 	ctx.usedModules["sync"] = true
 
