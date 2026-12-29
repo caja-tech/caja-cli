@@ -438,7 +438,12 @@ func transpileBuiltinCall(module string, fn string, args []ast.Expression, ctx *
 						outputGoType = t
 					}
 				}
-				return fmt.Sprintf("func() %s { p := %s; if p == nil { return %s }; v := *p; return %s }()", outputGoType, argStrs[0], argStrs[1], result), nil
+				value := "*p"
+				if ctx.mapSymbolToGoType(inputSym) == nullableUnderlyingGoType {
+					// Structs, arrays and maps are pointers already.
+					value = "p"
+				}
+				return fmt.Sprintf("func() %s { p := %s; if p == nil { return %s }; v := %s; return %s }()", outputGoType, argStrs[0], argStrs[1], value, result), nil
 			}
 			return result, nil
 		}

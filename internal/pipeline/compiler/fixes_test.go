@@ -550,3 +550,18 @@ log.info("stream", ["a", "b"] |>> string.toUpper)
 `)
 	expectFailure(t, "import \"date\"\nlet f = [date.year]\n", "date.year can't be used as a value")
 }
+
+// BUG-15.
+func TestCastOfANullableStruct(t *testing.T) {
+	expectOutput(t, `import "log"
+import "cast"
+type Pet struct {
+	name String
+	friend Pet?
+}
+let tom = Pet { name: "Tom", friend: nil }
+let ana = Pet { name: "Ana", friend: tom }
+log.info("friend", cast.to(ana.friend, ana).name)
+log.info("no friend", cast.to(tom.friend, ana).name)
+`, "[INFO] friend Tom\n[INFO] no friend Ana\n")
+}
