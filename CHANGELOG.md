@@ -54,7 +54,7 @@ All notable changes to the Caja Language and CLI will be documented in this file
 - A `memo` function ignored changes of the variables it captured, returned the wrong result for structs with functions in them, and didn't keep the results of its tail calls.
 - Generic functions can use the rest of the top level, take and return generic structs, be declared inside other functions, and get another name (`let size = array.len`). All of these failed to compile.
 - Generic functions can take functions as arguments, be used as values with their types (`same::<Number>`), and use the variables around them.
-- Arithmetic, comparisons, conditions and indexes failed to compile with a value that can be nil, such as `p?.x + 1`. They now work, and stop the program with `value is nil` if it is nil.
+- Arithmetic, comparisons, conditions and indexes accepted a value that can be nil, such as `p?.x + 1`, and then failed to compile. It is now a type error. Use a safe pipe, as in `p?.x ?> inc`.
 - `Box<Number>` was accepted as a `Box<String>` and then failed to compile. It is now a type error.
 - A `T?` in a generic struct or function failed to compile.
 - An empty array or map failed to compile in a struct field, inside another array, or as the argument of a generic function.
