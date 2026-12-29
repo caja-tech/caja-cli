@@ -1152,3 +1152,39 @@ log.info("array", list.value)
 [INFO] array [3]
 [INFO] array [1, 2]`)
 }
+
+// BUG-34.
+func TestEmptyLiteralInAnotherValue(t *testing.T) {
+	expectOutput(t, `import "log"
+import "array"
+type List [Number]
+define Few constraints List with: fn(xs: List) -> Boolean { return array.len(xs) < 3 }
+type Point struct {
+	tags [String]
+	scores map[String]Number
+	rows [[Number]]
+}
+let take = fn(scores: map[String]Number, rows: [[Number]]) -> Number { return array.len(rows) }
+let few = fn(xs: Few?) -> Boolean { return xs != nil }
+let p = Point { tags: [], scores: {}, rows: [[], [1]] }
+log.info("struct", p)
+p.tags = []
+p.scores = {}
+p.rows = [[]]
+p.rows[0] = []
+log.info("written", p)
+log.info("argument", take({}, [[]]))
+log.info("argument", take({}, []))
+log.info("constraint", few([]))
+log.info("first", [[], [1]])
+log.info("last", [[1], []])
+log.info("map", {"a": [], "b": [1]})
+`, `[INFO] struct Point { Tags: [], Scores: {}, Rows: [[], [1]] }
+[INFO] written Point { Tags: [], Scores: {}, Rows: [[]] }
+[INFO] argument 1
+[INFO] argument 0
+[INFO] constraint true
+[INFO] first [[], [1]]
+[INFO] last [[1], []]
+[INFO] map {a: [], b: [1]}`)
+}

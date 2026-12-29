@@ -1930,12 +1930,20 @@ func parameterType(function *symbol.FunctionSymbol, index int) symbol.Symbol {
 
 // literalType returns the type to give an array or map literal: target if that
 // one has constrained items, since the literal's own type, own, only knows
-// what the items are before they are checked.
+// what the items are before they are checked, or if an empty literal leaves
+// part of it unknown.
 func literalType(own, target symbol.Symbol) symbol.Symbol {
 	for item := itemType(target); item != nil; item = itemType(item) {
 		if _, ok := withoutNil(item).(*symbol.ConstraintSymbol); ok {
 			return withoutNil(target)
 		}
+	}
+	wanted := withoutNil(target)
+	if constraint, ok := wanted.(*symbol.ConstraintSymbol); ok {
+		wanted = constraint.BaseType
+	}
+	if itemType(wanted) != nil && symbol.IsVague(own) {
+		return wanted
 	}
 	return own
 }

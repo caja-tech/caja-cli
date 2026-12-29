@@ -138,6 +138,17 @@ func (a *Analyzer) peekExpectedType() symbol.Symbol {
 	return nil
 }
 
+// analyzeExpecting analyzes a part of a literal, whose place asks for the type
+// expected (nil if it asks for none).
+func (a *Analyzer) analyzeExpecting(node ast.Node, expected symbol.Symbol) symbol.Symbol {
+	if nullable, ok := expected.(*symbol.NullableSymbol); ok {
+		expected = nullable.Underlying
+	}
+	a.pushExpectedType(expected)
+	defer a.popExpectedType()
+	return a.analyze(node)
+}
+
 func (a *Analyzer) WithContext(ctx context.Context) *Analyzer {
 	a.ctx = ctx
 	return a
@@ -587,11 +598,17 @@ func (a *Analyzer) analyzeArrayLiteral(n *ast.ArrayLiteral) symbol.Symbol {
 
 	// An active variable in a literal is only read, so the literal holds
 	// plain values.
-	firstElSymbol := symbol.WithoutActive(a.analyze(n.Elements[0]))
+	var expected symbol.Symbol
+	if array, ok := a.peekExpectedType().(*symbol.ArraySymbol); ok {
+		expected = array.ElementSymbol()
+	}
+	firstElSymbol := symbol.WithoutActive(a.analyzeExpecting(n.Elements[0], expected))
 	for _, el := range n.Elements[1:] {
-		elSymbol := symbol.WithoutActive(a.analyze(el))
+		elSymbol := symbol.WithoutActive(a.analyzeExpecting(el, expected))
 		if !firstElSymbol.Equals(elSymbol) {
 			a.reportError(n.Token, fmt.Sprintf("type error: array elements must have the same type, expected %s, got %s", firstElSymbol.Type(), elSymbol.Type()))
+		} else if symbol.IsVague(firstElSymbol) {
+			firstElSymbol = elSymbol // an empty literal came first
 		}
 	}
 
@@ -622,14 +639,18 @@ func (a *Analyzer) analyzeMapLiteral(n *ast.MapLiteral) symbol.Symbol {
 		return symbol.NewMapSymbol(symbol.AnySymbol(), symbol.AnySymbol())
 	}
 
+	var expected symbol.Symbol
+	if m, ok := a.peekExpectedType().(*symbol.MapSymbol); ok {
+		expected = m.Value
+	}
 	var firstKeySymbol symbol.Symbol
 	var firstValueSymbol symbol.Symbol
 	first := true
 
 	for _, keyNode := range n.Keys() {
 		valueNode := n.Pairs[keyNode]
-		keySym := symbol.WithoutActive(a.analyze(keyNode))
-		valSym := symbol.WithoutActive(a.analyze(valueNode))
+		keySym := symbol.WithoutActive(a.analyzeExpecting(keyNode, nil))
+		valSym := symbol.WithoutActive(a.analyzeExpecting(valueNode, expected))
 
 		if first {
 			firstKeySymbol = keySym
@@ -659,6 +680,8 @@ func (a *Analyzer) analyzeMapLiteral(n *ast.MapLiteral) symbol.Symbol {
 			}
 			if !firstValueSymbol.Equals(valSym) {
 				a.reportError(n.Token, fmt.Sprintf("type error: map literal has mixed value types, expected %s, got %s", firstValueSymbol.Type(), valSym.Type()))
+			} else if symbol.IsVague(firstValueSymbol) {
+				firstValueSymbol = valSym
 			}
 		}
 	}
@@ -868,7 +891,7 @@ func (a *Analyzer) analyzeStructLiteral(n *ast.StructLiteral) symbol.Symbol {
 			continue
 		}
 
-		valSym := a.analyze(expr)
+		valSym := a.analyzeExpecting(expr, fieldDef.Type)
 		if !fieldDef.Type.Equals(valSym) {
 			a.reportError(n.Token, fmt.Sprintf("type error: field '%s' expects %s, got %s", fieldName, fieldDef.Type.String(), valSym.String()))
 		}
