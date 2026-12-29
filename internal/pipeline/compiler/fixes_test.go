@@ -3,6 +3,7 @@ package compiler_test
 import (
 	"caja-cli/internal/pipeline/compiler"
 	"caja-cli/internal/script"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,6 +17,25 @@ func expectOutput(t *testing.T, source, want string) {
 	got := runCajaSource(t, source)
 	if strings.TrimSpace(got) != strings.TrimSpace(want) {
 		t.Errorf("got:\n%s\nwant:\n%s\nsource:\n%s", got, want, source)
+	}
+}
+
+// expectFailure checks that a program fails, while it is compiled or when it
+// runs, with an error that contains want.
+func expectFailure(t *testing.T, source, want string) {
+	t.Helper()
+	dir := t.TempDir()
+	program, _, a, err := script.ParseWithDir(source, dir, filepath.Join(dir, "main.caja"))
+	if err != nil {
+		t.Fatalf("failed to parse script: %v", err)
+	}
+	var stderr strings.Builder
+	goCode, err := compiler.Transpile(program, a, compiler.TranspileOptions{})
+	if err == nil {
+		err = compiler.Run(goCode, nil, nil, &stderr, &stderr)
+	}
+	if err == nil || !strings.Contains(err.Error()+stderr.String(), want) {
+		t.Errorf("got %v, want %q\n%s\nsource:\n%s", err, want, stderr.String(), source)
 	}
 }
 
@@ -486,4 +506,12 @@ log.info("today", today == date.new(date.year(today), date.month(today), date.da
 [INFO] equal true
 [INFO] today true
 `)
+}
+
+// BUG-13.
+func TestParseOfAnInvalidDate(t *testing.T) {
+	for _, text := range []string{"junk", "", "28/12/2026", "2026-02-30"} {
+		expectFailure(t, fmt.Sprintf("import \"date\"\nlet day = date.parse(%q)\n", text),
+			fmt.Sprintf("invalid date '%s': write it like 2026-12-28", text))
+	}
 }

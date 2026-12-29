@@ -1216,7 +1216,10 @@ var cajaDateZone = time.FixedZone("UTC", 0)
 	if needsTime {
 		finalBuf.WriteString(`
 func parseDate(s string) time.Time {
-	t, _ := time.ParseInLocation("2006-01-02", s, cajaDateZone)
+	t, err := time.ParseInLocation("2006-01-02", s, cajaDateZone)
+	if err != nil {
+		panic(fmt.Sprintf("invalid date '%s': write it like 2026-12-28", s))
+	}
 	return t
 }
 `)
