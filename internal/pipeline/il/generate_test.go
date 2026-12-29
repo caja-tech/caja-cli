@@ -272,10 +272,9 @@ func TestGenerateKeepsEveryDigit(t *testing.T) {
 
 func TestGenerateRejectsWhatItCannotCompile(t *testing.T) {
 	for source, want := range map[string]string{
-		"import \"math\"\nlet a = math.rand()\n":                   "math.rand (pricing.caja:2)",
-		"import { rand } from \"math\"\nlet a = rand()\n":          "math.rand (pricing.caja:2)",
-		"import \"date\"\nlet a = date.year\n":                     "year as a value (pricing.caja:2)",
-		"let f = fn() -> Number { return 1 }\nlet a = async f()\n": "async (pricing.caja:2)",
+		"import \"math\"\nlet a = math.rand()\n":          "math.rand (pricing.caja:2)",
+		"import { rand } from \"math\"\nlet a = rand()\n": "math.rand (pricing.caja:2)",
+		"import \"date\"\nlet a = date.year\n":            "year as a value (pricing.caja:2)",
 	} {
 		_, err := generate(t, source)
 		var unsupported *il.UnsupportedError

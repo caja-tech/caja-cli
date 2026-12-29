@@ -29,6 +29,7 @@ pub fn system_call(name: &str) -> Option<SystemCall> {
         "log.info" => SystemCall::LogInfo,
         "log.warn" => SystemCall::LogWarn,
         "log.error" => SystemCall::LogError,
+        "time.sleep" => SystemCall::Sleep,
         _ => return None,
     })
 }

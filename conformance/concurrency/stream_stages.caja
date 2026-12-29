@@ -1,0 +1,24 @@
+import "log"
+import "string"
+import "array"
+let square = memo fn(n: Number) -> Number {
+	log.info("squaring", n)
+	return n * n
+}
+let plus = fn(a: Number, b: Number) -> Number { return a + b }
+let functions = [fn(n: Number) -> Number { return n + 1 }]
+let next = functions[0]
+let twos = [2, 2]
+let item = 5
+let run = fn(k: Number) -> [Number] {
+	let local = k
+	return [1, 2, 3] |>> plus(local) |>> (plus(local) & plus(10)) |>> plus
+}
+log.info("memo and value", twos |>> square |>> next)
+log.info("built-in", ["a", "b"] |>> string.toUpper |>> string.concat("!"))
+log.info("lengths", [[1, 2], [3]] |>> array.len)
+log.info("name", twos |>> plus(item))
+log.info("in a function", run(1))
+let task = async twos |>> plus(1) |>> next
+let result = unwrap task
+log.info("async", result)

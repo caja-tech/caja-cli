@@ -7,7 +7,7 @@ The goal is to replace the Go backend with [Caja IL](IL.md) and a Rust runtime, 
 1. **The Go backend stays the default until phase 7.** Until then the IL backend is opt-in: `--backend il`.
 2. **All phases are built on `feature/caja-runtime`, one at a time.** Each phase ends with its own commit, and the next one starts only when it is done. The branch is merged into `develop` when we decide to, not after every phase.
 3. **A phase is done when its "Done when" list passes**, not when the code is written. The project has no CI yet, so that means running `go test ./...` and, in `runtime/`, `cargo test` and `cargo clippy --all-targets`.
-4. **Unsupported features fail clearly.** The IL generator says `not supported by the IL backend yet: async (file:line)`. It never emits wrong IL.
+4. **Unsupported features fail clearly.** The IL generator says `not supported by the IL backend yet: time.now (file:line)`. It never emits wrong IL.
 5. **The spec changes first.** If the code needs to differ from `IL.md`, update `IL.md` in the same commit.
 
 ## Layout
@@ -51,7 +51,7 @@ The goal is to replace the Go backend with [Caja IL](IL.md) and a Rust runtime, 
 
 **The decimal library:** `runtime/caja-rt/src/number.rs` does the arithmetic and all rounding itself, on 128-bit integers with a big-integer fallback. `dashu-float` 0.6.4 only provides `ln` and `exp`, at higher precision. We tried it for everything, and checking against Python's `decimal` found one sum rounded the wrong way, and its `pow` didn't finish on some inputs. `number_vectors.py` repeats that check.
 
-**Pending programs:** `conformance/il_pending.txt` lists the programs the IL backend can't compile yet. A test fails if a listed program starts to compile, so each phase must shorten it.
+**Pending programs:** `conformance/il_pending.txt` lists the programs the IL backend can't compile yet. A test fails if a listed program starts to compile, so each phase must shorten it. It is gone since phase 5: the backend compiles every program.
 
 **Done when** the matching conformance programs pass, `0.1 + 0.2 == 0.3` with variables, a deep non-tail recursion traps instead of crashing, and random malformed IL never crashes the verifier.
 
@@ -91,7 +91,7 @@ Structs as map keys and fields that hold a function came with function values. C
 
 **Done when** every `native` built-in has conformance tests, including empty input, non-ASCII text and boundary dates.
 
-## Phase 5: Concurrency
+## Phase 5: Concurrency (done)
 
 Can be done before or alongside phase 4.
 

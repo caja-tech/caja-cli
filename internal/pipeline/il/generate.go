@@ -56,6 +56,7 @@ func Generate(program *ast.Program, a *analyzer.Analyzer) (module *Module, err e
 		unions:      map[Named][]Named{},
 		predicates:  map[string]*Function{},
 		replaced:    map[ast.Expression]string{},
+		elements:    map[ast.Expression]symbol.Symbol{},
 		wrappers:    map[string]*Function{},
 		httpStructs: map[string]Named{},
 	}
@@ -111,6 +112,11 @@ type generator struct {
 	predicates map[string]*Function
 	// replaced holds expressions whose value is already in a register.
 	replaced map[ast.Expression]string
+	// elements holds the type of the replaced expressions that stand for one
+	// element of a stream, while the analyzer only knows the whole.
+	elements map[ast.Expression]symbol.Symbol
+	// joined stands for the results of a join, in the call that takes them.
+	joined []*ast.Identifier
 	// wrappers holds the functions that call a built-in, for its use as a
 	// value.
 	wrappers map[string]*Function
@@ -451,6 +457,9 @@ func (g *generator) temporary(typ Type) string { return g.newRegister("", typ) }
 // symbolOf returns what the analyzer says about a node. A reactive variable
 // counts as its value.
 func (g *generator) symbolOf(node ast.Node) (symbol.Symbol, bool) {
+	if expression, ok := node.(ast.Expression); ok && g.elements[expression] != nil {
+		return g.elements[expression], true
+	}
 	found, ok := g.analyzer.GetSymbol(node)
 	if active, isActive := found.(*symbol.ActiveSymbol); isActive {
 		return active.Underlying, ok
@@ -479,7 +488,12 @@ func (g *generator) typeFor(s symbol.Symbol) Type {
 	case *symbol.NullableSymbol:
 		return OrNil(g.typeFor(s.Underlying))
 	case *symbol.ArraySymbol:
-		return Array{g.typeFor(s.ElementSymbol())}
+		item := g.typeFor(s.ElementSymbol())
+		if item == Nothing {
+			// A stream gives one nil for each call of such a function.
+			item = Any
+		}
+		return Array{item}
 	case *symbol.MapSymbol:
 		key := g.typeFor(s.Key)
 		if _, ok := key.(Named); ok {
@@ -512,7 +526,7 @@ func (g *generator) typeFor(s symbol.Symbol) Type {
 		}
 		return NewCallable(parameters, g.typeFor(s.ReturnType()))
 	case *symbol.AsyncSymbol:
-		g.unsupported("async")
+		return Task{g.typeFor(s.Underlying)}
 	}
 	// Other kinds of symbol can report the type they wrap, so what Type says
 	// doesn't help.
@@ -632,6 +646,9 @@ func (g *generator) assignable(given, wanted Type) bool {
 	case Array:
 		to, ok := wanted.(Array)
 		return ok && g.assignable(from.Item, to.Item)
+	case Task:
+		to, ok := wanted.(Task)
+		return ok && (to.Result == Nothing || g.assignable(from.Result, to.Result))
 	case Map:
 		to, ok := wanted.(Map)
 		return ok && g.assignable(from.Key, to.Key) && g.assignable(from.Value, to.Value)
@@ -691,6 +708,9 @@ func (g *generator) holdsOtherFunctions(given, wanted Type) bool {
 	case Array:
 		to, ok := NotNil(wanted).(Array)
 		return ok && g.holdsOtherFunctions(from.Item, to.Item)
+	case Task:
+		to, ok := NotNil(wanted).(Task)
+		return ok && g.holdsOtherFunctions(from.Result, to.Result)
 	case Map:
 		to, ok := NotNil(wanted).(Map)
 		return ok && g.holdsOtherFunctions(from.Value, to.Value)
@@ -765,6 +785,8 @@ func mentionsAny(typ Type) bool {
 		return mentionsAny(t.Value)
 	case Array:
 		return mentionsAny(t.Item)
+	case Task:
+		return mentionsAny(t.Result)
 	case Map:
 		return mentionsAny(t.Key) || mentionsAny(t.Value)
 	case Callable:
@@ -829,7 +851,7 @@ func (g *generator) statement(statement ast.Statement) {
 		g.write(target, s.Object, s.Value)
 	case *ast.AwaitStatement:
 		g.at(s.Token.Line)
-		g.unsupported("await")
+		g.await(s)
 	default:
 		g.unsupported(fmt.Sprintf("the statement '%s'", statement.TokenLiteral()))
 	}
@@ -1335,15 +1357,19 @@ func (g *generator) evaluateAs(n ast.Expression, wanted symbol.Symbol, destinati
 	if typ == Nothing {
 		return g.evaluate(n, destination)
 	}
+	literal := n
+	if _, done := g.replaced[n]; done {
+		literal = nil
+	}
 	if destination == "" {
-		switch n.(type) {
+		switch literal.(type) {
 		case *ast.NilLiteral:
 			destination = g.newRegister("", OrNil(typ))
 		case *ast.ArrayLiteral, *ast.MapLiteral:
 			destination = g.newRegister("", typ)
 		}
 	}
-	switch n := n.(type) {
+	switch n := literal.(type) {
 	case *ast.ArrayLiteral:
 		if array, ok := withoutNil(wanted).(*symbol.ArraySymbol); ok {
 			g.array(n, array.ElementSymbol(), destination)
@@ -1535,11 +1561,11 @@ func (g *generator) produce(expression ast.Expression, destination string) strin
 	case *ast.IfExpression:
 		g.unsupported("if as a value")
 	case *ast.StreamPipeExpression:
-		g.unsupported("stream pipes")
+		return g.stream(n, target)
 	case *ast.AsyncExpression:
-		g.unsupported("async")
+		return g.async(n, target)
 	case *ast.UnwrapExpression:
-		g.unsupported("unwrap")
+		return g.unwrap(n, target)
 	default:
 		g.unsupported(fmt.Sprintf("the expression '%s'", expression.String()))
 	}
@@ -1798,6 +1824,14 @@ func (g *generator) resolve(n *ast.CallExpression) (*Function, []ast.Expression)
 			g.unsupported("these named arguments")
 		}
 	}
+	if i := slices.Index(arguments, nil); i >= 0 {
+		// This call takes the results of a join.
+		arguments = slices.Clone(arguments)
+		for _, result := range g.joined {
+			arguments[i] = result
+			i++
+		}
+	}
 	switch callee := n.Function.(type) {
 	case *ast.Identifier:
 		return g.direct(callee.Value), arguments
@@ -1874,7 +1908,7 @@ func (g *generator) callee(n ast.Expression) string {
 	if property, ok := n.(*ast.PropertyExpression); ok {
 		if path, ok := g.analyzer.GetUFCSModulePath(property); ok {
 			if path == "" {
-				return g.variable(property.Property.Value, g.temporary)
+				return g.evaluate(property.Property, "")
 			}
 			return g.member(path, property.Property.Value, g.temporary)
 		}

@@ -1,0 +1,10 @@
+import "log"
+let pick = fn(xs: [Number], i: Number) -> Number {
+	return xs[i]
+}
+let good = async pick([1, 2], 1)
+let first = unwrap good
+log.info("good", first)
+let bad = async pick([1, 2], 5)
+let second = unwrap bad
+log.info("never", second)

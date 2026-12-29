@@ -80,6 +80,7 @@ time.minutes(Number) -> Duration
 time.nanosecond(Instant) -> Number
 time.parse(String, String) -> Instant?
 time.parseDuration(String) -> Duration?
+time.sleep(Duration) -> Nothing needs time
 time.second(Instant) -> Number
 time.seconds(Number) -> Duration
 time.sub(Instant, Instant) -> Duration

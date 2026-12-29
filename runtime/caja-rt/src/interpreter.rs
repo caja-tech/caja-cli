@@ -2,7 +2,6 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
-use std::fmt;
 use std::io::Write;
 use std::rc::Rc;
 
@@ -11,7 +10,10 @@ use crate::number::Number;
 use crate::program::{
     Arithmetic, Comparison, Function, Op, Program, Register, Source, Step, SystemCall,
 };
-use crate::value::{Active, Closure, Value};
+use crate::scheduler::{Context, Role, Scheduler, Stage, Stream, TURN};
+pub use crate::trap::Trap;
+use crate::trap::{Calls, Failure};
+use crate::value::{Active, Closure, Origin, Task, TaskState, Value};
 
 /// How much a program may use before it traps.
 #[derive(Clone, Copy, Debug)]
@@ -34,23 +36,7 @@ impl Default for Limits {
     }
 }
 
-/// A runtime error, with the calls that led to it, innermost first.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Trap {
-    pub message: String,
-    pub calls: Vec<String>,
-}
-
-impl fmt::Display for Trap {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "error: {}", self.message)?;
-        self.calls
-            .iter()
-            .try_for_each(|call| write!(f, "\n    {call}"))
-    }
-}
-
-struct Frame<'a> {
+pub(crate) struct Frame<'a> {
     function: &'a Function,
     /// The next instruction.
     position: usize,
@@ -103,22 +89,40 @@ pub fn run(
         output,
         limits,
         globals: vec![Value::Unset; program.globals.len()],
-        registers: vec![Value::Unset; entry.register_count],
+        now: new_context(entry, Vec::new(), Role::Main),
+        others: Scheduler::default(),
+        turn: TURN,
+        transfers: 0,
+        raised: None,
+        failed: Vec::new(),
+        results: HashMap::new(),
+        actives: 0,
+    };
+    machine.run().map_err(Failure::into_trap)
+}
+
+/// A task that is about to call a function with these arguments.
+fn new_context(function: &Function, mut registers: Vec<Value>, role: Role) -> Context<'_> {
+    registers.resize(function.register_count, Value::Unset);
+    Context {
+        registers,
         callers: Vec::new(),
         frame: Frame {
-            function: entry,
+            function,
             position: 0,
             base: 0,
             destination: Destination::Nowhere,
             memo: None,
         },
-        results: HashMap::new(),
-        actives: 0,
-    };
-    machine.run().map_err(|message| Trap {
-        calls: machine.describe_calls(),
-        message,
-    })
+        role,
+    }
+}
+
+/// Why a task stops running.
+enum Stop {
+    Finished(Option<Value>),
+    /// It will go on later, and is already where it waits for that.
+    Parked,
 }
 
 struct Machine<'a> {
@@ -126,9 +130,17 @@ struct Machine<'a> {
     output: &'a mut dyn Write,
     limits: Limits,
     globals: Vec<Value>,
-    registers: Vec<Value>,
-    callers: Vec<Frame<'a>>,
-    frame: Frame<'a>,
+    /// The task that is running.
+    now: Context<'a>,
+    others: Scheduler<'a>,
+    /// The jumps and calls left until it is another task's turn.
+    turn: u64,
+    /// The jumps and calls of the whole run.
+    transfers: u64,
+    /// The failure of another task that the running one is about to trap with.
+    raised: Option<Rc<Failure>>,
+    /// The tasks that failed while no other waited for them, first one first.
+    failed: Vec<Rc<Task>>,
     /// What memo functions returned.
     results: HashMap<MemoKey, Value>,
     /// How many reactive variables were created.
@@ -137,16 +149,16 @@ struct Machine<'a> {
 
 impl<'a> Machine<'a> {
     fn get(&self, register: Register) -> &Value {
-        &self.registers[self.frame.base + register as usize]
+        &self.now.registers[self.now.frame.base + register as usize]
     }
 
     fn set(&mut self, register: Register, value: Value) {
-        self.registers[self.frame.base + register as usize] = value;
+        self.now.registers[self.now.frame.base + register as usize] = value;
     }
 
     /// The value of an operand that is stored or passed on.
     fn take(&mut self, source: Source) -> Value {
-        let value = &mut self.registers[self.frame.base + source.register as usize];
+        let value = &mut self.now.registers[self.now.frame.base + source.register as usize];
         if source.last {
             std::mem::replace(value, Value::Unset)
         } else {
@@ -195,11 +207,123 @@ impl<'a> Machine<'a> {
         }
     }
 
-    fn run(&mut self) -> Result<Option<Value>, String> {
+    /// Runs tasks until the main one ends.
+    fn run(&mut self) -> Result<Option<Value>, Failure> {
         loop {
-            let function = self.frame.function;
-            let op = &function.code[self.frame.position];
-            self.frame.position += 1;
+            match self.execute() {
+                Ok(Stop::Parked) => {}
+                Ok(Stop::Finished(result)) => match self.now.role.clone() {
+                    Role::Main => return self.forgotten_failure().map_or(Ok(result), Err),
+                    Role::Task(task) => {
+                        task.settle(TaskState::Done(result));
+                        self.others.wake(&task);
+                    }
+                    Role::Stage(stream, stage) => {
+                        stream.finish_stage(stage, result.unwrap_or(Value::Nil));
+                        self.advance(&stream);
+                    }
+                },
+                Err(message) => {
+                    let failure = self.describe_failure(message);
+                    let task = match &self.now.role {
+                        Role::Main => return Err(failure),
+                        Role::Task(task) => task.clone(),
+                        Role::Stage(stream, _) => stream.task.clone(),
+                    };
+                    task.settle(TaskState::Failed(Rc::new(failure)));
+                    self.others.wake(&task);
+                    self.failed.push(task);
+                }
+            }
+            match self.others.next(self.transfers) {
+                Some(next) => self.now = next,
+                None => {
+                    if let Some(main) = self.others.take_main() {
+                        self.now = main;
+                        // It was about to look again.
+                        self.now.frame.position += 1;
+                    }
+                    let message = "every task is waiting for another";
+                    return Err(self.describe_failure(message.to_string()));
+                }
+            }
+            self.turn = TURN;
+        }
+    }
+
+    /// The first failure that no task has seen.
+    fn forgotten_failure(&self) -> Option<Failure> {
+        let task = self.failed.iter().find(|task| !task.is_noticed.get())?;
+        match task.state() {
+            TaskState::Failed(failure) => Some((*failure).clone()),
+            _ => None,
+        }
+    }
+
+    /// Takes the running task away, so that it can wait somewhere.
+    fn pause(&mut self) -> Context<'a> {
+        let entry = &self.program.functions[self.program.entry];
+        let nothing = Context {
+            registers: Vec::new(),
+            callers: Vec::new(),
+            frame: Frame {
+                function: entry,
+                position: 0,
+                base: 0,
+                destination: Destination::Nowhere,
+                memo: None,
+            },
+            role: Role::Main,
+        };
+        std::mem::replace(&mut self.now, nothing)
+    }
+
+    /// Adds a task that calls a function.
+    fn spawn(&mut self, index: usize, arguments: Vec<Value>) -> Result<Value, String> {
+        let function = &self.program.functions[index];
+        let frames = self.others.frames + self.now.callers.len() + 1;
+        let registers = self.others.registers + self.now.registers.len();
+        if frames >= self.limits.frames
+            || registers + function.register_count > self.limits.registers
+        {
+            return Err("too many tasks".to_string());
+        }
+        let task = Task::new(self.others.next_number(), Origin::Spawned(index));
+        let role = Role::Task(task.clone());
+        self.others.add(new_context(function, arguments, role));
+        Ok(Value::Task(task))
+    }
+
+    /// Starts the stages that can go on, or ends the stream.
+    fn advance(&mut self, stream: &Rc<Stream>) {
+        for (stage, value) in stream.advance() {
+            let function = stream.stages[stage].function.clone();
+            let mut arguments = vec![value];
+            arguments.extend(held_values(&function));
+            let role = Role::Stage(stream.clone(), stage);
+            let function = &self.program.functions[function.function];
+            // Each stage has one task at most, so this needs no limit.
+            self.others.add(new_context(function, arguments, role));
+        }
+        if !stream.task.is_running() {
+            self.others.wake(&stream.task);
+        }
+    }
+
+    /// Runs the current task until it ends or has to wait.
+    fn execute(&mut self) -> Result<Stop, String> {
+        loop {
+            if self.turn == 0 {
+                if self.others.has_ready(self.transfers) {
+                    let context = self.pause();
+                    self.others.add(context);
+                    return Ok(Stop::Parked);
+                }
+                self.turn = TURN;
+            }
+            let function = self.now.frame.function;
+            let op = &function.code[self.now.frame.position];
+            self.now.frame.position += 1;
             match op {
                 Op::Const(d, value) => self.set(*d, value.clone()),
                 Op::Copy(d, a) => {
@@ -266,27 +390,27 @@ impl<'a> Machine<'a> {
                 }
                 Op::Jump(target) => {
                     self.count_transfer()?;
-                    self.frame.position = *target;
+                    self.now.frame.position = *target;
                 }
                 Op::JumpIf(wanted, condition, target) => {
                     if self.boolean(*condition) == *wanted {
                         self.count_transfer()?;
-                        self.frame.position = *target;
+                        self.now.frame.position = *target;
                     }
                 }
                 Op::JumpIfNil(a, target) => {
                     if matches!(self.get(*a), Value::Nil) {
                         self.count_transfer()?;
-                        self.frame.position = *target;
+                        self.now.frame.position = *target;
                     }
                 }
                 Op::Return(result) => {
                     let result = result.map(|source| self.take(source));
-                    self.registers.truncate(self.frame.base);
-                    let Some(caller) = self.callers.pop() else {
-                        return Ok(result);
+                    self.now.registers.truncate(self.now.frame.base);
+                    let Some(caller) = self.now.callers.pop() else {
+                        return Ok(Stop::Finished(result));
                     };
-                    let finished = std::mem::replace(&mut self.frame, caller);
+                    let finished = std::mem::replace(&mut self.now.frame, caller);
                     if let (Some(key), Some(value)) = (finished.memo, &result) {
                         self.results.insert(*key, value.clone());
                     }
@@ -294,7 +418,7 @@ impl<'a> Machine<'a> {
                 }
                 Op::Trap(message) => return Err(message.to_string()),
                 Op::Call(destination, function, arguments) => {
-                    let base = self.registers.len();
+                    let base = self.now.registers.len();
                     self.push_all(arguments);
                     let destination =
                         destination.map_or(Destination::Nowhere, Destination::Register);
@@ -302,7 +426,7 @@ impl<'a> Machine<'a> {
                 }
                 Op::CallValue(destination, function, arguments) => {
                     let closure = self.closure(*function);
-                    let base = self.registers.len();
+                    let base = self.now.registers.len();
                     self.push_all(arguments);
                     self.push_captures(&closure);
                     let destination =
@@ -312,6 +436,61 @@ impl<'a> Machine<'a> {
                 Op::TailCall(function, arguments) => {
                     self.count_transfer()?;
                     self.tail_call(&self.program.functions[*function], arguments);
+                }
+                Op::Spawn(d, function, arguments) => {
+                    let arguments = self.take_all(arguments);
+                    let task = self.spawn(*function, arguments)?;
+                    self.set(*d, task);
+                }
+                Op::SpawnValue(d, function, arguments) => {
+                    let closure = self.closure(*function);
+                    let mut arguments = self.take_all(arguments);
+                    arguments.extend(held_values(&closure));
+                    let task = self.spawn(closure.function, arguments)?;
+                    self.set(*d, task);
+                }
+                Op::Wait(d, task) => {
+                    let Value::Task(task) = self.get(*task) else {
+                        unreachable!("the verifier checks the type of every operand");
+                    };
+                    match task.state() {
+                        TaskState::Running => {
+                            let task = task.clone();
+                            // It looks again when the task is done.
+                            self.now.frame.position -= 1;
+                            let context = self.pause();
+                            self.others.wait_for(&task, context);
+                            return Ok(Stop::Parked);
+                        }
+                        TaskState::Done(result) => {
+                            if let (Some(d), Some(result)) = (d, result) {
+                                self.set(*d, result);
+                            }
+                        }
+                        TaskState::Failed(failure) => {
+                            task.is_noticed.set(true);
+                            let message = failure.message.clone();
+                            self.raised = Some(failure);
+                            return Err(message);
+                        }
+                    }
+                }
+                Op::Stream(d, items, stages) => {
+                    let Value::Array(items) = self.take(*items) else {
+                        unreachable!("the verifier checks the type of every operand");
+                    };
+                    let stages: Vec<_> = stages
+                        .iter()
+                        .map(|(function, is_safe)| Stage {
+                            function: self.closure(*function),
+                            is_safe: *is_safe,
+                        })
+                        .collect();
+                    let number = self.others.next_number();
+                    let last = stages.last().map_or(0, |stage| stage.function.function);
+                    let task = Task::new(number, Origin::Streamed(last));
+                    self.advance(&Rc::new(Stream::new(task.clone(), items, stages)));
+                    self.set(*d, Value::Task(task));
                 }
                 Op::Closure(d, function, captures) => {
                     let captures = captures
@@ -374,6 +553,17 @@ impl<'a> Machine<'a> {
                     };
                     self.deliver(Destination::Update(Box::new(update)), Some(value))?;
                 }
+                Op::System(SystemCall::Sleep, arguments) => {
+                    let Value::Duration(duration) = self.get(arguments[0]) else {
+                        unreachable!("the verifier checks the type of every operand");
+                    };
+                    let nanoseconds = duration.nanoseconds();
+                    if nanoseconds > 0 {
+                        let context = self.pause();
+                        self.others.sleep(nanoseconds, self.transfers, context);
+                        return Ok(Stop::Parked);
+                    }
+                }
                 Op::System(call, arguments) => self.system(*call, arguments)?,
                 Op::Native(d, native, arguments) => {
                     let arguments = self.take_all(arguments);
@@ -412,8 +602,9 @@ impl<'a> Machine<'a> {
                 Op::Set(root, steps, a) => {
                     let value = self.take(*a);
                     // Out of its register, so that the steps can read others.
-                    let position = self.frame.base + *root as usize;
-                    let mut root = std::mem::replace(&mut self.registers[position], Value::Unset);
+                    let position = self.now.frame.base + *root as usize;
+                    let mut root =
+                        std::mem::replace(&mut self.now.registers[position], Value::Unset);
                     match &root {
                         Value::Cell(cell) => {
                             let mut inner = cell.value.replace(Value::Unset);
@@ -422,7 +613,7 @@ impl<'a> Machine<'a> {
                         }
                         _ => self.write_path(&mut root, steps, value)?,
                     }
-                    self.registers[position] = root;
+                    self.now.registers[position] = root;
                 }
                 Op::Is(d, a, check) => {
                     let result = check.accepts(self.get(*a));
@@ -444,34 +635,31 @@ impl<'a> Machine<'a> {
     }
 
     fn count_transfer(&mut self) -> Result<(), String> {
-        if self.limits.transfers == 0 {
+        if self.transfers == self.limits.transfers {
             return Err("the program ran for too long".to_string());
         }
-        self.limits.transfers -= 1;
+        self.transfers += 1;
+        self.turn = self.turn.saturating_sub(1);
         Ok(())
     }
 
     fn push_all(&mut self, sources: &[Source]) {
         for source in sources {
             let value = self.take(*source);
-            self.registers.push(value);
+            self.now.registers.push(value);
         }
     }
 
     /// Puts what a closure holds after the arguments of its call.
     fn push_captures(&mut self, closure: &Rc<Closure>) {
-        self.registers
-            .extend(closure.captures.iter().map(|value| match value {
-                Value::Unset => Value::Closure(closure.clone()),
-                value => value.clone(),
-            }));
+        self.now.registers.extend(held_values(closure));
     }
 
     /// Prepares the call that computes a derived variable, and returns where
     /// its registers start.
     fn push_reaction(&mut self, function: &Rc<Closure>, arguments: Vec<Value>) -> usize {
-        let base = self.registers.len();
-        self.registers.extend(arguments);
+        let base = self.now.registers.len();
+        self.now.registers.extend(arguments);
         self.push_captures(function);
         base
     }
@@ -504,22 +692,26 @@ impl<'a> Machine<'a> {
         if function.is_memo {
             let key = MemoKey {
                 function: index,
-                arguments: self.registers[base..].iter().map(current_value).collect(),
+                arguments: self.now.registers[base..]
+                    .iter()
+                    .map(current_value)
+                    .collect(),
             };
             if let Some(result) = self.results.get(&key) {
                 let result = result.clone();
-                self.registers.truncate(base);
+                self.now.registers.truncate(base);
                 return Ok(Some((destination, result)));
             }
             memo = Some(Box::new(key));
         }
         // The running call counts too, besides its callers.
-        if self.callers.len() + 1 >= self.limits.frames
-            || base + function.register_count > self.limits.registers
+        if self.others.frames + self.now.callers.len() + 1 >= self.limits.frames
+            || self.others.registers + base + function.register_count > self.limits.registers
         {
             return Err("too many nested calls".to_string());
         }
-        self.registers
+        self.now
+            .registers
             .resize(base + function.register_count, Value::Unset);
         let callee = Frame {
             function,
@@ -528,8 +720,9 @@ impl<'a> Machine<'a> {
             destination,
             memo,
         };
-        self.callers
-            .push(std::mem::replace(&mut self.frame, callee));
+        self.now
+            .callers
+            .push(std::mem::replace(&mut self.now.frame, callee));
         Ok(None)
     }
 
@@ -605,14 +798,15 @@ impl<'a> Machine<'a> {
     /// Reuses the running call's frame, so it needs no limit.
     fn tail_call(&mut self, function: &'a Function, arguments: &[Source]) {
         // Copy every argument before replacing any: one may be another's source.
-        let copies = self.registers.len();
+        let copies = self.now.registers.len();
         self.push_all(arguments);
-        let base = self.frame.base;
-        self.registers.drain(base..copies);
-        self.registers
+        let base = self.now.frame.base;
+        self.now.registers.drain(base..copies);
+        self.now
+            .registers
             .resize(base + function.register_count, Value::Unset);
-        self.frame.function = function;
-        self.frame.position = 0;
+        self.now.frame.function = function;
+        self.now.frame.position = 0;
     }
 
     fn read_step<'v>(&self, value: &'v Value, step: Step) -> Result<&'v Value, String> {
@@ -666,20 +860,21 @@ impl<'a> Machine<'a> {
             SystemCall::LogInfo => "INFO",
             SystemCall::LogWarn => "WARN",
             SystemCall::LogError => "ERROR",
+            SystemCall::Sleep => unreachable!("execute handles this one"),
         };
-        let base = self.frame.base;
+        let base = self.now.frame.base;
         let [message, value] = arguments else {
             unreachable!("the verifier checks the number of arguments");
         };
-        let message = &self.registers[base + *message as usize];
-        let value = &self.registers[base + *value as usize];
+        let message = &self.now.registers[base + *message as usize];
+        let value = &self.now.registers[base + *value as usize];
         writeln!(self.output, "[{level}] {message} {value}")
             .map_err(|e| format!("cannot write output: {e}"))
     }
 
-    /// The active calls, innermost first. Very deep stacks lose their middle.
-    fn describe_calls(&self) -> Vec<String> {
-        const SHOWN_AT_EACH_END: usize = 10;
+    /// Describes an error with the active calls, innermost first. If it comes
+    /// from another task, the calls of that one come before.
+    fn describe_failure(&mut self, message: String) -> Failure {
         let describe = |frame: &Frame| {
             let function = frame.function;
             // The position has moved past the instruction that is running.
@@ -691,25 +886,25 @@ impl<'a> Machine<'a> {
                 None => format!("at {}", function.name),
             }
         };
+        let mut calls = match self.raised.take() {
+            Some(failure) => failure.calls.clone(),
+            None => Calls::default(),
+        };
         // A function that says nothing about where it comes from was made by
         // the compiler, and would mean nothing to the reader.
-        let frames = || {
-            std::iter::once(&self.frame).chain(
-                (self.callers.iter().rev()).filter(|frame| !frame.function.locations.is_empty()),
-            )
-        };
-        let total = frames().count();
-        if total <= 2 * SHOWN_AT_EACH_END + 1 {
-            return frames().map(describe).collect();
-        }
-        let hidden = total - 2 * SHOWN_AT_EACH_END;
-        frames()
-            .take(SHOWN_AT_EACH_END)
-            .map(describe)
-            .chain([format!("... {hidden} more calls")])
-            .chain(frames().skip(total - SHOWN_AT_EACH_END).map(describe))
-            .collect()
+        let is_shown = |frame: &&Frame| !frame.function.locations.is_empty();
+        let callers = self.now.callers.iter().rev().filter(is_shown);
+        calls.extend(std::iter::once(&self.now.frame).chain(callers), describe);
+        Failure { message, calls }
     }
+}
+
+/// What a closure holds, for a call of its function.
+fn held_values(closure: &Rc<Closure>) -> impl Iterator<Item = Value> {
+    closure.captures.iter().map(|value| match value {
+        Value::Unset => Value::Closure(closure.clone()),
+        value => value.clone(),
+    })
 }
 
 /// What a memo function's result depends on: for a shared variable, what it

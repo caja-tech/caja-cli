@@ -90,6 +90,7 @@ pub fn write(value: &Value) -> Result<String, String> {
                 rest.push(Part::Text("}"));
             }
             Value::Closure(_) => return Err("a function has no JSON form".to_string()),
+            Value::Task(_) => return Err("a task has no JSON form".to_string()),
             Value::Unset | Value::Cell(_) | Value::Active(_) => {
                 unreachable!("a variable is never a part of a value")
             }

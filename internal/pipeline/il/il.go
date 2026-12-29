@@ -58,6 +58,9 @@ type parameterList struct {
 type Cell struct{ Value Type }
 type Active struct{ Value Type }
 
+// Task is what async gives. Its Result can be Nothing.
+type Task struct{ Result Type }
+
 func NewCallable(parameters []Type, result Type) Callable {
 	var list parameterList
 	for i := len(parameters) - 1; i >= 0; i-- {
@@ -79,6 +82,7 @@ func (t Named) String() string { return string(t) }
 func (t Array) String() string { return "[" + t.Item.String() + "]" }
 func (t Map) String() string   { return "map[" + t.Key.String() + "]" + t.Value.String() }
 
+func (t Task) String() string   { return "Task<" + t.Result.String() + ">" }
 func (t Cell) String() string   { return "Cell<" + t.Value.String() + ">" }
 func (t Active) String() string { return "Active<" + t.Value.String() + ">" }
 
@@ -233,11 +237,33 @@ func Path(root string, steps []string) Operand {
 
 // Capturing is what closure and react take: a function, and what it is given.
 func Capturing(function Operand, given []Operand) Operand {
-	list := make([]string, len(given))
-	for i, operand := range given {
+	return function + " [" + operandList(given) + "]"
+}
+
+func operandList(operands []Operand) Operand {
+	list := make([]string, len(operands))
+	for i, operand := range operands {
 		list[i] = string(operand)
 	}
-	return function + Operand(" ["+strings.Join(list, ", ")+"]")
+	return Operand(strings.Join(list, ", "))
+}
+
+// stage is a function in a stream. A safe one drops nil.
+type stage struct {
+	function string
+	safe     bool
+}
+
+// Stages is what the elements of a stream go through.
+func Stages(stages []stage) Operand {
+	list := make([]string, len(stages))
+	for i, stage := range stages {
+		list[i] = "%" + stage.function
+		if stage.safe {
+			list[i] = "safe " + list[i]
+		}
+	}
+	return Operand("[" + strings.Join(list, ", ") + "]")
 }
 
 // List is the items of a new array.

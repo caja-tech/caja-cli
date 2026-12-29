@@ -1,0 +1,18 @@
+import "log"
+let plus = fn(a: Number, b: Number) -> Number { return a + b }
+let apply = fn(f: fn() -> Number, n: Number) -> Number { return f() + n }
+let outer = fn(n: Number) -> [Number] {
+	let count = n
+	let read = fn() -> Number { return count }
+	let argument = async plus(count, 1)
+	let closure = async read()
+	let stream = async [1, 2] |>> plus(count)
+	let both = async apply(fn() -> Number { return count }, count)
+	count = 100
+	let a = unwrap argument
+	let b = unwrap closure
+	let c = unwrap stream
+	let d = unwrap both
+	return [a, b, c[0], c[1], d]
+}
+log.info("captured", outer(1))

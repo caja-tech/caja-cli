@@ -63,6 +63,10 @@ type variables struct {
 	declared map[ast.Node]*variable
 	// functions is by function literal or reactive call.
 	functions map[ast.Expression]*functionScope
+	// reads holds the names of variables in the expressions that run in a
+	// task of their own, by async expression, stream stage or join branch.
+	// It leaves out the ones in functions inside of them.
+	reads map[ast.Expression][]*ast.Identifier
 }
 
 type variableFinder struct {
@@ -70,6 +74,16 @@ type variableFinder struct {
 	analyzer *analyzer.Analyzer
 	scopes   []map[string]*variable
 	current  *functionScope
+	// apart holds the expressions around this one that run in a task.
+	apart []apart
+	// visited holds the inputs of the stream stages, which the parser puts
+	// in the calls of the stage as well.
+	visited map[ast.Expression]bool
+}
+
+type apart struct {
+	expression ast.Expression
+	function   *functionScope
 }
 
 func findVariables(program *ast.Program, a *analyzer.Analyzer) variables {
@@ -77,7 +91,9 @@ func findVariables(program *ast.Program, a *analyzer.Analyzer) variables {
 		variables: variables{
 			declared:  map[ast.Node]*variable{},
 			functions: map[ast.Expression]*functionScope{},
+			reads:     map[ast.Expression][]*ast.Identifier{},
 		},
+		visited:  map[ast.Expression]bool{},
 		analyzer: a,
 		scopes:   []map[string]*variable{{}},
 	}
@@ -109,6 +125,25 @@ func (f *variableFinder) use(name string) *variable {
 		return v
 	}
 	return nil
+}
+
+// read is use for a name in an expression.
+func (f *variableFinder) read(name *ast.Identifier) {
+	if f.use(name.Value) == nil {
+		return
+	}
+	for _, a := range f.apart {
+		if a.function == f.current {
+			f.reads[a.expression] = append(f.reads[a.expression], name)
+		}
+	}
+}
+
+// inTask visits a part of an expression that runs in a task of its own.
+func (f *variableFinder) inTask(expression ast.Expression, visit func()) {
+	f.apart = append(f.apart, apart{expression, f.current})
+	visit()
+	f.apart = f.apart[:len(f.apart)-1]
 }
 
 func (f *variableFinder) write(name string) {
@@ -154,6 +189,9 @@ func (f *variableFinder) binding(name *ast.Identifier, value ast.Expression, act
 }
 
 func (f *variableFinder) visit(node ast.Node) {
+	if expression, ok := node.(ast.Expression); ok && f.visited[expression] {
+		return
+	}
 	switch n := node.(type) {
 	case *ast.LetStatement:
 		f.binding(n.Name, n.Value, n.IsActive)
@@ -179,7 +217,22 @@ func (f *variableFinder) visit(node ast.Node) {
 		f.scopes = f.scopes[:len(f.scopes)-1]
 		return
 	case *ast.Identifier:
-		f.use(n.Value)
+		f.read(n)
+		return
+	case *ast.AsyncExpression:
+		f.inTask(n, func() { f.visit(n.Right) })
+		return
+	case *ast.StreamPipeExpression:
+		f.visit(n.Left)
+		f.visited[n.Left] = true
+		f.inTask(n, func() {
+			if n.Join != nil {
+				for _, branch := range n.Join.Calls {
+					f.inTask(branch, func() { f.visit(branch) })
+				}
+			}
+			f.visit(n.Call)
+		})
 		return
 	case *ast.AssignStatement:
 		f.write(n.Name.Value)
@@ -194,7 +247,7 @@ func (f *variableFinder) visit(node ast.Node) {
 		return
 	case *ast.PropertyExpression:
 		if path, ok := f.analyzer.GetUFCSModulePath(n); ok && path == "" {
-			f.use(n.Property.Value)
+			f.read(n.Property)
 		}
 		f.visit(n.Object)
 		return

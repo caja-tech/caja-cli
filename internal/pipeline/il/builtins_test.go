@@ -25,7 +25,6 @@ var notInTable = map[string]string{
 	"doc.write":                   "later",
 	"time.now":                    "later",
 	"time.since":                  "later",
-	"time.sleep":                  "later",
 	"http.newRouter":              "later",
 	"http.listen":                 "later",
 	"http.newClient":              "later",

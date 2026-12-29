@@ -47,6 +47,8 @@ struct Names<'a> {
     unions: HashMap<&'a str, &'a [String]>,
     builtins: HashMap<String, Vec<syntax::Signature>>,
     entry: usize,
+    /// The positions of the memo functions.
+    memo: HashSet<usize>,
     needs: HashSet<&'a str>,
     files: usize,
 }
@@ -110,7 +112,8 @@ impl<'a> Names<'a> {
             Type::Array(inner)
             | Type::Nullable(inner)
             | Type::Cell(inner)
-            | Type::Active(inner) => self.known(inner, line),
+            | Type::Active(inner)
+            | Type::Task(inner) => self.known(inner, line),
             Type::Function(parameters, result) => {
                 parameters.iter().try_for_each(|ty| self.known(ty, line))?;
                 self.known(result, line)
@@ -145,12 +148,18 @@ impl<'a> Names<'a> {
                         && (**wanted_result == Type::Nothing
                             || self.assignable(result, wanted_result))
                 }
+                (Type::Task(given), Type::Task(wanted)) => self.accepts_result(given, wanted),
                 (Type::Named(given), Type::Named(wanted)) => self
                     .unions
                     .get(&**wanted)
                     .is_some_and(|variants| variants.iter().any(|v| **v == **given)),
                 _ => false,
             }
+    }
+
+    /// Whether a task with this result can stand in for one with another.
+    fn accepts_result(&self, given: &Type, wanted: &Type) -> bool {
+        *wanted == Type::Nothing || self.assignable(given, wanted)
     }
 
     /// What to look at to tell whether a `given` is a `wanted`. `None` if it
@@ -200,6 +209,23 @@ impl<'a> Names<'a> {
                     return None;
                 }
                 Check::Function(accepted.into())
+            }
+            (Type::Any | Type::Task(_), Type::Task(wanted)) => {
+                let mut spawned = vec![false; self.functions.len()];
+                let mut streamed = spawned.clone();
+                for (index, signature) in self.functions.values() {
+                    let result = &signature.result;
+                    spawned[*index] = self.accepts_result(result, wanted);
+                    streamed[*index] = result.is_value()
+                        && self.accepts_result(&Type::Array(Rc::new(result.clone())), wanted);
+                }
+                if *given != Type::Any && !spawned.contains(&true) && !streamed.contains(&true) {
+                    return None;
+                }
+                Check::Task {
+                    spawned: spawned.into(),
+                    streamed: streamed.into(),
+                }
             }
             _ => return None,
         })
@@ -279,6 +305,9 @@ fn verify(module: Module) -> Result<Program> {
         unions: HashMap::new(),
         builtins: builtins::signatures(),
         entry: 0,
+        memo: (module.functions.iter().enumerate())
+            .filter_map(|(index, function)| function.is_memo.then_some(index))
+            .collect(),
         needs: module.needs.iter().map(String::as_str).collect(),
         files: module.files.len(),
     };
@@ -623,6 +652,64 @@ impl<'a> Body<'a> {
         Ok(Op::React(destination, function, registers.into()))
     }
 
+    /// A call of a function value: its register, the arguments and the type of
+    /// the result.
+    fn value_call(
+        &self,
+        target: &str,
+        arguments: &[String],
+    ) -> Result<(Register, Box<[Source]>, &Type)> {
+        let (function, ty) = self.named_register(target)?;
+        let Type::Function(parameters, result) = ty else {
+            return self.fail(format!("expected a function, found {ty}"));
+        };
+        Ok((function, self.arguments(arguments, parameters)?, result))
+    }
+
+    /// A register that holds a task, and the type of its result.
+    fn task(&self, operand: &Operand) -> Result<(Register, &Type)> {
+        match self.register(operand)? {
+            (register, Type::Task(result)) => Ok((register, result)),
+            (_, ty) => self.fail(format!("expected Task<...>, found {ty}")),
+        }
+    }
+
+    fn stream(&self, d: &Operand, items: &Operand, stages: &[(String, bool)]) -> Result<Op> {
+        let (items, ty) = self.register(items)?;
+        let Type::Array(item) = ty else {
+            return self.fail(format!("expected an array, found {ty}"));
+        };
+        if stages.is_empty() {
+            return self.fail("a stream needs a stage");
+        }
+        let mut item = &**item;
+        let mut functions = Vec::new();
+        for (name, is_safe) in stages {
+            let (function, ty) = self.named_register(name)?;
+            let Type::Function(parameters, result) = ty else {
+                return self.fail(format!("expected a function, found {ty}"));
+            };
+            let [parameter] = &**parameters else {
+                return self.fail(format!("a stage takes one argument, unlike {ty}"));
+            };
+            if let (Type::Nullable(inner), true) = (item, is_safe) {
+                item = inner;
+            }
+            self.accept(item, parameter)?;
+            if **result == Type::Nothing {
+                return self.fail("a stage must return a value");
+            }
+            item = result;
+            functions.push((function, *is_safe));
+        }
+        let task = Type::Task(Rc::new(Type::Array(Rc::new(item.clone()))));
+        Ok(Op::Stream(
+            self.write(d, &task)?,
+            source(items),
+            functions.into(),
+        ))
+    }
+
     /// Where a call puts its result: `_` if and only if there is none.
     fn call_destination(&self, operand: &Operand, result: &Type) -> Result<Option<Register>> {
         match (operand, result) {
@@ -917,11 +1004,7 @@ impl<'a> Body<'a> {
                 self.closure(d, function, captures)
             }
             ("callv", [d, Operand::CallValue { target, arguments }]) => {
-                let (function, ty) = self.named_register(target)?;
-                let Type::Function(parameters, result) = ty else {
-                    return self.fail(format!("expected a function, found {ty}"));
-                };
-                let arguments = self.arguments(arguments, parameters)?;
+                let (function, arguments, result) = self.value_call(target, arguments)?;
                 let destination = self.call_destination(d, result)?;
                 Ok(Op::CallValue(destination, function, arguments))
             }
@@ -966,6 +1049,28 @@ impl<'a> Body<'a> {
                 }
                 Ok(Op::TailCall(function, arguments))
             }
+            ("spawn", [d, Operand::CallValue { target, arguments }]) => {
+                let (function, arguments, result) = self.value_call(target, arguments)?;
+                let task = Type::Task(Rc::new(result.clone()));
+                Ok(Op::SpawnValue(self.write(d, &task)?, function, arguments))
+            }
+            ("spawn", [d, target]) => {
+                let (function, arguments, result) = self.function_call(target)?;
+                if self.names.memo.contains(&function) {
+                    return self.fail("a memo function can't be spawned");
+                }
+                let task = Type::Task(Rc::new(result.clone()));
+                Ok(Op::Spawn(self.write(d, &task)?, function, arguments))
+            }
+            ("wait", [task]) => Ok(Op::Wait(None, self.task(task)?.0)),
+            ("result", [d, task]) => {
+                let (task, result) = self.task(task)?;
+                if *result == Type::Nothing {
+                    return self.fail("the task gives nothing; use 'wait'");
+                }
+                Ok(Op::Wait(Some(self.write(d, result)?), task))
+            }
+            ("stream", [d, items, Operand::Stages(stages)]) => self.stream(d, items, stages),
             ("sys", [d, Operand::Call { target, arguments }]) => self.system(d, target, arguments),
             _ => self.fail(format!("unknown instruction '{name}' or wrong operands")),
         }
@@ -1144,6 +1249,15 @@ fn accesses(op: &mut Op) -> Accesses<'_> {
         Op::Call(d, _, arguments) => (*d, vec![], arguments.iter_mut().collect()),
         Op::Native(d, _, arguments) | Op::Array(d, arguments) | Op::Struct(d, _, arguments) => {
             (Some(*d), vec![], arguments.iter_mut().collect())
+        }
+        Op::Spawn(d, _, arguments) => (Some(*d), vec![], arguments.iter_mut().collect()),
+        Op::SpawnValue(d, function, arguments) => {
+            (Some(*d), vec![*function], arguments.iter_mut().collect())
+        }
+        Op::Wait(d, task) => (*d, vec![*task], vec![]),
+        Op::Stream(d, items, stages) => {
+            let functions = stages.iter().map(|(function, _)| *function);
+            (Some(*d), functions.collect(), vec![items])
         }
         Op::Map(d, pairs) => {
             let sources = pairs.iter_mut().flat_map(|(key, value)| [key, value]);

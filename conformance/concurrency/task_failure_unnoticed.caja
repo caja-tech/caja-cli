@@ -1,0 +1,8 @@
+import "log"
+import "time"
+let pick = fn(xs: [Number], i: Number) -> Number {
+	return xs[i]
+}
+let bad = async pick([1, 2], 5)
+time.sleep(time.milliseconds(20))
+log.info("main", "goes on")

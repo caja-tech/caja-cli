@@ -237,6 +237,31 @@ fn verifier_rejects_invalid_programs() {
             "expected Number, found Date",
         ),
         (in_main("  .loc 3 1\n  ret"), 10, "file 3 is not declared"),
+        (
+            in_main("  wait %n\n  ret"),
+            10,
+            "expected Task<...>, found Number",
+        ),
+        (
+            in_main("  spawn %n, @main()\n  ret"),
+            10,
+            "the entry function can't be called",
+        ),
+        (
+            in_main("  spawn %n, %s()\n  ret"),
+            10,
+            "expected a function, found String",
+        ),
+        (
+            in_main("  stream %a, %n, [%n]\n  ret"),
+            10,
+            "expected an array, found Number",
+        ),
+        (
+            in_main("  array %a, [%n]\n  ret").replace("%a: Any", "%a: Task<Cell<Number>>"),
+            9,
+            "can't be part of another type",
+        ),
         (in_main("  gload %n, @g\n  ret"), 10, "unknown global"),
         (
             in_main("  const %s, \"\"\n  sys _, log.info(%s, %s)\n  ret")
@@ -344,6 +369,14 @@ end:
 .func @once [%c: Cell<Number>] (%n: Number) -> Number
   ret %n
 .end
+.func @once.2(%n: Number) -> Number
+  ret %n
+.end
+.func @perhaps(%n: Number) -> Number?
+  .reg %m: Number?
+  const %m, nil
+  ret %m
+.end
 .func @main() -> Any
   .reg %n: Number
   .reg %s: String
@@ -351,7 +384,13 @@ end:
   .reg %a: Any
   .reg %c: Cell<Number>
   .reg %f: fn(Number) -> Number
+  .reg %g: fn(Number) -> Number?
+  .reg %t: Task<Number>
+  .reg %t.2: Task<Nothing>
+  .reg %st: Task<[Number]>
+  .reg %ns: [Number]
   .loc 0 9
+  closure %g, @perhaps []
   const %n, 2
   cell %c, %n
   closure %f, @twice [%c, self]
@@ -381,6 +420,15 @@ other:
   native %s, http.toJSON(%a)
   native %n, cast.to(%s, %n)
   native %s, string.format(%s, %n)
+  array %ns, [%n, %n]
+  spawn %t, @once.2(%n)
+  spawn %t.2, %f(%n)
+  wait %t.2
+  result %n, %t
+  stream %st, %ns, [%f, %g, safe %f]
+  result %ns, %st
+  copy %a, %t
+  check %t, %a, Task<Number>
   tailcall @last(%n, %s)
 .end
 .func @last(%n: Number, %s: String) -> Any

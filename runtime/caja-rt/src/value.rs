@@ -14,6 +14,7 @@ use std::rc::Rc;
 
 use crate::number::Number;
 use crate::time::{Date, Duration, Instant};
+use crate::trap::Failure;
 
 /// Equality compares content.
 #[derive(Clone, Debug)]
@@ -31,9 +32,11 @@ pub enum Value {
     Map(Rc<Map>),
     Struct(Rc<Struct>),
     Closure(Rc<Closure>),
-    /// These two are variables. Only a register or a closure can hold one.
+    /// This and the next are variables. Only a register or a closure can hold
+    /// one.
     Cell(Rc<Cell>),
     Active(Rc<Active>),
+    Task(Rc<Task>),
 }
 
 /// Ordered as maps are read and printed: numbers by value, then strings by
@@ -95,6 +98,34 @@ pub struct Active {
     /// The variables to update, and which of their arguments this one is.
     pub dependents: RefCell<Vec<(Rc<Active>, usize)>>,
     _live: Live,
+}
+
+/// What `async` gives: something that finishes later.
+#[derive(Debug)]
+pub struct Task {
+    /// Different for each task.
+    pub number: u64,
+    pub origin: Origin,
+    state: RefCell<TaskState>,
+    /// Whether a failure has been raised in a task that waited.
+    pub is_noticed: std::cell::Cell<bool>,
+    _live: Live,
+}
+
+/// Where the result of a task comes from, by the position of a function in
+/// the program.
+#[derive(Clone, Copy, Debug)]
+pub enum Origin {
+    Spawned(usize),
+    /// It is the array of what the function gave.
+    Streamed(usize),
+}
+
+#[derive(Clone, Debug)]
+pub enum TaskState {
+    Running,
+    Done(Option<Value>),
+    Failed(Rc<Failure>),
 }
 
 #[derive(Debug)]
@@ -159,16 +190,53 @@ impl Value {
             Value::Struct(value) => &value.ty.name,
             Value::Closure(_) => "a function",
             Value::Cell(_) | Value::Active(_) => "a variable",
+            Value::Task(_) => "a task",
         }
     }
 
     /// Whether dropping it can drop other values.
     fn owns_values(&self) -> bool {
-        self.is_container() || matches!(self, Value::Closure(_) | Value::Cell(_) | Value::Active(_))
+        self.is_container()
+            || matches!(
+                self,
+                Value::Closure(_) | Value::Cell(_) | Value::Active(_) | Value::Task(_)
+            )
     }
 
     fn is_container(&self) -> bool {
         matches!(self, Value::Array(_) | Value::Map(_) | Value::Struct(_))
+    }
+}
+
+impl Task {
+    pub fn new(number: u64, origin: Origin) -> Rc<Task> {
+        Rc::new(Task {
+            number,
+            origin,
+            state: RefCell::new(TaskState::Running),
+            is_noticed: std::cell::Cell::new(false),
+            _live: Live::new(),
+        })
+    }
+
+    pub fn state(&self) -> TaskState {
+        self.state.borrow().clone()
+    }
+
+    pub fn is_running(&self) -> bool {
+        matches!(*self.state.borrow(), TaskState::Running)
+    }
+
+    pub fn settle(&self, state: TaskState) {
+        self.state.replace(state);
+    }
+
+    /// Takes its result, which leaves it without one.
+    fn take(&mut self) -> Option<Value> {
+        match self.state.get_mut() {
+            TaskState::Done(result) => result.take(),
+            _ => None,
+        }
     }
 }
 
@@ -255,6 +323,12 @@ impl Drop for Active {
     }
 }
 
+impl Drop for Task {
+    fn drop(&mut self) {
+        release(self.take().into_iter());
+    }
+}
+
 /// Drops values without recursing: whatever a container that is about to go
 /// holds is moved out of it first.
 fn release(values: impl Iterator<Item = Value>) {
@@ -300,6 +374,11 @@ fn empty(mut value: Value, pending: &mut Vec<Value>) {
                 keep(&mut active.take());
             }
         }
+        Value::Task(task) => {
+            if let Some(task) = Rc::get_mut(task) {
+                keep(&mut task.take().into_iter());
+            }
+        }
         _ => {}
     }
 }
@@ -329,6 +408,7 @@ impl Hash for Value {
             std::mem::discriminant(value).hash(state);
             match value {
                 Value::Unset | Value::Nil | Value::Cell(_) | Value::Active(_) => {}
+                Value::Task(task) => task.number.hash(state),
                 Value::Number(number) => number.hash(state),
                 Value::Boolean(boolean) => boolean.hash(state),
                 Value::String(string) => string.hash(state),
@@ -394,6 +474,7 @@ fn same_level<'a>(a: &'a Value, b: &'a Value, pending: &mut Vec<(&'a Value, &'a 
         }
         (Value::Cell(a), Value::Cell(b)) => Rc::ptr_eq(a, b),
         (Value::Active(a), Value::Active(b)) => Rc::ptr_eq(a, b),
+        (Value::Task(a), Value::Task(b)) => Rc::ptr_eq(a, b),
         _ => false,
     }
 }
@@ -436,6 +517,7 @@ impl fmt::Display for Value {
                 Value::Duration(duration) => duration.fmt(f)?,
                 Value::Closure(closure) => write!(f, "fn {}", closure.name)?,
                 Value::Cell(_) | Value::Active(_) => f.write_str("<variable>")?,
+                Value::Task(_) => f.write_str("task")?,
                 Value::Array(array) => {
                     f.write_str("[")?;
                     for (index, item) in array.items.iter().enumerate() {

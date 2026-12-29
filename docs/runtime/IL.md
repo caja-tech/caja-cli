@@ -1,6 +1,6 @@
 # Caja IL, version 1
 
-Status: **draft**, implemented up to phase 3 of [PLAN.md](PLAN.md): the whole language except concurrency, and the built-ins `log`, `array.len`, `array.push` and `map.containsKey`, `delete`, `keys` and `values`.
+Status: **draft**, implemented up to phase 5 of [PLAN.md](PLAN.md): the whole language, and every built-in except the ones that read the clock, make random numbers, write files or use the network.
 
 Caja IL is the typed, human-readable intermediate language between the Caja compiler (Go) and the Caja runtime (Rust).
 
@@ -94,7 +94,7 @@ Only `log` prints. A `return` at the top level ends the script; its value, like 
 | `map[K]V` | Map; `K` is `String`, `Number`, or `Any` for a key checked at runtime |
 | `T?` | `T` or `nil`; `T??` is the same as `T?`. A nullable map is `(map[K]V)?`, since `map[K]V?` has nullable values |
 | `fn(A, B) -> R` | Function value |
-| `Task<T>` | Result of `async` |
+| `Task<T>` | Result of `async`. `T` can be `Nothing` |
 | `Cell<T>` | Shared variable, section 8. Never visible in Caja source |
 | `Active<T>` | Reactive variable, section 11 |
 | `Any` | Any value; carries its real type at runtime |
@@ -203,7 +203,7 @@ For a callee that returns `Nothing`, the destination is `_`: `sys _, log.info(%m
 
 Arguments are evaluated left to right, and struct and map literals in source order. Named arguments, pipes (`|>`, `?>`) and `x.f()` calls are resolved by the compiler and leave no trace in the IL.
 
-Call depth is limited only by 1,000,000 frames and 16,000,000 registers in total (512 MB). Frames live on the heap, so exceeding either is an ordinary trap.
+Call depth is limited only by 1,000,000 frames and 16,000,000 registers (512 MB), counted over all tasks together. Frames live on the heap, so exceeding either is an ordinary trap.
 
 The compiler uses `tailcall` only when a function calls itself, because a replaced frame disappears from the call stack that an error shows.
 
@@ -370,25 +370,31 @@ The last row compiles to `is` and `check`, and the others to `cast.to`.
 
 | Instruction | Effect |
 |---|---|
-| `spawn %t, @f(%a, ...)` | Start a task; gives `Task<T>` |
-| `wait %t` | Block until it finishes |
+| `spawn %t, @f(%a, ...)`, `spawn %t, %f(%a, ...)` | Start a task that calls the function; gives `Task<T>` |
+| `wait %t` | Block until the task finishes |
 | `result %d, %t` | Block, then read its value; may be repeated |
-| `stream %d, %src, [%f1, safe %f2]` | Run each array element through the stages |
+| `stream %t, %items, [%f1, safe %f2]` | Start running each element through the stages; gives `Task<[T]>` |
 
-`async expr` compiles to a function holding the expression, plus a `spawn`. `await a & b` is one `wait` per task.
+`async expr` compiles to a function that holds the expression, and a `spawn`. The whole expression runs in the task, including its arguments. The variables of the same file that it reads are passed to the function, so they have the value they had at `async`, whatever changes later. A function it calls still sees the current value of the variables that function uses. `await a & b` is one `wait` per task, and `unwrap` is `result`.
+
+`Task<Nothing>` is the type of a task without a result: it only works with `wait`. A memo function can't be spawned, and as a stage it doesn't keep its results, so the compiler wraps it in a function that calls it.
 
 **Scheduling** is one thread with a fixed order:
 
 - Ready tasks sit in a first-in, first-out queue. `spawn` adds the new task at the back and the current task continues.
-- A task gives up its turn when it blocks, or after 10,000 instructions, and then goes to the back of the queue.
-- A `sys` call that must wait parks only its own task.
-- Sleeping tasks wake in deadline order, then in the order they went to sleep.
+- A task gives up its turn when it blocks, or after 10,000 jumps and calls, and then goes to the back of the queue. Every loop contains a jump or a call, so no task can keep the others waiting.
+- When a task finishes, the ones that wait for it join the queue in the order they began to wait.
+- `time.sleep` parks only its own task. A duration of zero or less doesn't wait at all.
+
+**Sleeping tasks** wake in the order of their deadlines, then in the order they went to sleep. The deadlines are on a clock of the program's own, or small differences in speed would change the order between runs. That clock counts 10 nanoseconds for each jump and call, and goes straight to the next deadline when no task is ready. The task still waits in real time: it never wakes before its duration has passed, but it can wake later while others are busy.
 
 With the same inputs and the same `sys` results, the interleaving is therefore always the same. The order in which network replies arrive is outside this guarantee.
 
-**Streams** give each stage one task and pass one element at a time between neighbours, so output order equals input order. A `safe` stage drops `nil` elements. A join stage (`(f & g) |>> h`) is a stage function that spawns one task per branch.
+**Streams** run each stage as tasks of their own. A stage handles one element at a time and holds its result until the next stage takes it, so the output order equals the input order, and different stages can work at the same time. When several stages can start, the last one goes first. A `safe` stage drops `nil` elements.
 
-**Failures.** A trap inside a task is stored in it and raised again by `wait` or `result`. When `@main` returns, unfinished tasks are dropped. If a finished task failed and nobody waited for it, the program reports the error and exits with code 1.
+`xs |>> f |>> g(10)` compiles to a `stream` and a `result`. A stage with more arguments becomes a function that takes the element and captures the variables that the arguments use, with the value they have at the start. A join stage (`(f & g) |>> h`) is a function that spawns one task per branch.
+
+**Failures.** A trap inside a task is stored in it, and raised again by `wait` and `result`. The error then lists the calls of the task, followed by those of the task that waited. If a stage fails, the other stages of its stream stop, and the stream has failed. When `@main` returns, unfinished tasks are dropped. If a task failed and nobody waited for it, the program reports the first such error and exits with code 1. If every task waits for another, the program traps.
 
 ## 11. Reactive variables
 
@@ -414,7 +420,7 @@ error: division by zero
 
 A stack of more than 21 calls shows the 10 innermost and the 10 outermost. Exit code 2 means that the program never ran: wrong usage, or a missing or invalid file.
 
-The conformance suite fixes the wording of each message: `division by zero`, `number too large`, `result is undefined`, `too many nested calls`, `index out of range`, `index must be a whole number`, `key not found`, `value is nil`, `expected T, found ...`, `a variable is read before it has a value`, `the array is empty`, `expected a whole number, found ...`, `invalid date pattern ...`, `invalid date ...`, `date out of range`, `duration out of range`, `invalid format ...`, `invalid JSON ...`, `a function has no JSON form`.
+The conformance suite fixes the wording of each message: `division by zero`, `number too large`, `result is undefined`, `too many nested calls`, `index out of range`, `index must be a whole number`, `key not found`, `value is nil`, `expected T, found ...`, `a variable is read before it has a value`, `the array is empty`, `expected a whole number, found ...`, `invalid date pattern ...`, `invalid date ...`, `date out of range`, `duration out of range`, `invalid format ...`, `invalid JSON ...`, `a function has no JSON form`, `a task has no JSON form`, `too many tasks`, `every task is waiting for another`.
 
 The verifier reports the IL line instead, because its errors mean a compiler bug or a hand-edited file.
 
@@ -431,11 +437,12 @@ The text form used by `text` and `log.*`:
 | Instant | `2026-12-28 13:40:00`, and a fraction if there is one: `2026-12-28 13:40:00.5` |
 | Duration | `1h30m0s`, `1.5s`, `250ms`, `10µs`, `1ns`, `0s` |
 | Function | `fn pricing.discount`, its name in the IL |
+| Task | `task` |
 | Nothing there | `nil` |
 
 ## 13. Differences from the Go backend
 
-Each difference below was checked by running the current backend, except the two marked "from the code". They need a changelog entry when IL becomes the default.
+Each difference below was checked by running the current backend, except the ones marked "from the code". They need a changelog entry when IL becomes the default.
 
 | Case | Go backend today | IL |
 |---|---|---|
@@ -478,6 +485,10 @@ Each difference below was checked by running the current backend, except the two
 | `cast.to(value, ["none"])`, from JSON, when the value isn't a list of text | The value as it is | The fallback |
 | `cast.to` with a struct that can be `nil` | Doesn't build | Works |
 | `http.toJSON` of a `Date` or an `Instant` | `{}` | `"2026-12-28"`, `"2026-12-28T13:40:00Z"` |
+| A variable that changes between `async` and the moment the task reads it | Either value | The value at `async` |
+| `async` or a stream with a function that returns nothing, or `async` only inside functions | Doesn't build | Works |
+| The line in an error from inside a task or a stream | The one with `async`, or the stream | The one that failed, and then the calls that led to it |
+| A task fails while the program waits for another one (from the code) | Stops as soon as that wait ends | Stops at the wait for the failed task, or at the end |
 | `http.toJSON` of a map with number keys | Sorted as text: 10, 2 | Sorted by value: 2, 10 |
 | `http.toJSON` of a struct field `Name` | `"name"` | `"Name"` |
 | `http.parseJSON("null")` | An empty map | Trap |

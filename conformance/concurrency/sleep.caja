@@ -1,0 +1,13 @@
+import "log"
+import "time"
+let nap = fn(name: String, length: Number) -> String {
+	time.sleep(time.milliseconds(length))
+	log.info("woke", name)
+	return name
+}
+let late = async nap("late", 80)
+let soon = async nap("soon", 5)
+let middle = async nap("middle", 40)
+await late & soon & middle
+let names = ["a", "b", "c"]
+log.info("in order", names |>> nap(2))

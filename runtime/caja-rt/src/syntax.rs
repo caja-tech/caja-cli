@@ -62,6 +62,8 @@ pub enum Type {
     Cell(Rc<Type>),
     /// A reactive variable.
     Active(Rc<Type>),
+    /// Something that finishes later. It can hold `Nothing`.
+    Task(Rc<Type>),
 }
 
 impl Type {
@@ -99,6 +101,7 @@ impl fmt::Display for Type {
             }
             Type::Cell(inner) => write!(f, "Cell<{inner}>"),
             Type::Active(inner) => write!(f, "Active<{inner}>"),
+            Type::Task(inner) => write!(f, "Task<{inner}>"),
         }
     }
 }
@@ -206,6 +209,8 @@ pub enum Operand {
     Type(Type),
     /// `[%a, %b]`
     Registers(Vec<String>),
+    /// `[%f, safe %g]`: the functions, and whether each is safe.
+    Stages(Vec<(String, bool)>),
     /// `{ %k: %v }`
     Pairs(Vec<(String, String)>),
     /// `T { name: %a }`
@@ -473,6 +478,15 @@ impl Cursor {
                         _ => Type::Active(value),
                     }
                 }
+                "Task" if self.eat(&Token::Symbol('<')) => {
+                    let result = if self.eat(&Token::Word("Nothing".to_string())) {
+                        Rc::new(Type::Nothing)
+                    } else {
+                        inner(self)?
+                    };
+                    self.symbol('>')?;
+                    Type::Task(result)
+                }
                 "map" => {
                     self.symbol('[')?;
                     let key = inner(self)?;
@@ -594,6 +608,10 @@ impl Cursor {
                 function: self.register()?,
                 sources: self.list(['[', ']'], Cursor::register)?,
             }),
+            ("stream", 2) => Ok(Operand::Stages(self.list(['[', ']'], |cursor| {
+                let is_safe = cursor.eat(&Token::Word("safe".to_string()));
+                Ok((cursor.register()?, is_safe))
+            })?)),
             ("map", 1) => Ok(Operand::Pairs(self.list(['{', '}'], |cursor| {
                 let key = cursor.register()?;
                 cursor.symbol(':')?;

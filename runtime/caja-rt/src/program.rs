@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use crate::value::{Key, StructType, Value};
+use crate::value::{Key, Origin, StructType, Value};
 
 /// A register's position in its function's frame.
 pub type Register = u32;
@@ -64,6 +64,7 @@ pub enum SystemCall {
     LogInfo,
     LogWarn,
     LogError,
+    Sleep,
 }
 
 /// An operand whose value ends up somewhere else.
@@ -106,6 +107,12 @@ pub enum Check {
     Map(Box<Check>, Box<Check>),
     /// Which of the program's functions are accepted.
     Function(Box<[bool]>),
+    /// Which functions may give the result of a task: one that calls the
+    /// function, and a stream that ends with it.
+    Task {
+        spawned: Box<[bool]>,
+        streamed: Box<[bool]>,
+    },
 }
 
 impl Check {
@@ -131,6 +138,10 @@ impl Check {
                 .iter()
                 .all(|(key, value)| keys.accepts_key(key) && values.accepts(value)),
             (Check::Function(accepted), Value::Closure(closure)) => accepted[closure.function],
+            (Check::Task { spawned, streamed }, Value::Task(task)) => match task.origin {
+                Origin::Spawned(function) => spawned[function],
+                Origin::Streamed(function) => streamed[function],
+            },
             _ => false,
         }
     }
@@ -169,6 +180,13 @@ pub enum Op {
     /// Calls the function in a register.
     CallValue(Option<Register>, Register, Box<[Source]>),
     TailCall(usize, Box<[Source]>),
+    /// Calls a function in a task of its own.
+    Spawn(Register, usize, Box<[Source]>),
+    SpawnValue(Register, Register, Box<[Source]>),
+    /// Waits for a task, and then reads its result if there is a destination.
+    Wait(Option<Register>, Register),
+    /// The array, and the function of each stage with whether it is safe.
+    Stream(Register, Source, Box<[(Register, bool)]>),
     /// `None` captures the closure itself.
     Closure(Register, usize, Box<[Option<Source>]>),
     /// Without a source, the cell has no value yet.

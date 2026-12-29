@@ -1,0 +1,7 @@
+import "log"
+let say = fn(text: String) -> Nothing { log.info("say", text) }
+let greeting = async say("hi")
+await greeting
+let names = ["a", "b"]
+names |>> say
+log.info("names", names)
