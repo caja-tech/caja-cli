@@ -642,3 +642,23 @@ log.info("done", ns)
 [INFO] both 8
 [INFO] done [1, 2]`)
 }
+
+func TestErrorsInTasksNameTheLineThatFailed(t *testing.T) {
+	pick := `import "log"
+let pick = fn(i: Number) -> Number {
+	let xs = [1, 2]
+	return xs[i]
+}
+let same = fn(a: Number, b: Number) -> Number { return a }
+let indexes = [0, 5]
+`
+	for _, source := range []string{
+		"let task = async pick(5)\nlet n = unwrap task\nlog.info(\"n\", n)\n",
+		"log.info(\"ns\", indexes |>> pick)\n",
+		"log.info(\"ns\", indexes |>> (pick & pick) |>> same)\n",
+	} {
+		expectFailure(t, pick+source, "main.caja:4")
+	}
+	// Nothing is called here, so the line of the task itself is right.
+	expectFailure(t, pick+"let task = async indexes[7]\nawait task\n", "main.caja:8")
+}

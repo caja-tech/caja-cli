@@ -631,6 +631,15 @@ var cajaAsyncPanicMu sync.Mutex
 var cajaAsyncPanicSet bool
 var cajaAsyncPanicMsg string
 
+// caja_catch_async_panic must be deferred itself. A function around it in the
+// goroutine would have the line of the async or the stream, and
+// caja_panic_location would take that for where the panic began.
+func caja_catch_async_panic() {
+	if r := recover(); r != nil {
+		caja_report_async_panic(r)
+	}
+}
+
 func caja_report_async_panic(r any) {
 	cajaAsyncPanicMu.Lock()
 	defer cajaAsyncPanicMu.Unlock()

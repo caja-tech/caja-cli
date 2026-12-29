@@ -2618,7 +2618,7 @@ func transpileStreamPipeExpression(e *ast.StreamPipeExpression, ctx *transpileCo
 	buf.WriteString(fmt.Sprintf("%s_ch0 := make(chan %s)\n", prefix, elemType))
 	buf.WriteString("go func() {\n")
 	buf.WriteString(fmt.Sprintf("defer close(%s_ch0)\n", prefix))
-	buf.WriteString("defer func() {\nif r := recover(); r != nil {\ncaja_report_async_panic(r)\n}\n}()\n")
+	buf.WriteString("defer caja_catch_async_panic()\n")
 	buf.WriteString(fmt.Sprintf("for _, v := range %s.Data {\n", sourceStr))
 	buf.WriteString("select {\n")
 	buf.WriteString(fmt.Sprintf("case %s_ch0 <- v:\n", prefix))
@@ -2659,7 +2659,7 @@ func transpileStreamPipeExpression(e *ast.StreamPipeExpression, ctx *transpileCo
 		buf.WriteString(fmt.Sprintf("%s := make(chan %s)\n", outCh, outElemType))
 		buf.WriteString("go func() {\n")
 		buf.WriteString(fmt.Sprintf("defer close(%s)\n", outCh))
-		buf.WriteString("defer func() {\nif r := recover(); r != nil {\ncaja_report_async_panic(r)\n}\n}()\n")
+		buf.WriteString("defer caja_catch_async_panic()\n")
 		buf.WriteString(fmt.Sprintf("for v := range %s {\n", prevCh))
 		if stage.Safe {
 			buf.WriteString("if v == nil {\ncontinue\n}\n")
@@ -2723,7 +2723,7 @@ func writeJoinStageBody(buf *bytes.Buffer, stage *ast.StreamPipeExpression, ctx 
 		if err != nil {
 			return err
 		}
-		buf.WriteString(fmt.Sprintf("go func() {\ndefer %s.Done()\ndefer func() {\nif r := recover(); r != nil {\ncaja_report_async_panic(r)\n}\n}()\n%s = %s\n}()\n", wgName, joinVarNames[j], callExpr))
+		buf.WriteString(fmt.Sprintf("go func() {\ndefer %s.Done()\ndefer caja_catch_async_panic()\n%s = %s\n}()\n", wgName, joinVarNames[j], callExpr))
 	}
 	buf.WriteString(fmt.Sprintf("%s.Wait()\n", wgName))
 
@@ -2780,7 +2780,7 @@ func transpileAsyncExpression(node *ast.AsyncExpression, ctx *transpileContext) 
 		run = rightExpr
 	}
 	code := fmt.Sprintf(
-		"func() *asyncTask {\nt := &asyncTask{done: make(chan struct{})}\ngo func() {\ndefer close(t.done)\ndefer func() {\nif r := recover(); r != nil {\ncaja_report_async_panic(r)\n}\n}()\n%s\n}()\nreturn t\n}()",
+		"func() *asyncTask {\nt := &asyncTask{done: make(chan struct{})}\ngo func() {\ndefer close(t.done)\ndefer caja_catch_async_panic()\n%s\n}()\nreturn t\n}()",
 		run,
 	)
 	return pinRangeToLine(code, ctx.CurrentSourceFile, node.Token.Line), nil
