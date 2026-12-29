@@ -8,6 +8,7 @@ import (
 	"caja-cli/internal/pipeline/modules"
 	"context"
 	"path/filepath"
+	"slices"
 
 	"fmt"
 	"sort"
@@ -2269,13 +2270,24 @@ func (a *Analyzer) analyzeCallExpression(n *ast.CallExpression) symbol.Symbol {
 			}
 		} else {
 			for i := range argsToCheck {
-				if i < len(fnSymbol.ParamTypes()) {
+				// An empty literal says nothing about the types.
+				if i < len(fnSymbol.ParamTypes()) && !isEmptyLiteral(argsToCheck[i]) {
 					expectedType := fnSymbol.ParamTypes()[i]
 					err := inferTypes(expectedType, argSymbols[i], inferredTypes)
 					if err != nil {
 						a.reportError(n.Token, fmt.Sprintf("type inference error: %v", err))
 					}
 				}
+			}
+		}
+		for _, param := range fnSymbol.TypeParameters {
+			if _, ok := inferredTypes[param]; !ok {
+				inferredTypes[param] = symbol.AnySymbol()
+			}
+		}
+		for i, arg := range argsToCheck {
+			if i < len(fnSymbol.ParamTypes()) && isEmptyLiteral(arg) {
+				argSymbols[i] = a.typeEmptyLiteral(arg, substituteTypes(fnSymbol.ParamTypes()[i], inferredTypes))
 			}
 		}
 	} else if len(n.TypeArguments) > 0 {
@@ -2301,6 +2313,47 @@ func (a *Analyzer) analyzeCallExpression(n *ast.CallExpression) symbol.Symbol {
 	}
 
 	return symbol.AnySymbol()
+}
+
+// isEmptyLiteral reports whether expr is an array or a map without items, or
+// an array of only those.
+func isEmptyLiteral(expr ast.Expression) bool {
+	switch e := expr.(type) {
+	case *ast.ArrayLiteral:
+		return !slices.ContainsFunc(e.Elements, func(element ast.Expression) bool { return !isEmptyLiteral(element) })
+	case *ast.MapLiteral:
+		return len(e.Pairs) == 0
+	}
+	return false
+}
+
+// typeEmptyLiteral gives an empty literal the type that its place asks for, and
+// returns the type it got.
+func (a *Analyzer) typeEmptyLiteral(expr ast.Expression, wanted symbol.Symbol) symbol.Symbol {
+	if nullable, ok := wanted.(*symbol.NullableSymbol); ok {
+		wanted = nullable.Underlying
+	}
+	var sym symbol.Symbol
+	switch e := expr.(type) {
+	case *ast.ArrayLiteral:
+		var item symbol.Symbol = symbol.AnySymbol()
+		if array, ok := wanted.(*symbol.ArraySymbol); ok {
+			item = array.ElementSymbol()
+		}
+		for i, element := range e.Elements {
+			if elementType := a.typeEmptyLiteral(element, item); i == 0 && item.Type() == environment.ANY_OBJ {
+				item = elementType
+			}
+		}
+		sym = symbol.NewArraySymbol(item)
+	default:
+		sym = symbol.NewMapSymbol(symbol.AnySymbol(), symbol.AnySymbol())
+		if m, ok := wanted.(*symbol.MapSymbol); ok {
+			sym = m
+		}
+	}
+	a.nodeSymbols[expr] = sym
+	return sym
 }
 
 // callArgSource records where one parameter slot's argument expression lives

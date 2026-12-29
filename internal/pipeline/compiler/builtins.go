@@ -126,10 +126,11 @@ func transpileBuiltinCall(module string, fn string, args []ast.Expression, ctx *
 	// through as expectedType reuses the exact fallback MapLiteral/
 	// ArrayLiteral codegen already has for this (transpiler.go) -- previously
 	// only reachable via a return statement or explicit let-binding type,
-	// never a plain builtin call argument.
+	// never a plain builtin call argument. The analyzer has already done this
+	// for a generic builtin, whose parameter types mean nothing here.
 	var paramTypes []symbol.Symbol
 	if funcs, _, ok := symbol.GetStandardModule(module); ok {
-		if fnSym, ok := funcs[fn].(*symbol.FunctionSymbol); ok {
+		if fnSym, ok := funcs[fn].(*symbol.FunctionSymbol); ok && len(fnSym.TypeParameters) == 0 {
 			paramTypes = fnSym.ParamTypes()
 		}
 	}

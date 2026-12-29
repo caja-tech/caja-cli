@@ -864,3 +864,34 @@ log.info("array", xs[0] + ys[1])
 log.info("map", m["a"] + m["b"])
 `, "[INFO] array 2\n[INFO] map 3\n")
 }
+
+// BUG-27.
+func TestEmptyLiteralAsAGenericArgument(t *testing.T) {
+	expectOutput(t, `import "log"
+import "array"
+import "map"
+type P struct {
+	x Number
+}
+let count = fn<T>(xs: [T], extra: T) -> Number { return array.len(xs) + array.len([extra]) }
+let wrap = fn<T>(x: T) -> [T] { return array.push([], x) }
+log.info("len", array.len([]))
+log.info("nested", array.len([[], []]))
+log.info("keys", array.len(map.keys({})))
+log.info("own", count([], 1))
+let numbers = array.push([], 1)
+log.info("sum", numbers[0] + 1)
+let points = array.push([], P { x: 3 })
+log.info("field", points[0].x)
+let named = array.push::<String>([], "a")
+log.info("explicit", named)
+log.info("wrap", wrap(2)[0] + 1)
+`, `[INFO] len 0
+[INFO] nested 2
+[INFO] keys 0
+[INFO] own 1
+[INFO] sum 2
+[INFO] field 3
+[INFO] explicit [a]
+[INFO] wrap 3`)
+}
