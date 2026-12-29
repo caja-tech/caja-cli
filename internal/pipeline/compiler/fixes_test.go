@@ -609,3 +609,17 @@ let run = fn(n: Number) -> Number {
 log.info("result", run(4))
 `, "[INFO] result 8")
 }
+
+func TestAsyncWithAFunctionThatReturnsNothing(t *testing.T) {
+	expectOutput(t, `import "log"
+let say = fn(text: String) -> Nothing { log.info("say", text) }
+let first = async say("a")
+await first
+let second = async say("b")
+unwrap second
+let third = async log.info("built-in", "c")
+await third
+`, `[INFO] say a
+[INFO] say b
+[INFO] built-in c`)
+}

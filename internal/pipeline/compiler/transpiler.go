@@ -777,6 +777,16 @@ func isNothingReturnType(sym symbol.Symbol) bool {
 	return ok && structDef.Name == "Nothing"
 }
 
+// isNothingCall tells whether n is a call that gives no value, which Go only
+// accepts as a statement.
+func isNothingCall(n ast.Expression, ctx *transpileContext) bool {
+	if _, ok := n.(*ast.CallExpression); !ok {
+		return false
+	}
+	sym, ok := ctx.analyzer.GetSymbol(n)
+	return ok && isNothingReturnType(sym)
+}
+
 // ctx.mapSymbolToGoType converts a semantic symbol to a static Go type string.
 func (ctx *transpileContext) mapSymbolToGoType(sym symbol.Symbol) string {
 	if sym == nil {
@@ -2750,9 +2760,13 @@ func transpileAsyncExpression(node *ast.AsyncExpression, ctx *transpileContext) 
 	// panic in the task body still wakes up any unwrap/await waiting on it
 	// instead of leaving them blocked forever; the recover-defer is
 	// registered after it so the panic is recorded before that close fires.
+	run := "t.val = " + rightExpr
+	if isNothingCall(node.Right, ctx) {
+		run = rightExpr
+	}
 	code := fmt.Sprintf(
-		"func() *asyncTask {\nt := &asyncTask{done: make(chan struct{})}\ngo func() {\ndefer close(t.done)\ndefer func() {\nif r := recover(); r != nil {\ncaja_report_async_panic(r)\n}\n}()\nt.val = %s\n}()\nreturn t\n}()",
-		rightExpr,
+		"func() *asyncTask {\nt := &asyncTask{done: make(chan struct{})}\ngo func() {\ndefer close(t.done)\ndefer func() {\nif r := recover(); r != nil {\ncaja_report_async_panic(r)\n}\n}()\n%s\n}()\nreturn t\n}()",
+		run,
 	)
 	return pinRangeToLine(code, ctx.CurrentSourceFile, node.Token.Line), nil
 }
@@ -2775,6 +2789,10 @@ func transpileUnwrapExpression(node *ast.UnwrapExpression, ctx *transpileContext
 
 	elemType := "any"
 	if sym, ok := ctx.analyzer.GetSymbol(node); ok {
+		if isNothingReturnType(sym) {
+			code := fmt.Sprintf("func() {\n<-(%s).done\ncaja_check_async_panic()\n}()", rightExpr)
+			return pinRangeToLine(code, ctx.CurrentSourceFile, node.Token.Line), nil
+		}
 		if t := ctx.mapSymbolToGoType(sym); t != "" {
 			elemType = t
 		}
