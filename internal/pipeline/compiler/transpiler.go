@@ -1147,14 +1147,7 @@ func Transpile(program *ast.Program, a *analyzer.Analyzer, opts TranspileOptions
 		finalBuf.WriteString("import \"path/filepath\"\n")
 	}
 
-	needsTime := false
-	for _, stmt := range program.Statements {
-		if hasDateSymbol(stmt, a) {
-			needsTime = true
-			break
-		}
-	}
-	importsTime := needsTime || strings.Contains(bodyCode, "time.") || ctx.usedModules["time"] || ctx.usedModules["http"]
+	importsTime := strings.Contains(bodyCode, "time.") || ctx.usedModules["time"] || ctx.usedModules["http"]
 	if importsTime {
 		finalBuf.WriteString("import \"time\"\n")
 	}
@@ -1213,7 +1206,7 @@ type asyncTask struct {
 var cajaDateZone = time.FixedZone("UTC", 0)
 `)
 	}
-	if needsTime {
+	if ctx.usedModules["parse_date"] {
 		finalBuf.WriteString(`
 func parseDate(s string) time.Time {
 	t, err := time.ParseInLocation("2006-01-02", s, cajaDateZone)
@@ -1231,13 +1224,12 @@ func parseDate(s string) time.Time {
 	return finalBuf.String(), nil
 }
 
-func hasDateSymbol(node ast.Node, a *analyzer.Analyzer) bool {
-	if sym, ok := a.GetSymbol(node); ok && sym != nil && sym.Type() == environment.DATE_OBJ {
-		return true
-	}
-	// Note: Deep traversal would check children, but for our simple transpiler, we assume it's fine.
-	// For actual implementation, an ast.Visitor or a full pass would be cleaner.
-	return false // Simplified for brevity
+// parseDateCall emits a call to the generated parseDate helper and records
+// that the program needs it, wherever in the program the call ends up.
+func parseDateCall(arg string, ctx *transpileContext) string {
+	ctx.usedModules["parse_date"] = true
+	ctx.usedModules["time"] = true
+	return fmt.Sprintf("parseDate(%s)", arg)
 }
 
 // comparableGoTypes are the Go types produced by mapSymbolToGoType that are
@@ -2038,7 +2030,7 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 	case *ast.NilLiteral:
 		return "nil", nil
 	case *ast.DateLiteral:
-		return fmt.Sprintf(`parseDate(%q)`, e.Value), nil
+		return parseDateCall(fmt.Sprintf("%q", e.Value), ctx), nil
 	case *ast.StructLiteral:
 		var buf bytes.Buffer
 		sym, _ := a.GetSymbol(e)

@@ -2902,3 +2902,26 @@ func TestJsLibraryRejectsUnsafeIdentifiers(t *testing.T) {
 		})
 	}
 }
+
+// TestDateParsingBuildsAnywhere guards against emitting a parseDate call
+// without the helper's definition, which used to happen unless a top-level
+// statement was itself a date.
+func TestDateParsingBuildsAnywhere(t *testing.T) {
+	tests := map[string]struct{ source, want string }{
+		"top-level variable": {"import \"date\"\nlet d = '2026-12-28'\nreturn date.year(d)\n", "2026"},
+		"direct argument":    {"import \"date\"\nreturn date.year('2026-12-28')\n", "2026"},
+		"log argument":       {"import \"log\"\nlog.info(\"date\", '2026-12-28')\n", "[INFO] date 2026-12-28 00:00:00"},
+		"inside a function":  {"import \"date\"\nlet f = fn() -> Number {\n\tlet d = '2026-12-28'\n\treturn date.day(d)\n}\nreturn f()\n", "28"},
+		"struct field":       {"import \"date\"\ntype T struct {\n\td Date\n}\nlet t = T { d: '2026-12-28' }\nreturn date.month(t.d)\n", "12"},
+		"array element":      {"import \"date\"\nlet ds = ['2026-12-28']\nreturn date.day(ds[0])\n", "28"},
+		"date.parse":         {"import \"date\"\nreturn date.year(date.parse(\"2026-12-28\"))\n", "2026"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if got := strings.TrimSpace(runCajaSource(t, tt.source)); got != tt.want {
+				t.Errorf("got %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
