@@ -7,7 +7,9 @@ import (
 	"caja-cli/internal/pipeline/ast"
 	"caja-cli/internal/pipeline/environment"
 
+	"cmp"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -86,6 +88,13 @@ type transpileContext struct {
 	// definition already got. Every "is this defined outside the top-level
 	// script" check must compare against this field instead.
 	topLevelFileName string
+
+	// taskReads holds the variables that an async expression reads, by the
+	// name of the copy the task uses instead. Functions inside of the
+	// expression have a context of their own, so they use the variable.
+	taskReads map[*ast.Identifier]string
+	// usedTaskReads holds the ones of taskReads that ended up in the code.
+	usedTaskReads map[*ast.Identifier]bool
 }
 
 // enableValueFormatting marks the shared caja_format_value runtime helper (and
@@ -2016,6 +2025,10 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 		if importedMod != "" && builtinModules[importedMod] {
 			return transpileBuiltinProperty(importedMod, e.Value, ctx)
 		}
+		if name, ok := ctx.taskReads[e]; ok {
+			ctx.usedTaskReads[e] = true
+			return name, nil
+		}
 		name := resolveIdentifierGoName(e, ctx)
 		// An ordinary read of an `active` identifier transparently unwraps
 		// to its underlying value here — the one, centralized place every
@@ -2766,9 +2779,31 @@ func transpileAsyncExpression(node *ast.AsyncExpression, ctx *transpileContext) 
 	ctx.usedModules["async_panic_guard"] = true
 	ctx.usedModules["sync"] = true
 
+	// The task may start after the code below it has changed a variable, so it
+	// gets copies that are made here.
+	reads := taskReads(node.Right, ctx.analyzer)
+	copies := make([]string, len(reads))
+	names := map[*ast.Identifier]string{}
+	for i, read := range reads {
+		code, err := transpileExpression(read, ctx, "")
+		if err != nil {
+			return "", err
+		}
+		names[read] = fmt.Sprintf("_task_%d", i)
+		copies[i] = fmt.Sprintf("%s := %s\n", names[read], maybeShareValue(read, code, ctx))
+	}
+	ctx.taskReads, ctx.usedTaskReads = names, map[*ast.Identifier]bool{}
+	defer func() { ctx.taskReads, ctx.usedTaskReads = nil, nil }()
+
 	rightExpr, err := transpileExpression(node.Right, ctx, "")
 	if err != nil {
 		return "", err
+	}
+	var setup strings.Builder
+	for i, read := range reads {
+		if ctx.usedTaskReads[read] {
+			setup.WriteString(copies[i])
+		}
 	}
 
 	// close(t.done) must be deferred (not a plain trailing statement) so a
@@ -2780,10 +2815,70 @@ func transpileAsyncExpression(node *ast.AsyncExpression, ctx *transpileContext) 
 		run = rightExpr
 	}
 	code := fmt.Sprintf(
-		"func() *asyncTask {\nt := &asyncTask{done: make(chan struct{})}\ngo func() {\ndefer close(t.done)\ndefer caja_catch_async_panic()\n%s\n}()\nreturn t\n}()",
-		run,
+		"func() *asyncTask {\n%st := &asyncTask{done: make(chan struct{})}\ngo func() {\ndefer close(t.done)\ndefer caja_catch_async_panic()\n%s\n}()\nreturn t\n}()",
+		setup.String(), run,
 	)
 	return pinRangeToLine(code, ctx.CurrentSourceFile, node.Token.Line), nil
+}
+
+// taskReads returns the names in an expression that read a variable, except
+// for the ones in functions inside of it.
+func taskReads(root ast.Expression, a *analyzer.Analyzer) []*ast.Identifier {
+	var reads []*ast.Identifier
+	seen := map[ast.Node]bool{}
+	var visit func(node ast.Node)
+	children := func(node ast.Node) {
+		for _, child := range ast.Children(node) {
+			visit(child)
+		}
+	}
+	visit = func(node ast.Node) {
+		// The parser puts the input of a pipe in the call after it as well.
+		if seen[node] {
+			return
+		}
+		seen[node] = true
+		switch n := node.(type) {
+		case *ast.FunctionLiteral, *ast.GenericIdentifier:
+			// A generic function is not a value in Go.
+		case *ast.Identifier:
+			if module := a.GetImportedModule(n); module != "" && builtinModules[module] {
+				return
+			}
+			sym, ok := a.GetSymbol(n)
+			if function, isFunction := sym.(*symbol.FunctionSymbol); ok && !(isFunction && len(function.TypeParameters) > 0) {
+				reads = append(reads, n)
+			}
+		case *ast.PropertyExpression:
+			switch sym, _ := a.GetSymbol(n.Object); sym.(type) {
+			case *symbol.ModuleSymbol:
+				return
+			case *symbol.EnumSymbol:
+				// The name of a member, not a field of a value.
+				return
+			}
+			visit(n.Object)
+		case *ast.IsExpression:
+			visit(n.Left)
+		case *ast.NamedArgument:
+			visit(n.Value)
+		case *ast.StructLiteral:
+			for _, value := range n.Fields {
+				visit(value)
+			}
+		case *ast.PrefixExpression:
+			if n.Operator != "react" {
+				children(n)
+			}
+		default:
+			children(n)
+		}
+	}
+	visit(root)
+	slices.SortFunc(reads, func(x, y *ast.Identifier) int {
+		return cmp.Or(cmp.Compare(x.Token.Line, y.Token.Line), cmp.Compare(x.Token.Column, y.Token.Column))
+	})
+	return reads
 }
 
 // transpileUnwrapExpression compiles `unwrap <expr>` to blocking on the

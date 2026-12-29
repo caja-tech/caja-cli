@@ -662,3 +662,104 @@ let indexes = [0, 5]
 	// Nothing is called here, so the line of the task itself is right.
 	expectFailure(t, pick+"let task = async indexes[7]\nawait task\n", "main.caja:8")
 }
+
+func TestTasksGetTheValuesAtAsync(t *testing.T) {
+	expectOutput(t, `import "log"
+type Box struct { size Number }
+let plus = fn(a: Number, b: Number) -> Number { return a + b }
+let minus = fn(a: Number, b: Number) -> Number { return a - b }
+let first = fn(xs: [Number]) -> Number { return xs[0] }
+let same = fn<T>(value: T) -> T { return value }
+
+let n = 1
+let sum = async n.plus(n)
+n = 50
+let a = unwrap sum
+log.info("number", a)
+
+let xs = [1, 2]
+let head = async first(xs)
+xs[0] = 50
+let b = unwrap head
+log.info("array", b)
+
+let box = Box { size: 1 }
+let size = async plus(box.size, 0)
+box.size = 50
+let c = unwrap size
+log.info("struct", c)
+
+let active count = 1
+let counted = async plus(count + 0, 1)
+count = 50
+let d = unwrap counted
+log.info("active", d)
+
+let operation = plus
+let result = async operation(5, 2)
+operation = minus
+let e = unwrap result
+log.info("function", e)
+
+let k = 1
+let stream = async [1, 2] |>> plus(k) |>> (plus(k) & same) |>> plus
+k = 50
+let f = unwrap stream
+log.info("stream", f)
+
+let countdown = fn(i: Number, tasks: Number) -> Number {
+	if (i == 0) { return tasks }
+	let task = async plus(i, tasks)
+	let next = unwrap task
+	return countdown(i - 1, next)
+}
+log.info("tail call", countdown(3, 0))
+
+let local = fn(start: Number) -> [Number] {
+	let m = start
+	let ms = [m, m]
+	let one = async plus(m, 1)
+	let two = async first(ms)
+	m = 50
+	ms[0] = 50
+	let x = unwrap one
+	let y = unwrap two
+	return [x, y]
+}
+log.info("local", local(1))
+let generic = async same(k)
+k = 0
+let g = unwrap generic
+log.info("generic", g)
+
+let active list = [1, 2]
+let listed = async plus(list[0], 0)
+list[0] = 50
+let h = unwrap listed
+log.info("active array", h)
+
+let apply = fn(f: fn() -> Number, extra: Number) -> Number { return f() + extra }
+let nested = async apply(fn() -> Number { return 1 }, k)
+k = 50
+let i = unwrap nested
+log.info("function inside", i)
+
+let scale = fn(b: Box, by: Number) -> Box { return Box { size: b.size * by } }
+let maybe: Box? = Box { size: 2 }
+let piped = async maybe ?> scale(2)
+maybe = nil
+let j = unwrap piped
+log.info("safe pipe", j?.size)
+`, `[INFO] number 2
+[INFO] array 1
+[INFO] struct 1
+[INFO] active 2
+[INFO] function 7
+[INFO] stream [5, 7]
+[INFO] tail call 6
+[INFO] local [2, 1]
+[INFO] generic 50
+[INFO] active array 1
+[INFO] function inside 1
+[INFO] safe pipe 4`)
+}
