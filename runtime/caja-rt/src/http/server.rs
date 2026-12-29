@@ -2,15 +2,15 @@
 
 use std::fs::File;
 use std::io::{self, ErrorKind, Read};
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, TcpListener, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use super::files::{self, http_date};
 use super::routes::{Found, Routes, clean};
 use super::wire::{Connection, Framing, Problem, framing, keeps_alive};
-use super::{Event, Request, Response, decode, encode_url, header, is_token, parse_query};
+use super::{Event, Request, Response, decode, encode_url, header, is_token, parse_query, stop};
 
 // Without these, a client that sends nothing would keep its thread forever.
 const HEAD_TIME: Duration = Duration::from_secs(5);
@@ -19,6 +19,9 @@ const IDLE_TIME: Duration = Duration::from_secs(60);
 /// For each piece of an answer.
 const WRITE_TIME: Duration = Duration::from_secs(15);
 const PIECE: usize = 64 * 1024;
+
+/// For the requests that are there when the program is asked to stop.
+const STOP_TIME: Duration = Duration::from_secs(10);
 
 const MOST_CONNECTIONS: usize = 1024;
 const THREAD_STACK: usize = 256 * 1024;
@@ -33,11 +36,45 @@ struct Server {
     routes: Routes,
     events: Sender<Event>,
     trusts_proxy: bool,
-    connections: Mutex<usize>,
-    has_room: Condvar,
+    state: Mutex<State>,
+    /// Tells when the state has changed.
+    changed: Condvar,
 }
 
-/// Starts a server, which runs until the program ends.
+#[derive(Default)]
+struct State {
+    connections: usize,
+    /// The connections with a request that isn't answered yet.
+    busy: usize,
+    is_stopping: bool,
+}
+
+impl Server {
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Changes the state, and wakes whoever waits for that.
+    fn update(&self, change: impl FnOnce(&mut State)) {
+        change(&mut self.state());
+        self.changed.notify_all();
+    }
+
+    /// Takes no more connections, and waits for the requests that are there.
+    /// Returns how many didn't end in time.
+    fn stop(&self, address: SocketAddr) -> usize {
+        self.update(|state| state.is_stopping = true);
+        // The thread that accepts connections only looks after the next one.
+        let _ = TcpStream::connect_timeout(&address, Duration::from_secs(1));
+        let is_busy = |state: &mut State| state.busy > 0;
+        let waited = self
+            .changed
+            .wait_timeout_while(self.state(), STOP_TIME, is_busy);
+        waited.unwrap_or_else(PoisonError::into_inner).0.busy
+    }
+}
+
+/// Starts a server, which runs until the program is asked to stop.
 pub fn listen(
     port: u16,
     routes: Routes,
@@ -57,18 +94,36 @@ pub fn listen(
         routes,
         events,
         trusts_proxy: std::env::var_os(TRUST_PROXY_VARIABLE).is_some_and(|v| !v.is_empty()),
-        connections: Mutex::new(0),
-        has_room: Condvar::new(),
+        state: Mutex::default(),
+        changed: Condvar::new(),
     });
+    let cannot_start = |error| format!("cannot start the server: {error}");
+    let mut address = listener.local_addr().map_err(cannot_start)?;
+    address.set_ip(match address {
+        SocketAddr::V4(_) => Ipv4Addr::LOCALHOST.into(),
+        SocketAddr::V6(_) => Ipv6Addr::LOCALHOST.into(),
+    });
+    stop::prepare()?;
+    let stopping = server.clone();
+    std::thread::Builder::new()
+        .spawn(move || {
+            stop::wait();
+            let unfinished = stopping.stop(address);
+            // It fails if the program has ended by itself.
+            let _ = stopping.events.send(Event::Stopped {
+                server: index,
+                unfinished,
+            });
+        })
+        .map_err(cannot_start)?;
     std::thread::Builder::new()
         .spawn(move || accept(&listener, &server))
-        .map_err(|error| format!("cannot start the server: {error}"))?;
+        .map_err(cannot_start)?;
     Ok(())
 }
 
 fn accept(listener: &TcpListener, server: &Arc<Server>) {
-    loop {
-        let place = Place::wait(server);
+    while let Some(place) = Place::wait(server) {
         match listener.accept() {
             Ok((stream, address)) => {
                 let thread = std::thread::Builder::new().stack_size(THREAD_STACK);
@@ -89,28 +144,41 @@ fn accept(listener: &TcpListener, server: &Arc<Server>) {
 struct Place(Arc<Server>);
 
 impl Place {
-    fn wait(server: &Arc<Server>) -> Place {
-        let count = server
-            .connections
-            .lock()
+    /// Waits for a place. There is none in a server that stops.
+    fn wait(server: &Arc<Server>) -> Option<Place> {
+        let is_full =
+            |state: &mut State| state.connections >= MOST_CONNECTIONS && !state.is_stopping;
+        let mut state = server
+            .changed
+            .wait_while(server.state(), is_full)
             .unwrap_or_else(PoisonError::into_inner);
-        let mut count = server
-            .has_room
-            .wait_while(count, |count| *count >= MOST_CONNECTIONS)
-            .unwrap_or_else(PoisonError::into_inner);
-        *count += 1;
-        Place(server.clone())
+        if state.is_stopping {
+            return None;
+        }
+        state.connections += 1;
+        Some(Place(server.clone()))
     }
 }
 
 impl Drop for Place {
     fn drop(&mut self) {
-        *self
-            .0
-            .connections
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) -= 1;
-        self.0.has_room.notify_one();
+        self.0.update(|state| state.connections -= 1);
+    }
+}
+
+/// A request that a server is working on, until it is dropped.
+struct Work<'a>(&'a Server);
+
+impl Work<'_> {
+    fn start(server: &Server) -> Work<'_> {
+        server.state().busy += 1;
+        Work(server)
+    }
+}
+
+impl Drop for Work<'_> {
+    fn drop(&mut self) {
+        self.0.update(|state| state.busy -= 1);
     }
 }
 
@@ -119,20 +187,22 @@ fn serve(stream: TcpStream, ip: IpAddr, server: &Server) -> Result<(), Problem> 
     stream.set_nodelay(true)?;
     let mut connection = Connection::new(stream, Instant::now() + HEAD_TIME);
     loop {
+        if !connection.has_input() && connection.fill()? == 0 {
+            return Ok(());
+        }
+        let _work = Work::start(server);
+        connection.deadline = Instant::now() + HEAD_TIME;
         let (answer, only_head, keep) = match read(&mut connection, ip, server) {
             Ok((answer, only_head, keep)) => (answer, only_head, keep),
             Err(Problem::Closed) => return Ok(()),
             Err(Problem::Invalid(status)) => (Answer::error(status), false, false),
         };
+        let keep = keep && !server.state().is_stopping;
         send(&mut connection, answer, only_head, keep)?;
         if !keep {
             return close(connection);
         }
         connection.deadline = Instant::now() + IDLE_TIME;
-        if !connection.has_input() && connection.fill()? == 0 {
-            return Ok(());
-        }
-        connection.deadline = Instant::now() + HEAD_TIME;
     }
 }
 

@@ -115,6 +115,7 @@ pub fn run_on<'a>(
         actives: 0,
         network: Network::default(),
         servers: Vec::new(),
+        given_up: None,
         sending: HashMap::new(),
     };
     machine.run().map_err(Failure::into_trap)
@@ -144,6 +145,13 @@ enum Stop {
     Parked,
 }
 
+struct Server {
+    /// The functions that answer the requests for each route.
+    handlers: Vec<Value>,
+    /// The task that started it waits for this number.
+    number: u64,
+}
+
 struct Machine<'a> {
     program: &'a Program,
     host: Host<'a>,
@@ -165,8 +173,10 @@ struct Machine<'a> {
     /// How many reactive variables were created.
     actives: u64,
     network: Network,
-    /// The functions that answer the requests to each server.
-    servers: Vec<Rc<[Value]>>,
+    /// `None` for one that has stopped.
+    servers: Vec<Option<Server>>,
+    /// Why the program ends, although its tasks could go on.
+    given_up: Option<Failure>,
     /// Where the answers to the requests that the program sent go, by number.
     sending: HashMap<u64, Register>,
 }
@@ -240,7 +250,7 @@ impl<'a> Machine<'a> {
                     Role::Main => return self.forgotten_failure().map_or(Ok(result), Err),
                     Role::Task(task) => {
                         task.settle(TaskState::Done(result));
-                        self.others.wake(&task);
+                        self.others.wake(task.number);
                     }
                     Role::Stage(stream, stage) => {
                         stream.finish_stage(stage, result.unwrap_or(Value::Nil));
@@ -262,7 +272,7 @@ impl<'a> Machine<'a> {
                         }
                     };
                     task.settle(TaskState::Failed(Rc::new(failure)));
-                    self.others.wake(&task);
+                    self.others.wake(task.number);
                     self.failed.push(task);
                 }
             }
@@ -275,7 +285,11 @@ impl<'a> Machine<'a> {
         self.turn = TURN;
         loop {
             self.receive();
-            let uses_network = !self.servers.is_empty() || !self.sending.is_empty();
+            if let Some(failure) = self.given_up.take() {
+                return Err(failure);
+            }
+            let serves = self.servers.iter().any(Option::is_some);
+            let uses_network = serves || !self.sending.is_empty();
             if uses_network {
                 let limit = self.others.time_to_wait(self.transfers);
                 if limit.is_none_or(|limit| !limit.is_zero()) {
@@ -323,6 +337,18 @@ impl<'a> Machine<'a> {
                     let response = response.unwrap_or(Value::Nil);
                     self.others.answer(number, register, response);
                 }
+                Event::Stopped { server, unfinished } => {
+                    if unfinished > 0 {
+                        let message = format!(
+                            "the server stopped, but {unfinished} of its requests did not end in 10 seconds"
+                        );
+                        let calls = Calls::default();
+                        self.given_up = Some(Failure { message, calls });
+                    }
+                    if let Some(server) = self.servers[server].take() {
+                        self.others.wake(server.number);
+                    }
+                }
             }
         }
     }
@@ -334,8 +360,11 @@ impl<'a> Machine<'a> {
 
     /// Adds a task that answers a request.
     fn accept(&mut self, server: usize, route: usize, request: Request, reply: Sender<Response>) {
-        let handler = self.servers[server][route].clone();
-        let Value::Closure(handler) = handler else {
+        let Some(server) = &self.servers[server] else {
+            // It came too late. Without a reply, the connection closes.
+            return;
+        };
+        let Value::Closure(handler) = server.handlers[route].clone() else {
             unreachable!("the verifier checks the type of every operand");
         };
         let function = &self.program.functions[handler.function];
@@ -422,7 +451,7 @@ impl<'a> Machine<'a> {
             self.others.add(new_context(function, arguments, role));
         }
         if !stream.task.is_running() {
-            self.others.wake(&stream.task);
+            self.others.wake(stream.task.number);
         }
     }
 
@@ -431,7 +460,7 @@ impl<'a> Machine<'a> {
         loop {
             if self.turn == 0 {
                 self.receive();
-                if self.others.has_ready(self.transfers) {
+                if self.given_up.is_some() || self.others.has_ready(self.transfers) {
                     let context = self.pause();
                     self.others.add(context);
                     return Ok(Stop::Parked);
@@ -682,10 +711,8 @@ impl<'a> Machine<'a> {
                     }
                 }
                 Op::System(_, SystemCall::Serve, arguments) => {
-                    self.serve(arguments)?;
-                    // Nothing has this number, so it waits until the program
-                    // is stopped.
                     let number = self.others.next_number();
+                    self.serve(number, arguments)?;
                     let context = self.pause();
                     self.others.wait_for(number, context);
                     return Ok(Stop::Parked);
@@ -1059,7 +1086,7 @@ impl<'a> Machine<'a> {
 
     /// Starts a server. Its arguments are a router, the port, and the functions
     /// that answer the router's routes.
-    fn serve(&mut self, arguments: &[Register]) -> Result<(), String> {
+    fn serve(&mut self, number: u64, arguments: &[Register]) -> Result<(), String> {
         let router = router(self.get(arguments[0]));
         let Value::Array(handlers) = self.get(arguments[2]) else {
             unreachable!("the verifier checks the type of every operand");
@@ -1074,10 +1101,10 @@ impl<'a> Machine<'a> {
         if handlers.items.len() != routes.routes.len() {
             return Err("a server needs one function for each route".to_string());
         }
-        let handlers = handlers.items.clone().into();
+        let handlers = handlers.items.clone();
         let port = self.host.port(self.number(arguments[1]))?;
         server::listen(port, routes, self.servers.len(), self.network.sender())?;
-        self.servers.push(handlers);
+        self.servers.push(Some(Server { handlers, number }));
         Ok(())
     }
 

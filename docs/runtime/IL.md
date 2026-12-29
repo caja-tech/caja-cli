@@ -297,7 +297,7 @@ A built-in used as a value, as in `let up = string.toUpper`, becomes a function 
 | `client.get(path)`, `client.post(path, body)` and the others | `http.send(%client, "GET", %path, %body)`, with an empty body where there is none |
 | `http.listen(router, port)` | A call to `@http.listen`, which the compiler adds. It puts the middleware around each handler, the first one outermost, and passes the result to `http.serve` |
 
-**Serving.** `http.serve` starts the server and parks its task until the program is stopped. Each request is a task of its own (section 10), so one that waits doesn't hold up the others. Sockets are read and written by other threads, which never run Caja code. The variable `CAJA_HTTP_PORT` replaces the port.
+**Serving.** `http.serve` starts the server and parks its task until the server stops. Each request is a task of its own (section 10), so one that waits doesn't hold up the others. Sockets are read and written by other threads, which never run Caja code. The variable `CAJA_HTTP_PORT` replaces the port.
 
 - A trap in a handler goes to stderr, and the client gets status 500. The same happens for a status outside 200 to 599, or a header with a line break. The server goes on.
 - **Paths:** `:name` stands for one part, `:name*` at the end for all the rest. A path that ends with `/` also matches everything below it, so `/` matches every path. The most specific route wins, whatever the order. Two routes that match the same paths, or overlap without one being more specific, trap in `http.listen`.
@@ -306,6 +306,7 @@ A built-in used as a value, as in `let up = string.toUpper`, becomes a function 
 - **Response:** without a `Content-Type`, it is HTML or XML if the body starts like that, otherwise plain text.
 - **Folders:** `index.html` stands for its folder. Names that start with a dot give 404, and so does a folder without `index.html`. Single ranges and `If-Modified-Since` work. Middleware doesn't apply. A route for the same path goes first.
 - **Limits:** 64 KB of headers, 64 MB of body and 1024 connections at a time; 5 seconds for the headers, 15 for the body, 15 for each 64 KB of the answer, and 60 between requests.
+- **Stopping:** on Ctrl+C or `SIGTERM`, a server takes no more connections, and finishes the requests it has. `http.serve` then returns, and the program goes on after `http.listen`. If a request isn't answered after 10 seconds, the program ends with an error instead. A second signal, at least a second after the first, ends it at once, with code 128 plus the signal's number. A program without a server ends at the first signal, as usual.
 
 **Requests.** `http.newClient(url, headers)` traps if the URL isn't `http` or `https`, or a header is invalid. `http.send` parks its task until the answer is there. The result is `nil` if there is no complete answer within 15 seconds, or its certificate isn't valid. Any status is an answer. Up to 10 redirects are followed; a request that goes on to another server doesn't take the client's headers there, since they can hold keys.
 

@@ -21,6 +21,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -34,6 +35,7 @@ import (
 // what section 9 of IL.md adds.
 type server struct {
 	t       *testing.T
+	command *exec.Cmd
 	address string
 	stderr  *os.File
 }
@@ -85,7 +87,7 @@ func start(t *testing.T, folder, source string, environment ...string) *server {
 		_ = command.Wait()
 		stderr.Close()
 	})
-	s := &server{t: t, address: fmt.Sprintf("127.0.0.1:%d", port), stderr: stderr}
+	s := &server{t: t, command: command, address: fmt.Sprintf("127.0.0.1:%d", port), stderr: stderr}
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		if connection, err := net.Dial("tcp", s.address); err == nil {
 			connection.Close()
@@ -150,6 +152,17 @@ func (s *server) send(text string) string {
 		s.t.Errorf("%q: %v", text, err)
 	}
 	return string(got)
+}
+
+// stop asks the program to stop, and returns how it ended.
+func (s *server) stop(signals ...os.Signal) error {
+	s.t.Helper()
+	for _, signal := range signals {
+		if err := s.command.Process.Signal(signal); err != nil {
+			s.t.Fatal(err)
+		}
+	}
+	return s.command.Wait()
 }
 
 const routesProgram = `import "http"
@@ -258,6 +271,95 @@ func TestServerRunsRequestsTogether(t *testing.T) {
 			t.Errorf("got %q", body)
 		}
 	}
+}
+
+func TestServerStops(t *testing.T) {
+	const source = `import "http"
+import "cast"
+import "log"
+import "time"
+let router = http.newRouter()
+router.get("/wait/:time", fn(req: http.Request) -> http.Response {
+	time.sleep(time.milliseconds(cast.to(req.pathParams["time"], 0)))
+	return http.ok("done")
+})
+let loop = fn(n: Number) -> Number {
+	if (n < 0) { return n }
+	return loop(n + 1)
+}
+router.get("/loop", fn(req: http.Request) -> http.Response { return http.ok("${loop(0)}") })
+http.listen(router, 1)
+log.info("after", "the server")
+`
+	folder := t.TempDir()
+
+	t.Run("after the requests it has", func(t *testing.T) {
+		t.Parallel()
+		s := start(t, t.TempDir(), source)
+		// This one keeps its connection, without a request.
+		idle, err := net.Dial("tcp", s.address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer idle.Close()
+		done := make(chan *http.Response)
+		go func() { done <- s.expect("GET", "/wait/1500", 200, "done") }()
+		time.Sleep(200 * time.Millisecond)
+		// caja passes on Ctrl+C, so it can arrive twice.
+		ended := make(chan error)
+		go func() { ended <- s.stop(os.Interrupt, os.Interrupt) }()
+		time.Sleep(400 * time.Millisecond)
+		if connection, err := net.Dial("tcp", s.address); err == nil {
+			connection.Close()
+			t.Error("it accepts connections although it is stopping")
+		}
+		if response := <-done; !response.Close {
+			t.Error("the answer doesn't say that the connection closes")
+		}
+		if err := <-ended; err != nil {
+			t.Errorf("got %v\n%s", err, s.errors())
+		}
+	})
+	t.Run("at once when asked again", func(t *testing.T) {
+		t.Parallel()
+		s := start(t, t.TempDir(), source)
+		go func() { _, _ = http.Get("http://" + s.address + "/wait/9000") }()
+		time.Sleep(200 * time.Millisecond)
+		begin := time.Now()
+		if err := s.command.Process.Signal(syscall.SIGTERM); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(1500 * time.Millisecond)
+		err := s.stop(syscall.SIGTERM)
+		if code := s.command.ProcessState.ExitCode(); code != 143 || time.Since(begin) > 4*time.Second {
+			t.Errorf("got %v after %v", err, time.Since(begin))
+		}
+	})
+	t.Run("in spite of a request that never ends", func(t *testing.T) {
+		t.Parallel()
+		s := start(t, t.TempDir(), source)
+		go func() { _, _ = http.Get("http://" + s.address + "/loop") }()
+		time.Sleep(200 * time.Millisecond)
+		err := s.stop(syscall.SIGTERM)
+		if err == nil || !strings.Contains(s.errors(), "error: the server stopped, but 1 of its requests did not end in 10 seconds") {
+			t.Errorf("got %v\n%s", err, s.errors())
+		}
+	})
+	t.Run("and the program goes on", func(t *testing.T) {
+		t.Parallel()
+		command := exec.Command(runtimetest.Build(t), compile(t, folder, source))
+		command.Env = append(os.Environ(), fmt.Sprintf("%s=%d", ilruntime.PortVariable, freePort(t)))
+		var output bytes.Buffer
+		command.Stdout = &output
+		if err := command.Start(); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(500 * time.Millisecond)
+		_ = command.Process.Signal(syscall.SIGTERM)
+		if err := command.Wait(); err != nil || output.String() != "[INFO] after the server\n" {
+			t.Errorf("got %v, %q", err, &output)
+		}
+	})
 }
 
 func TestServerReadsRequests(t *testing.T) {

@@ -7,6 +7,7 @@ pub mod client;
 mod files;
 pub mod routes;
 pub mod server;
+mod stop;
 mod wire;
 
 use std::collections::VecDeque;
@@ -49,6 +50,9 @@ pub enum Event {
         number: u64,
         response: Option<Response>,
     },
+    /// The program was asked to stop, so this server takes no more requests.
+    /// It gave up waiting for the answers to the unfinished ones.
+    Stopped { server: usize, unfinished: usize },
 }
 
 /// The interpreter's end of what the threads do.

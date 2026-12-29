@@ -122,10 +122,10 @@ impl<'a> Scheduler<'a> {
         self.sleepers.insert((deadline, number), sleeper);
     }
 
-    /// Makes the tasks that wait for this one ready.
-    pub fn wake(&mut self, task: &Task) {
+    /// Makes the tasks that wait for the one with this number ready.
+    pub fn wake(&mut self, number: u64) {
         self.ready
-            .extend(self.waiting.remove(&task.number).into_iter().flatten());
+            .extend(self.waiting.remove(&number).into_iter().flatten());
     }
 
     /// The program's clock, after this many jumps and calls.

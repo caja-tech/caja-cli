@@ -1584,9 +1584,6 @@ func TestHTTPSampleGracefulShutdown(t *testing.T) {
 }
 
 func testHTTPSampleGracefulShutdown(t *testing.T) {
-	if usesCajaRuntime(t) {
-		t.Skip("the Caja runtime doesn't handle signals yet")
-	}
 	addr, cmd, stderr := startHTTPSampleOnFreePort(t, "http")
 
 	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
