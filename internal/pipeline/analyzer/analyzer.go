@@ -1557,6 +1557,7 @@ func (a *Analyzer) analyzeAssignStatement(n *ast.AssignStatement) symbol.Symbol 
 		// analyzeIdentifier's purity/moved-variable checks against a write
 		// target, not a read.
 		a.nodeSymbols[n.Name] = entry.Sym
+		a.nodeDefinitions[n.Name] = entry.DefinitionToken
 		a.enforcePurity(n.Name, n.Token)
 		expectedType := entry.Sym
 		if !expectedType.Equals(sym) && expectedType.Type() != environment.ANY_OBJ && sym.Type() != environment.ANY_OBJ {

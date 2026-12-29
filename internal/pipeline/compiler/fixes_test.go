@@ -1298,3 +1298,77 @@ log.info("array", [one] == [one])
 [INFO] field false
 [INFO] array true`)
 }
+
+// BUG-37.
+func TestMemoSeesChangesOfWhatItCaptures(t *testing.T) {
+	expectOutput(t, `import "log"
+type Rate struct {
+	by Number
+}
+let run = fn(k: Number) -> [Number] {
+	let rate = k
+	let table = [1, 2]
+	let box = Rate { by: 1 }
+	let pick = fn(n: Number) -> Number { return n }
+	let calls = "same"
+	let scale = memo fn(n: Number) -> Number {
+		log.info(calls, n)
+		return pick(n * rate) + table[0] + box.by
+	}
+	let a = scale(5)
+	let again = scale(5)
+	rate = 3
+	let b = scale(5)
+	table[0] = 10
+	let c = scale(5)
+	box.by = 100
+	let d = scale(5)
+	pick = fn(n: Number) -> Number { return 0 - n }
+	let e = scale(5)
+	return [a, again, b, c, d, e]
+}
+log.info("run", run(2))
+`, `[INFO] same 5
+[INFO] same 5
+[INFO] same 5
+[INFO] same 5
+[INFO] same 5
+[INFO] run [12, 12, 17, 26, 125, 95]`)
+}
+
+// BUG-38.
+func TestMemoTellsArgumentsApart(t *testing.T) {
+	expectOutput(t, `import "log"
+type User struct {
+	id Number
+	key fn() -> String
+}
+let named = fn(id: Number, name: String) -> User {
+	return User { id: id, key: fn() -> String { return name } }
+}
+let idOf = memo fn(u: User) -> Number { return u.id }
+let keyOf = memo fn(u: User) -> String { return u.key() }
+let join = memo fn(xs: [String], more: [String]) -> String { return "${xs} ${more}" }
+let total = memo fn(m: map[String]Number) -> Number {
+	log.info("computing", m)
+	return m["a"] + m["b"]
+}
+let ana = named(1, "ana")
+log.info("id", idOf(ana))
+log.info("id", idOf(named(2, "bob")))
+log.info("key", keyOf(ana))
+log.info("key", keyOf(named(1, "bob")))
+log.info("join", join(["a", "b"], []))
+log.info("join", join(["a"], ["b"]))
+log.info("total", total({"a": 1, "b": 2}))
+log.info("total", total({"b": 2, "a": 1}))
+`, `[INFO] id 1
+[INFO] id 2
+[INFO] key ana
+[INFO] key bob
+[INFO] join [a, b] []
+[INFO] join [a] [b]
+[INFO] computing {a: 1, b: 2}
+[INFO] total 3
+[INFO] total 3`)
+}

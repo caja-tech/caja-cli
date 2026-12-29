@@ -822,7 +822,7 @@ let b = move a |> array.push(4)
 				"var powerTwo_impl func(n float64) float64",
 				"_key := n",
 				"if v, ok := _memo_powerTwo.Load(_key); ok {",
-				"return v.(float64)",
+				"_cached, _ := v.(float64)",
 				"_result := powerTwo_impl(n)",
 				"_memo_powerTwo.Store(_key, _result)",
 				"powerTwo_impl = func(n float64) float64 {",
@@ -843,7 +843,7 @@ let b = move a |> array.push(4)
 				"var powerTwo_impl func(n float64) float64",
 				"_key := n",
 				"if v, ok := _memo_powerTwo.Load(_key); ok {",
-				"return v.(float64)",
+				"_cached, _ := v.(float64)",
 				"_result := powerTwo_impl(n)",
 				"_memo_powerTwo.Store(_key, _result)",
 				"powerTwo_impl = func(n float64) float64 {",
@@ -862,10 +862,8 @@ let b = move a |> array.push(4)
 				let val = sum([1, 2, 3])
 			`,
 			expected: []string{
-				"_key := caja_memo_hash(list)",
-				"func caja_memo_hash(v any) uint64 {",
-				"import \"hash/fnv\"",
-				"import \"encoding/json\"",
+				"_key, _keep := caja_memo_key(list)",
+				"func caja_memo_key(values ...any) (string, []any) {",
 			},
 		},
 		{

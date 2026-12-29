@@ -1195,9 +1195,6 @@ func Transpile(program *ast.Program, a *analyzer.Analyzer, opts TranspileOptions
 	if strings.Contains(bodyCode, "sync.") || ctx.usedModules["sync"] {
 		finalBuf.WriteString("import \"sync\"\n")
 	}
-	if ctx.usedModules["fnv"] {
-		finalBuf.WriteString("import \"hash/fnv\"\n")
-	}
 	if ctx.usedModules["unsafe"] {
 		finalBuf.WriteString("import \"unsafe\"\n")
 	}
@@ -1292,7 +1289,7 @@ func parseDateCall(arg string, ctx *transpileContext) string {
 
 // comparableGoTypes are the Go types produced by mapSymbolToGoType that are
 // already valid map/sync.Map keys on their own. Anything else (slices, maps,
-// struct pointers) is hashed into a uint64 via caja_memo_hash instead.
+// struct pointers) is written into a string via caja_memo_key instead.
 var comparableGoTypes = map[string]bool{
 	"float64":   true,
 	"string":    true,
@@ -1302,7 +1299,8 @@ var comparableGoTypes = map[string]bool{
 
 // transpileMemoBinding emits a memoized function bound via `let`/`const` as
 // two predeclared local closures: `name` is the caching wrapper (checks and
-// populates a sync.Map keyed on the arguments), and
+// populates a sync.Map keyed on the arguments and on what it captured that
+// can change), and
 // `name_impl` holds the original function body. Both are predeclared before
 // either is assigned so they can safely reference each other and anything
 // else in scope — needed for recursive memoized functions (e.g. Fibonacci)
@@ -1375,30 +1373,32 @@ func transpileMemoBinding(name string, fnLit *ast.FunctionLiteral, ctx *transpil
 		sig += " " + retType
 	}
 
-	keyParts := make([]string, len(paramNames))
-	keyFieldTypes := make([]string, len(paramNames))
-	for i, pn := range paramNames {
-		if comparableGoTypes[paramGoTypes[i]] {
-			keyParts[i] = pn
-			keyFieldTypes[i] = paramGoTypes[i]
-		} else {
-			keyParts[i] = fmt.Sprintf("caja_memo_hash(%s)", pn)
-			keyFieldTypes[i] = "uint64"
-			ctx.usedModules["fnv"] = true
-			ctx.usedModules["json"] = true
-		}
+	keyParts, keyTypes := paramNames, paramGoTypes
+	captured, err := changingCaptures(name, fnLit, ctx)
+	if err != nil {
+		return "", err
 	}
+	for _, capture := range captured {
+		keyParts = append(keyParts, capture.code)
+		keyTypes = append(keyTypes, capture.goType)
+	}
+	byContent := slices.ContainsFunc(keyTypes, func(goType string) bool { return !comparableGoTypes[goType] })
 
 	var keyExpr string
-	switch len(keyParts) {
-	case 0:
+	switch {
+	case byContent:
+		keyExpr = fmt.Sprintf("caja_memo_key(%s)", strings.Join(keyParts, ", "))
+		ctx.usedModules["memo_key"] = true
+		enableInspection(ctx)
+		ctx.usedModules["sort"] = true
+	case len(keyParts) == 0:
 		keyExpr = "struct{}{}"
-	case 1:
+	case len(keyParts) == 1:
 		keyExpr = keyParts[0]
 	default:
 		var fields []string
 		for i := range keyParts {
-			fields = append(fields, fmt.Sprintf("F%d %s", i, keyFieldTypes[i]))
+			fields = append(fields, fmt.Sprintf("F%d %s", i, keyTypes[i]))
 		}
 		keyExpr = fmt.Sprintf("struct{ %s }{ %s }", strings.Join(fields, "; "), strings.Join(keyParts, ", "))
 	}
@@ -1417,9 +1417,15 @@ func transpileMemoBinding(name string, fnLit *ast.FunctionLiteral, ctx *transpil
 	out.WriteString(fmt.Sprintf("var %s %s\n", wrapperName, sig))
 	out.WriteString(fmt.Sprintf("var %s %s\n", implName, sig))
 	out.WriteString(fmt.Sprintf("%s = %s {\n", wrapperName, sig))
-	out.WriteString(fmt.Sprintf("_key := %s\n", keyExpr))
+	entry, stored := "v", "_result"
+	if byContent {
+		out.WriteString(fmt.Sprintf("_key, _keep := %s\n", keyExpr))
+		entry, stored = "v.(cajaMemoEntry).result", "cajaMemoEntry{_result, _keep}"
+	} else {
+		out.WriteString(fmt.Sprintf("_key := %s\n", keyExpr))
+	}
 	out.WriteString(fmt.Sprintf("if v, ok := %s.Load(_key); ok {\n", cacheVar))
-	out.WriteString(fmt.Sprintf("return v.(%s)\n", retType))
+	out.WriteString(fmt.Sprintf("_cached, _ := %s.(%s) // nil has no type to assert\nreturn _cached\n", entry, retType))
 	out.WriteString("}\n")
 	out.WriteString(fmt.Sprintf("_result := %s(%s)\n", implName, strings.Join(paramNames, ", ")))
 	if fnSym != nil && isSharableSymbol(fnSym.ReturnType()) {
@@ -1436,7 +1442,7 @@ func transpileMemoBinding(name string, fnLit *ast.FunctionLiteral, ctx *transpil
 		ctx.usedModules["cow_shared"] = true
 		out.WriteString("_result = cajaShare(_result)\n")
 	}
-	out.WriteString(fmt.Sprintf("%s.Store(_key, _result)\n", cacheVar))
+	out.WriteString(fmt.Sprintf("%s.Store(_key, %s)\n", cacheVar, stored))
 	out.WriteString("return _result\n")
 	out.WriteString("}\n")
 	out.WriteString(fmt.Sprintf("%s = %s %s", implName, sig, body))

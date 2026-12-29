@@ -601,7 +601,7 @@ func caja_panic_location() string {
 	return ""
 }
 
-// cajaContainer lets caja_format_value/caja_memo_hash/caja_flush_export
+// cajaContainer lets caja_format_value/caja_plain/caja_flush_export
 // treat a copy-on-write array/map wrapper the same as the bare Go slice/map
 // it holds, by unwrapping to the raw data before their reflect.Slice/
 // reflect.Map handling runs, rather than needing their own reflect.Struct
@@ -2431,40 +2431,9 @@ func caja_log_error(msg string, args any) {
 `)
 	}
 
-	if ctx.usedModules["fnv"] {
-		buf.WriteString(`
-// caja_memo_hash builds a fixed-size cache key for a memoized function
-// parameter that isn't natively comparable (arrays, maps, structs), by
-// streaming a JSON encoding of its contents through a 64-bit FNV-1a hash
-// instead of materializing a full string. JSON encoding is used instead of
-// fmt formatting because fmt only dereferences a pointer value at the top
-// level (e.g. a lone *Node prints as &{...}) — a pointer nested inside a
-// slice or map (e.g. []*Node, which is how Caja compiles an array of struct
-// instances) prints as its raw address instead, which would silently hash
-// by identity rather than content. encoding/json dereferences pointers
-// recursively at any depth, so two equal-content struct slices always hash
-// the same regardless of which underlying pointers they hold.
-// Known limitation: a 64-bit hash is not guaranteed collision-free, so two
-// distinct values could in principle hash to the same key; the odds are
-// negligible for realistic workloads and this is accepted deliberately
-// rather than paying for a verify-on-hit check on every cache lookup.
-func caja_memo_hash(v any) uint64 {
-	if c, ok := v.(cajaContainer); ok {
-		v = c.cajaRawData()
+	if ctx.usedModules["memo_key"] {
+		buf.WriteString(memoKeyRuntime)
 	}
-	h := fnv.New64a()
-	json.NewEncoder(h).Encode(v)
-	return h.Sum64()
-}
-`)
-	}
-
-
-
-
-
-
-
 
 	if ctx.usedModules["doc_write"] {
 		buf.WriteString(`
