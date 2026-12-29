@@ -911,3 +911,39 @@ log.info("abs", apply(-1))
 log.info("total", total([5, 6]))
 `, "[INFO] abs 1\n[INFO] total 7\n")
 }
+
+// BUG-29.
+func TestGenericFunctionUsesTheTopLevel(t *testing.T) {
+	expectOutputOfFiles(t, map[string]string{
+		"lib.caja": "const step = 5\nlet add = fn(n: Number) -> Number { return n + step }\nlet twice = fn<T>(v: T, n: Number) -> Number { return add(add(n)) }\n",
+	}, `import "log"
+import "array"
+import "./lib"
+import { add } from "./lib"
+define Even constraints Number with: fn(n: Number) -> Boolean { return n % 2 == 0 }
+const base = 10
+const names = ["a", "b"]
+let half = fn(n: Even?) -> String {
+	if (n == nil) { return "odd" }
+	return "even"
+}
+let inc = fn(n: Number) -> Number { return n + base }
+let down = fn(n: Number) -> Number {
+	if (n == 0) { return 0 }
+	return 1 + down(n - 1)
+}
+let slow = memo fn(n: Number) -> Number { return n * 2 }
+let same = fn<T>(v: T) -> T { return v }
+let all = fn<T>(v: T) -> [Number] {
+	return [inc(1), same(2), down(3), slow(4), lib.add(1), add(2), base.inc()]
+}
+let texts = fn<T>(v: T) -> [String] { return [half(3), half(4), names[1]] }
+log.info("all", all("a"))
+log.info("texts", texts(1))
+log.info("module", lib.twice("a", 1))
+log.info("outside", inc(1) + array.len(names))
+`, `[INFO] all [11, 2, 3, 8, 6, 7, 20]
+[INFO] texts [odd, even, b]
+[INFO] module 11
+[INFO] outside 13`)
+}

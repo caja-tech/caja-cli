@@ -991,6 +991,7 @@ func Transpile(program *ast.Program, a *analyzer.Analyzer, opts TranspileOptions
 	streamPipeCounter = 0
 
 	var bodyBuf bytes.Buffer
+	var declarations topLevelDeclarations
 	var pkgLevelBuf bytes.Buffer
 
 	topSourceFile := ""
@@ -1034,7 +1035,7 @@ func Transpile(program *ast.Program, a *analyzer.Analyzer, opts TranspileOptions
 
 				bodyBuf.WriteString(lineDirective(ctx.CurrentSourceFile, statementLine(stmt)))
 				bodyBuf.WriteString("\t")
-				bodyBuf.WriteString(code)
+				bodyBuf.WriteString(declarations.add(stmt, code, ctx))
 				bodyBuf.WriteString("\n")
 
 				if letStmt, ok := stmt.(*ast.LetStatement); ok {
@@ -1103,7 +1104,7 @@ func Transpile(program *ast.Program, a *analyzer.Analyzer, opts TranspileOptions
 
 		bodyBuf.WriteString(lineDirective(ctx.CurrentSourceFile, statementLine(stmt)))
 		bodyBuf.WriteString("\t")
-		bodyBuf.WriteString(code)
+		bodyBuf.WriteString(declarations.add(stmt, code, ctx))
 		bodyBuf.WriteString("\n")
 
 		// Add dummy usage for variables to prevent "declared but not used" errors
@@ -1114,7 +1115,7 @@ func Transpile(program *ast.Program, a *analyzer.Analyzer, opts TranspileOptions
 		}
 	}
 
-	bodyCode := bodyBuf.String()
+	bodyCode := declarations.place(bodyBuf.String(), &pkgLevelBuf)
 
 	var finalBuf bytes.Buffer
 	finalBuf.WriteString("package main\n\n")
