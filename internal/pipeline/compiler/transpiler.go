@@ -324,6 +324,7 @@ func ensureUnshared(expr ast.Expression, ctx *transpileContext, buf *bytes.Buffe
 		if err != nil {
 			return "", err
 		}
+		index = needValue(index, e.Index, ctx)
 		leftSym, _ := a.GetSymbol(e.Left)
 		var elemExpr string
 		if _, isArr := symbol.WithoutActive(leftSym).(*symbol.ArraySymbol); isArr {
@@ -1631,6 +1632,7 @@ func transpileStatement(stmt ast.Statement, ctx *transpileContext) (string, erro
 			if err != nil {
 				return "", err
 			}
+			index = needValue(index, s.Index, ctx)
 			if _, isArr := symbol.WithoutActive(container).(*symbol.ArraySymbol); isArr {
 				return fmt.Sprintf("%s.Data[int(%s)]", left, index), nil
 			}
@@ -2244,6 +2246,7 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 		if err != nil {
 			return "", err
 		}
+		index = needValue(index, e.Index, ctx)
 		leftSym, _ := a.GetSymbol(e.Left)
 		leftSym = symbol.WithoutActive(leftSym)
 		if _, isArr := leftSym.(*symbol.ArraySymbol); isArr {
@@ -2290,6 +2293,7 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 			// reactiveCallInfo), not from this codegen path.
 			return right, nil
 		}
+		right = needValue(right, e.Right, ctx)
 		if e.Operator == "!" {
 			return fmt.Sprintf("(!%s)", right), nil
 		}
@@ -2299,6 +2303,7 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 		if err != nil {
 			return "", err
 		}
+		cond = needValue(cond, e.Condition, ctx)
 		consequence, err := transpileStatement(e.Consequence, ctx)
 		if err != nil {
 			return "", err
@@ -2320,6 +2325,9 @@ func transpileExpressionInternal(expr ast.Expression, ctx *transpileContext, exp
 		right, err := transpileExpression(e.Right, ctx, "")
 		if err != nil {
 			return "", err
+		}
+		if e.Operator != "==" && e.Operator != "!=" {
+			left, right = needValue(left, e.Left, ctx), needValue(right, e.Right, ctx)
 		}
 		if e.Operator == "==" {
 			return transpileEquality(e, left, right, ctx), nil

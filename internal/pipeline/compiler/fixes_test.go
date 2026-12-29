@@ -1391,3 +1391,40 @@ log.info("one", down(1))
 [INFO] two 7
 [INFO] one 7`)
 }
+
+// BUG-40.
+func TestOperatorsOnAValueThatCanBeNil(t *testing.T) {
+	program := `import "log"
+type Point struct {
+	x Number
+	name String
+	seen Boolean
+}
+let p: Point? = Point { x: 1, name: "a", seen: true }
+let none: Point? = nil
+let xs = [5, 6]
+`
+	expectOutput(t, program+`let x = p?.x
+if (x != nil) {
+	log.info("sum", x + 1)
+}
+log.info("numbers", [2 - x, x * 3, x / 2, x % 2, x ^ 2, -x])
+log.info("compared", [x < 2, x >= 2])
+log.info("text", p?.name + "b")
+log.info("booleans", [!p?.seen, p?.seen and false, p?.seen xor true, false and none?.seen])
+log.info("item", xs[p?.x])
+xs[x] = 8
+log.info("item", xs[1])
+if (p?.seen) {
+	log.info("if", 2)
+}
+`, `[INFO] sum 2
+[INFO] numbers [1, 3, 0.5, 1, 1, -1]
+[INFO] compared [true, false]
+[INFO] text ab
+[INFO] booleans [false, false, false, false]
+[INFO] item 6
+[INFO] item 8
+[INFO] if 2`)
+	expectFailure(t, program+"log.info(\"sum\", none?.x + 1)\n", "value is nil\n    at")
+}
