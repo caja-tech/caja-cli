@@ -849,3 +849,18 @@ log.info("text", "${lib.count}")
 log.info("list", lib.list)
 `, "[INFO] sum 2\n[INFO] item 2\n[INFO] text 1\n[INFO] list [1, 2]\n")
 }
+
+// BUG-26.
+func TestActiveVariableInALiteral(t *testing.T) {
+	expectOutput(t, `import "log"
+let active count = 1
+let active name = "a"
+let xs = [count, 2]
+let ys = [2, count]
+let m = {name: count, "b": 2}
+count = 5
+name = "c"
+log.info("array", xs[0] + ys[1])
+log.info("map", m["a"] + m["b"])
+`, "[INFO] array 2\n[INFO] map 3\n")
+}

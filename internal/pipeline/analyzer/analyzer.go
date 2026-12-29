@@ -582,9 +582,11 @@ func (a *Analyzer) analyzeArrayLiteral(n *ast.ArrayLiteral) symbol.Symbol {
 		return symbol.NewArraySymbol(symbol.AnySymbol())
 	}
 
-	firstElSymbol := a.analyze(n.Elements[0])
+	// An active variable in a literal is only read, so the literal holds
+	// plain values.
+	firstElSymbol := symbol.WithoutActive(a.analyze(n.Elements[0]))
 	for _, el := range n.Elements[1:] {
-		elSymbol := a.analyze(el)
+		elSymbol := symbol.WithoutActive(a.analyze(el))
 		if !firstElSymbol.Equals(elSymbol) {
 			a.reportError(n.Token, fmt.Sprintf("type error: array elements must have the same type, expected %s, got %s", firstElSymbol.Type(), elSymbol.Type()))
 		}
@@ -623,8 +625,8 @@ func (a *Analyzer) analyzeMapLiteral(n *ast.MapLiteral) symbol.Symbol {
 
 	for _, keyNode := range n.Keys() {
 		valueNode := n.Pairs[keyNode]
-		keySym := a.analyze(keyNode)
-		valSym := a.analyze(valueNode)
+		keySym := symbol.WithoutActive(a.analyze(keyNode))
+		valSym := symbol.WithoutActive(a.analyze(valueNode))
 
 		if first {
 			firstKeySymbol = keySym
