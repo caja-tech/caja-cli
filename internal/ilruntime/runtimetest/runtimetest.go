@@ -2,13 +2,16 @@
 package runtimetest
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sync"
 	"testing"
+	"time"
 
 	"caja-cli/internal/ilruntime"
 )
@@ -27,7 +30,29 @@ func Build(t *testing.T) string {
 	if path == "" {
 		t.Skip("Rust is not installed, so the Caja runtime can't be built")
 	}
-	return path
+	return keep(t, path)
+}
+
+// keep returns another name for the runtime, only for this test. Cargo replaces
+// the file each time it builds, even if nothing has changed, and the tests of
+// other packages do that while this one runs.
+func keep(t *testing.T, path string) string {
+	t.Helper()
+	link := filepath.Join(t.TempDir(), filepath.Base(path))
+	for range 50 {
+		err := os.Link(path, link)
+		if err == nil {
+			return link
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			// Such as a temporary folder on another disk.
+			return path
+		}
+		// It is being replaced.
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("the Caja runtime is missing: %s", path)
+	return ""
 }
 
 // build runs cargo once. The path is empty if there is no cargo.
