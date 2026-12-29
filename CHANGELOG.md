@@ -53,6 +53,8 @@ All notable changes to the Caja Language and CLI will be documented in this file
 - A task could see changes made to its variables after the `async`. It now gets the values they had at that point.
 - **`==` compares arrays, maps and structs by content.** It used to compare where they are in memory, so `[1, 2] == [1, 2]` was false. Functions can be compared too, by identity.
 - A variable that nothing uses failed to compile inside a function.
+- `log.export` printed arrays and maps as `{"Data":[1,2]}`. It now prints the same JSON as `http.toJSON`.
+- A program that only used `math.rand` from `math` failed to compile.
 - A `memo` function returned the wrong result for structs with functions in them, and didn't keep the results of its tail calls.
 - Generic functions can use the rest of the top level, take and return generic structs, be declared inside other functions, and get another name (`let size = array.len`). All of these failed to compile.
 - Generic functions can take functions as arguments, be used as values with their types (`same::<Number>`), and use the variables around them.
