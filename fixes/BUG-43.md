@@ -20,3 +20,5 @@ let outer = fn(n: Number) -> Number {
 ## The solution
 
 Such a function is made by another one outside, which gets the variables and the type parameters around it. A variable that changes is given by its address, so the function sees the changes. If the inner function has a type parameter with the same name as one around it that it also needs, an error asks for another name.
+
+BUG-44 changed one part of this: using a variable that changes is an error now.

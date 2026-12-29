@@ -511,16 +511,16 @@ func transpileBuiltinCall(module string, fn string, args []ast.Expression, ctx *
 			return fmt.Sprintf("caja_http_json(%s, %s)", argStrs[0], argStrs[1]), nil
 		case "toJSON":
 			// Reuses the same "json"/"reflect" gate http.json/parseJSON already
-			// set -- caja_http_to_json_string lives in the same gated glue
+			// set -- caja_to_json lives in the same gated glue
 			// block as caja_http_json (see injectBuiltinDependencies), just
 			// returning the marshaled string directly instead of wrapping it
 			// in a Response.
 			ctx.usedModules["json"] = true
 			ctx.usedModules["reflect"] = true
-			return fmt.Sprintf("caja_http_to_json_string(%s)", argStrs[0]), nil
+			return fmt.Sprintf("caja_to_json(%s)", argStrs[0]), nil
 		case "parseJSON":
 			// http_parse_json gates its own Go glue separately from the rest of
-			// the json-serialization glue (caja_http_json/caja_http_to_jsonable,
+			// the json-serialization glue (caja_http_json/caja_to_jsonable,
 			// gated on "json" alone) because it additionally needs cajaArray[T]
 			// (for nested JSON arrays) — a program that only ever calls
 			// http.json(...) to serialize responses, never parseJSON, must not
@@ -619,6 +619,73 @@ type cajaContainer interface {
 	}
 	if ctx.usedModules["equal"] {
 		buf.WriteString(equalityRuntime)
+	}
+	if ctx.usedModules["math_rand"] {
+		// Go rejects an import that nothing uses, and rand isn't in math.
+		buf.WriteString("var _ = math.Pi\n")
+	}
+	if ctx.usedModules["json"] {
+		buf.WriteString(`
+// caja_to_jsonable returns the plain Go value that has the JSON form of v.
+func caja_to_jsonable(v any) any {
+	if t, ok := v.(time.Time); ok {
+		if t.Location() == cajaDateZone {
+			return t.Format("2006-01-02")
+		}
+		return t.Format(time.RFC3339Nano)
+	}
+	if c, ok := v.(cajaContainer); ok {
+		v = c.cajaRawData()
+	}
+	rv := reflect.ValueOf(v)
+	switch rv.Kind() {
+	case reflect.Slice, reflect.Array:
+		out := make([]any, rv.Len())
+		for i := 0; i < rv.Len(); i++ {
+			out[i] = caja_to_jsonable(rv.Index(i).Interface())
+		}
+		return out
+	case reflect.Map:
+		out := make(map[string]any, rv.Len())
+		for _, k := range rv.MapKeys() {
+			out[fmt.Sprintf("%v", k.Interface())] = caja_to_jsonable(rv.MapIndex(k).Interface())
+		}
+		return out
+	case reflect.Ptr:
+		if rv.IsNil() {
+			return nil
+		}
+		return caja_to_jsonable(rv.Elem().Interface())
+	case reflect.Struct:
+		out := make(map[string]any)
+		rt := rv.Type()
+		for i := 0; i < rt.NumField(); i++ {
+			if !rt.Field(i).IsExported() {
+				continue
+			}
+			// Lowercase the leading letter so a struct-built response
+			// ({Name: "x"} -> Go field Name) serializes with the same key
+			// casing a map-literal-built response would ({"name": "x"}) --
+			// otherwise the same logical response looks different depending
+			// on which Caja construct happened to build it.
+			name := rt.Field(i).Name
+			jsonKey := strings.ToLower(name[:1]) + name[1:]
+			out[jsonKey] = caja_to_jsonable(rv.Field(i).Interface())
+		}
+		return out
+	default:
+		return v
+	}
+}
+
+func caja_to_json(value any) string {
+	b, err := json.Marshal(caja_to_jsonable(value))
+	if err != nil {
+		panic(err)
+	}
+	return string(b)
+}
+`)
 	}
 
 	if ctx.usedModules["nullable"] {
@@ -2123,75 +2190,16 @@ func caja_http_distributed_rate_limit(maxRequests float64, windowSeconds float64
 		}
 		if ctx.usedModules["json"] {
 			buf.WriteString(`
-func caja_http_to_jsonable(v any) any {
-	if t, ok := v.(time.Time); ok {
-		if t.Location() == cajaDateZone {
-			return t.Format("2006-01-02")
-		}
-		return t.Format(time.RFC3339Nano)
-	}
-	if c, ok := v.(cajaContainer); ok {
-		v = c.cajaRawData()
-	}
-	rv := reflect.ValueOf(v)
-	switch rv.Kind() {
-	case reflect.Slice, reflect.Array:
-		out := make([]any, rv.Len())
-		for i := 0; i < rv.Len(); i++ {
-			out[i] = caja_http_to_jsonable(rv.Index(i).Interface())
-		}
-		return out
-	case reflect.Map:
-		out := make(map[string]any, rv.Len())
-		for _, k := range rv.MapKeys() {
-			out[fmt.Sprintf("%v", k.Interface())] = caja_http_to_jsonable(rv.MapIndex(k).Interface())
-		}
-		return out
-	case reflect.Ptr:
-		if rv.IsNil() {
-			return nil
-		}
-		return caja_http_to_jsonable(rv.Elem().Interface())
-	case reflect.Struct:
-		out := make(map[string]any)
-		rt := rv.Type()
-		for i := 0; i < rt.NumField(); i++ {
-			if !rt.Field(i).IsExported() {
-				continue
-			}
-			// Lowercase the leading letter so a struct-built response
-			// ({Name: "x"} -> Go field Name) serializes with the same key
-			// casing a map-literal-built response would ({"name": "x"}) --
-			// otherwise the same logical response looks different depending
-			// on which Caja construct happened to build it.
-			name := rt.Field(i).Name
-			jsonKey := strings.ToLower(name[:1]) + name[1:]
-			out[jsonKey] = caja_http_to_jsonable(rv.Field(i).Interface())
-		}
-		return out
-	default:
-		return v
-	}
-}
-
-func caja_http_to_json_string(value any) string {
-	b, err := json.Marshal(caja_http_to_jsonable(value))
-	if err != nil {
-		panic(err)
-	}
-	return string(b)
-}
-
 func caja_http_json(status float64, value any) *Response {
 	headers := caja_http_empty_map()
 	headers.Data["Content-Type"] = "application/json"
-	return &Response{Status: status, Headers: headers, Body: caja_http_to_json_string(value)}
+	return &Response{Status: status, Headers: headers, Body: caja_to_json(value)}
 }
 `)
 		}
 		if ctx.usedModules["http_parse_json"] {
 			buf.WriteString(`
-// caja_http_from_jsonable is the mirror image of caja_http_to_jsonable: after
+// caja_http_from_jsonable is the mirror image of caja_to_jsonable: after
 // encoding/json unmarshals a request body into plain Go maps/slices, any
 // nested map[string]any/[]any needs wrapping in *cajaMap/*cajaArray too, or
 // Caja code indexing into a nested value (parsed["user"]["name"]) would hit
@@ -2278,8 +2286,7 @@ func caja_time_parse_duration(s string) *time.Duration {
 var cajaExportedValues []any
 
 func caja_log_export(v any) {
-	b, _ := json.Marshal(v)
-	fmt.Println(string(b))
+	fmt.Println(caja_to_json(v))
 	cajaExportedValues = append(cajaExportedValues, v)
 }
 
