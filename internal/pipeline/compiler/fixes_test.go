@@ -763,3 +763,22 @@ log.info("safe pipe", j?.size)
 [INFO] function inside 1
 [INFO] safe pipe 4`)
 }
+
+// BUG-22.
+func TestStructFromAFunctionAsAMapKey(t *testing.T) {
+	expectOutput(t, `import "log"
+type User struct {
+	id Number
+	key fn() -> String
+}
+let user = fn(name: String) -> User {
+	return User { id: 1, key: fn() -> String { return name } }
+}
+let bob = user("bob")
+let scores = {bob: 1, user("ana"): 2}
+log.info("ana", scores[user("ana")])
+log.info("bob", scores[bob])
+let one = fn(who: User) -> map[User]Number { return {who: 3} }
+log.info("parameter", one(bob)[bob])
+`, "[INFO] ana 2\n[INFO] bob 1\n[INFO] parameter 3\n")
+}

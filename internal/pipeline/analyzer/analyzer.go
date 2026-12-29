@@ -634,8 +634,8 @@ func (a *Analyzer) analyzeMapLiteral(n *ast.MapLiteral) symbol.Symbol {
 			isValidKey := false
 			if keySym.Type() == environment.STRING_OBJ || keySym.Type() == environment.NUMBER_OBJ || keySym.Type() == environment.ANY_OBJ {
 				isValidKey = true
-			} else if structSym, ok := keySym.(*symbol.StructInstanceSymbol); ok {
-				if keyField, exists := structSym.Def.Fields["key"]; exists {
+			} else if structDef := structDefinition(keySym); structDef != nil {
+				if keyField, exists := structDef.Fields["key"]; exists {
 					if fnSym, ok := keyField.Type.(*symbol.FunctionSymbol); ok {
 						if fnSym.ReturnType().Type() == environment.STRING_OBJ {
 							isValidKey = true
@@ -659,6 +659,19 @@ func (a *Analyzer) analyzeMapLiteral(n *ast.MapLiteral) symbol.Symbol {
 	}
 
 	return symbol.NewMapSymbol(firstKeySymbol, firstValueSymbol)
+}
+
+// structDefinition returns the definition of the struct type sym, or nil if it
+// is something else. A struct literal is an instance, while what a function
+// returns or takes is the definition itself.
+func structDefinition(sym symbol.Symbol) *symbol.StructDefSymbol {
+	switch s := sym.(type) {
+	case *symbol.StructInstanceSymbol:
+		return s.Def
+	case *symbol.StructDefSymbol:
+		return s
+	}
+	return nil
 }
 
 // analyzeFunctionLiteral analyzes a function definition within a new scope,
