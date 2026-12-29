@@ -19,4 +19,4 @@ let outer = fn(n: Number) -> Number {
 
 ## The solution
 
-It is declared outside of `main` under a name of its own, so two functions can each have a `same`. Such a function can't see the variables of the function around it, which Go has no way to express. Using one is now an error that says so and suggests a parameter.
+It is declared outside of `main` under a name of its own, so two functions can each have a `same`. Using the variables of the function around it came later, with BUG-43.
