@@ -135,7 +135,9 @@ func caja_write_key(key *strings.Builder, v reflect.Value, keep *[]any) {
 	case reflect.String:
 		fmt.Fprintf(key, "%d\"%s", v.Len(), v.String())
 	case reflect.Float64:
-		fmt.Fprintf(key, "%b;", v.Float()+0) // -0 is equal to 0
+		n := v.Float() + 0 // -0 is equal to 0
+		key.WriteByte('n')
+		key.Write((*[8]byte)(unsafe.Pointer(&n))[:])
 	case reflect.Pointer:
 		*keep = append(*keep, v.Interface())
 		fmt.Fprintf(key, "task %p;", v.Interface())
