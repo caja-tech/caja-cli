@@ -35,12 +35,13 @@ Two cross-cutting support packages sit underneath/beside that chain:
 - **[internal/project](internal/project/CLAUDE.md)** — reads/writes `cajaproj.yml`, the manifest a `caja init`-scaffolded project (web-app, http-api) declares its type in, letting `build`/`run`/`serve`/`listen` auto-discover the entry file and branch behavior by type.
 - **[internal/text](internal/text/CLAUDE.md)** — trivial substring helper; test-only, not load-bearing production code.
 
-## The Caja runtime (in progress)
+## The Caja runtime
 
-A Rust runtime that will replace the Go backend. Read [docs/runtime/PLAN.md](docs/runtime/PLAN.md) for the phases and [docs/runtime/IL.md](docs/runtime/IL.md) for the language it runs.
+A Rust runtime, which replaces the Go backend (`compiler`, `toolchain`). That one is only left as `--backend go` until phase 8. Read [docs/runtime/PLAN.md](docs/runtime/PLAN.md) for the phases and [docs/runtime/IL.md](docs/runtime/IL.md) for the language it runs.
 
-- **[internal/pipeline/il](internal/pipeline/il/generate.go)** — generates IL from the analyzed AST, beside the Go `compiler`. Selected with `--backend il`.
-- **[internal/ilruntime](internal/ilruntime/ilruntime.go)** — finds `caja-rt` (`CAJA_RT`, or next to `caja`) and runs it, for `caja start` and for `run`, `build`, `serve` and `listen` with `--backend il`.
+- **[internal/pipeline/il](internal/pipeline/il/generate.go)** — generates IL from the analyzed AST, beside the Go `compiler`. It is the default backend.
+- **[internal/ilruntime](internal/ilruntime/ilruntime.go)** — finds `caja-rt` (`CAJA_RT`, or next to `caja`) and runs it, for `start`, `run`, `build`, `serve` and `listen`. For `build --os/--arch` it downloads the runtime for another system from npm.
+- **[internal/bundle](internal/bundle/bundle.go)** — puts a program's IL into a copy of `caja-rt`, which makes the executable that `caja build` writes. Signs it again on macOS.
 - **[runtime](runtime)** — the Rust workspace: reader, verifier and interpreter. Run `cargo test` from inside it.
 - **[conformance](conformance/README.md)** — programs with hand-written expected results that every backend must pass.
 

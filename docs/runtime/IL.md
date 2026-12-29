@@ -41,6 +41,12 @@ Not in version 1: a binary encoding, a JIT, multi-threaded execution, separately
 
 A runtime must refuse a file whose `.il` version it doesn't support.
 
+### Programs in one file
+
+`caja build` copies the runtime for the target and puts the IL in it, as text. The runtime has a slot in its data: the marker `caja program at` with a zero byte, then where the IL starts in the file, and how many bytes it has, as 64-bit numbers that start with the lowest byte. While the first is 0, the file is only the runtime.
+
+On Linux and Windows, the IL goes after the end of the runtime. On macOS it goes at the end of the last segment, and the file gets a new ad-hoc signature, since Apple silicon only runs signed files. All arguments of such a program are its own.
+
 ### Names
 
 Symbols are qualified by module: `@pricing.discount`. The compiler gives each module a unique name, because two files may share a base name. Functions with no name of their own are numbered under their parent: `@pricing.discount.fn1`.

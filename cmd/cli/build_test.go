@@ -82,6 +82,10 @@ func TestResolveOutputBin_WindowsGetsExeSuffix(t *testing.T) {
 // `caja build` should find main.caja on its own, compile it natively, run
 // the resulting binary once, and leave the generated dist/ output behind.
 func TestBuildCmd_WebAppAutoDiscovery(t *testing.T) {
+	onEachBackend(t, testBuildCmd_WebAppAutoDiscovery)
+}
+
+func testBuildCmd_WebAppAutoDiscovery(t *testing.T, backend string) {
 	dir := t.TempDir()
 	source := "import doc\ndoc.write(\"dist/index.html\", \"hello from web-app\")\n"
 	if err := os.WriteFile(filepath.Join(dir, "main.caja"), []byte(source), 0644); err != nil {
@@ -102,7 +106,7 @@ func TestBuildCmd_WebAppAutoDiscovery(t *testing.T) {
 	cmd, _ := NewBuildCmd()
 	bufOut := new(bytes.Buffer)
 	cmd.SetOut(bufOut)
-	cmd.SetArgs([]string{})
+	cmd.SetArgs([]string{"--backend", backend})
 
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("expected build to succeed via manifest auto-discovery, got: %v\noutput:\n%s", err, bufOut.String())
@@ -165,6 +169,10 @@ func assertStaticPageAssets(t *testing.T, dir string) {
 // `caja listen` relies on (see caja_http_listen in builtins.go) to bind a
 // pre-reserved free port instead of the script's hardcoded 8080.
 func TestBuildCmd_HTTPAPIBuildsRunnableBinary(t *testing.T) {
+	onEachBackend(t, testBuildCmd_HTTPAPIBuildsRunnableBinary)
+}
+
+func testBuildCmd_HTTPAPIBuildsRunnableBinary(t *testing.T, backend string) {
 	dir := t.TempDir()
 	source := "import \"http\" as http\nlet router = http.newRouter()\nrouter.get(\"/\", fn(req: http.Request) -> http.Response { return http.ok(\"hi from http-api\") })\nhttp.listen(router, 8080)\n"
 	if err := os.WriteFile(filepath.Join(dir, "main.caja"), []byte(source), 0644); err != nil {
@@ -179,7 +187,7 @@ func TestBuildCmd_HTTPAPIBuildsRunnableBinary(t *testing.T) {
 	cmd, _ := NewBuildCmd()
 	bufOut := new(bytes.Buffer)
 	cmd.SetOut(bufOut)
-	cmd.SetArgs([]string{})
+	cmd.SetArgs([]string{"--backend", backend})
 
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("expected http-api build to succeed via manifest auto-discovery, got: %v\noutput:\n%s", err, bufOut.String())

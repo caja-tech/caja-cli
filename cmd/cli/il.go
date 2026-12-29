@@ -1,20 +1,23 @@
 package main
 
 import (
+	"caja-cli/internal/bundle"
 	"caja-cli/internal/file"
 	"caja-cli/internal/ilruntime"
 	"caja-cli/internal/pipeline/il"
+	"caja-cli/internal/project"
 	"caja-cli/internal/script"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/spf13/cobra"
 )
 
 func addBackendFlag(cmd *cobra.Command) {
-	cmd.Flags().String("backend", "go", "How to compile the script: go, or il (experimental)")
+	cmd.Flags().String("backend", "il", "How to compile the script: il, or go for the old backend, which the next release removes")
 }
 
 func usesILBackend(cmd *cobra.Command) (bool, error) {
@@ -28,44 +31,111 @@ func usesILBackend(cmd *cobra.Command) (bool, error) {
 	case "il":
 		return true, nil
 	}
-	return false, fmt.Errorf("unknown backend '%s': expected go or il", backend)
+	return false, fmt.Errorf("unknown backend '%s': expected il or go", backend)
 }
 
-// writeIL compiles a .caja script and writes its IL to output.
-func writeIL(filePath, output string) error {
+// generateIL compiles a .caja script to IL.
+func generateIL(filePath string) ([]byte, error) {
 	if ext := filepath.Ext(filePath); ext != file.EXTENSION {
-		return fmt.Errorf("invalid file type: expected a %s file, but got '%s'", file.EXTENSION, ext)
+		return nil, fmt.Errorf("invalid file type: expected a %s file, but got '%s'", file.EXTENSION, ext)
 	}
 	source, err := os.ReadFile(filePath)
 	if err != nil {
-		return fmt.Errorf("failed to read file '%s': %w", filePath, err)
+		return nil, fmt.Errorf("failed to read file '%s': %w", filePath, err)
 	}
 	program, _, analyzed, err := script.ParseWithDir(string(source), filepath.Dir(filePath), filePath)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	module, err := il.Generate(program, analyzed)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return os.WriteFile(output, []byte(module.String()), 0644)
+	return []byte(module.String()), nil
 }
 
-// runIL compiles a .caja script and runs it on the Caja runtime, connected to
-// this terminal.
-func runIL(filePath string, options ilruntime.Options) error {
+// runProgram runs a program in IL on the Caja runtime, connected to this
+// terminal. The name is for the errors of the runtime.
+func runProgram(name string, program []byte, options ilruntime.Options) error {
 	dir, err := os.MkdirTemp("", "caja-run-*")
 	if err != nil {
 		return fmt.Errorf("failed to create temp directory: %w", err)
 	}
 	defer os.RemoveAll(dir)
-	name := strings.TrimSuffix(filepath.Base(filePath), file.EXTENSION) + file.IL_EXTENSION
-	output := filepath.Join(dir, name)
-	if err := writeIL(filePath, output); err != nil {
+	path := filepath.Join(dir, strings.TrimSuffix(filepath.Base(name), file.EXTENSION)+file.IL_EXTENSION)
+	if err := os.WriteFile(path, program, 0644); err != nil {
 		return err
 	}
 	options.Stdin, options.Stdout, options.Stderr = os.Stdin, os.Stdout, os.Stderr
-	return ilruntime.Run(output, options)
+	return ilruntime.Run(path, options)
+}
+
+// runIL compiles a .caja script and runs it.
+func runIL(filePath string, options ilruntime.Options) error {
+	program, err := generateIL(filePath)
+	if err != nil {
+		return err
+	}
+	return runProgram(filePath, program, options)
+}
+
+// buildWebAppOnIL generates a web app's files with the Caja runtime.
+func buildWebAppOnIL(filePath, projectDir string) error {
+	if err := runIL(filePath, ilruntime.Options{Dir: projectDir}); err != nil {
+		return err
+	}
+	return copyWebAppAssets(projectDir)
+}
+
+// buildOnIL makes an executable for a script, out of the Caja runtime and the
+// script's IL. A web app has none: its files are the result.
+func buildOnIL(cmd *cobra.Command, filePath string, manifest *project.Manifest) error {
+	targetOS, _ := cmd.Flags().GetString("os")
+	targetArch, _ := cmd.Flags().GetString("arch")
+	emitIL, _ := cmd.Flags().GetBool("emit-il")
+	if cmd.Flags().Changed("emit-go") {
+		return fmt.Errorf("--emit-go needs --backend go; --emit-il writes the IL")
+	}
+	isWebApp := manifest != nil && manifest.Type == project.TypeWebApp
+	if isWebApp && (targetOS != "" || targetArch != "") {
+		return fmt.Errorf("--os and --arch don't apply to a web app: its files are the same for every system")
+	}
+	program, err := generateIL(filePath)
+	if err != nil {
+		return err
+	}
+	if emitIL {
+		output := strings.TrimSuffix(filePath, filepath.Ext(filePath)) + file.IL_EXTENSION
+		if err := os.WriteFile(output, program, 0644); err != nil {
+			return err
+		}
+		fmt.Printf("Wrote the IL to %s\n", output)
+	}
+	if isWebApp {
+		projectDir := filepath.Dir(filePath)
+		if err := runProgram(filePath, program, ilruntime.Options{Dir: projectDir}); err != nil {
+			return err
+		}
+		if err := copyWebAppAssets(projectDir); err != nil {
+			return err
+		}
+		fmt.Printf("Successfully built %s\n", filepath.Join(projectDir, project.OutputDir))
+		return nil
+	}
+
+	output, targetOS, targetArch, _, err := resolveOutputBin(filePath, targetOS, targetArch, runtime.GOOS, runtime.GOARCH)
+	if err != nil {
+		return err
+	}
+	content, err := ilruntime.ForTarget(bundle.Target{OS: targetOS, Arch: targetArch}, Version)
+	if err != nil {
+		return err
+	}
+	if err := bundle.Write(output, content, program); err != nil {
+		return fmt.Errorf("failed to write %s: %w", output, err)
+	}
+	fmt.Printf("Successfully built %s\n", output)
+	return nil
 }
 
 // NewStartCmd creates the 'start' command, which runs a compiled program on
@@ -74,7 +144,7 @@ func NewStartCmd() (*cobra.Command, error) {
 	cmd := &cobra.Command{
 		Use:   "start <file" + file.IL_EXTENSION + "> [arguments]",
 		Short: "run a compiled caja program",
-		Long:  "run a program compiled with 'caja build --backend il'. Arguments after the file are passed to the program.",
+		Long:  "run a program compiled with 'caja build --emit-il'. Arguments after the file are passed to the program.",
 		Args:  cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if ext := filepath.Ext(args[0]); ext != file.IL_EXTENSION {

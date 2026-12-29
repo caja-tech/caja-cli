@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use caja_rt::bundle;
 use caja_rt::host::Host;
 use caja_rt::interpreter::{self, Limits};
 use caja_rt::syntax::IL_VERSION;
@@ -14,26 +15,41 @@ const EXIT_NOT_RUN: u8 = 2;
 const EXPORT_VARIABLE: &str = "CAJA_EXPORT_PATH";
 
 fn main() -> ExitCode {
+    match bundle::program() {
+        // An executable from `caja build`. All arguments are the program's.
+        Ok(Some(text)) => return run("this program", &text),
+        Ok(None) => {}
+        Err(error) => {
+            eprintln!("error: this program is damaged: {error}");
+            return ExitCode::from(EXIT_NOT_RUN);
+        }
+    }
     // Arguments after the file belong to the program. Nothing reads them yet.
     let Some(first) = std::env::args_os().nth(1) else {
         eprintln!("usage: caja-rt <file.cajail> | --version");
         return ExitCode::from(EXIT_NOT_RUN);
     };
     if first == "--version" {
-        println!("caja-rt {} (IL {IL_VERSION})", env!("CARGO_PKG_VERSION"));
+        // The release sets the version that caja has.
+        let version = option_env!("CAJA_VERSION").unwrap_or("dev");
+        println!("caja-rt {version} (IL {IL_VERSION})");
         return ExitCode::SUCCESS;
     }
-    let text = match std::fs::read_to_string(&first) {
-        Ok(text) => text,
+    match std::fs::read_to_string(&first) {
+        Ok(text) => run(&first.display().to_string(), &text),
         Err(error) => {
             eprintln!("error: cannot read {}: {error}", first.display());
-            return ExitCode::from(EXIT_NOT_RUN);
+            ExitCode::from(EXIT_NOT_RUN)
         }
-    };
-    let program = match verify::load(&text) {
+    }
+}
+
+/// Runs the text of a program. The name is for errors in the text itself.
+fn run(name: &str, text: &str) -> ExitCode {
+    let program = match verify::load(text) {
         Ok(program) => program,
         Err(error) => {
-            eprintln!("error: {}: {error}", first.display());
+            eprintln!("error: {name}: {error}");
             return ExitCode::from(EXIT_NOT_RUN);
         }
     };

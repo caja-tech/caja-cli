@@ -4,7 +4,7 @@ The goal is to replace the Go backend with [Caja IL](IL.md) and a Rust runtime, 
 
 ## Rules that keep this under control
 
-1. **The Go backend stays the default until phase 7.** Until then the IL backend is opt-in: `--backend il`.
+1. **The Go backend stays the default until phase 7.** Until then the IL backend is opt-in. Since phase 7 it is the default, and `--backend go` selects the old one.
 2. **All phases are built on `feature/caja-runtime`, one at a time.** Each phase ends with its own commit, and the next one starts only when it is done. The branch is merged into `develop` when we decide to, not after every phase.
 3. **A phase is done when its "Done when" list passes**, not when the code is written. The project has no CI yet, so that means running `go test ./...` and, in `runtime/`, `cargo test` and `cargo clippy --all-targets`.
 4. **Unsupported features fail clearly.** The IL generator says `not supported by the IL backend yet: time.now (file:line)`. It never emits wrong IL.
@@ -111,12 +111,16 @@ In three parts, each with its own commit:
 
 **Done when** the existing HTTP tests pass against the IL backend, and the `web-app` template produces the same files from both backends apart from the listed differences.
 
-## Phase 7: Distribution
+## Phase 7: Distribution (written, but not tried on all systems)
 
-- `caja build` makes one executable from the runtime plus the program's IL.
-- Cross-compiling picks a prebuilt runtime for the target.
-- npm platform packages ship `caja` and `caja-rt` together.
+- `caja build` makes one executable from the runtime plus the program's IL. `--emit-il` also writes the `.cajail` file. A web app gets no executable: its files are the result.
+- Cross-compiling picks a prebuilt runtime for the target, from the npm package of the same version. It checks the package's checksum, and keeps the runtime in `~/.caja/runtime`.
+- npm platform packages ship `caja` and `caja-rt` together. The release workflow builds the runtime on each system, and runs a built program there before it publishes anything.
 - Make IL the default. The Go backend stays available as `--backend go` for one release.
+
+**Tried:** macOS on Apple silicon, where built programs run, pass `codesign --verify --strict`, and can be signed again.
+
+**Still to try:** the runtime itself on Linux, Windows and Intel Macs, the release workflow, Windows antivirus warnings, and signing with a certificate from Apple or for Windows.
 
 Main risk: macOS on Apple silicon requires signed executables, and adding data to a signed file can invalidate its signature. Try this first, on real machines, before building the rest. Windows signing and antivirus warnings need the same early check.
 

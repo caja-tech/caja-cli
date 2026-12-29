@@ -1,7 +1,6 @@
 package main
 
 import (
-	"caja-cli/internal/file"
 	"caja-cli/internal/pipeline/compiler"
 	"caja-cli/internal/project"
 	"fmt"
@@ -9,7 +8,6 @@ import (
 	"net/http"
 	"path/filepath"
 	"runtime"
-	"strings"
 
 	"github.com/spf13/cobra"
 )
@@ -45,15 +43,6 @@ func buildWebAppServer(filePath string, port int, useIL bool) (server *http.Serv
 	}
 	url = fmt.Sprintf("http://localhost:%d/", port)
 	return server, url, nil
-}
-
-// buildWebAppOnIL generates a web app's files with the Caja runtime.
-func buildWebAppOnIL(filePath, projectDir string) error {
-	output := strings.TrimSuffix(filePath, filepath.Ext(filePath)) + file.IL_EXTENSION
-	if err := writeIL(filePath, output); err != nil {
-		return err
-	}
-	return generateWebAppFromIL(output, projectDir)
 }
 
 // buildWebApp generates a web app's files with a compiled Go program.

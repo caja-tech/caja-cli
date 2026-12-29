@@ -15,12 +15,23 @@ All notable changes to the Caja Language and CLI will be documented in this file
 - **`js` builtin module**: `js.raw(code)` parses a string literal as JavaScript at compile time and returns a `Script`. A `Script` can be used wherever a `String` is expected, but not the other way round.
 - **Enum types**: closed `enum` declarations, such as `enum Size { Small = "s" }`. A member can be used where a `String` is expected, but a plain `String` is not accepted as the enum.
 - **Zero-parameter trailing lambdas**: `call(args) => { ... }` passes a function with no parameters as the last argument.
-- **Caja IL backend (experimental)**: `caja build --backend il` compiles a script to readable IL (`.cajail`), `caja start` runs it on the new Caja runtime, and `caja run --backend il` does both. Numbers are exact decimals with 34 digits. It supports the whole language, including `async`, streams and `time.sleep` on a scheduler that runs tasks in the same order every time, every built-in that only computes a value, the clock, random numbers, `log.export`, `doc.write`, and the HTTP server, client and limiters, so it can build web apps and run APIs (`caja serve` and `caja listen` have the option too). The runtime must be built from `runtime/` with Cargo. Go stays the default backend.
+- **Caja runtime**: programs no longer go through Go. `caja` compiles a script to readable IL, and a runtime of its own, written in Rust, runs that. It comes with the npm package, so nothing has to be installed or downloaded, and scripts start at once.
+  - `caja build` makes a single executable that needs neither Caja nor Go. With `--os` and `--arch`, it downloads the runtime for that system once.
+  - `caja build --emit-il` also writes the IL (`.cajail`), and `caja start` runs such a file.
+  - Whoever builds `caja` from source has to build `runtime/` with Cargo too, and put `caja-rt` next to `caja` or name it in `CAJA_RT`.
+- **Clean stop**: on Ctrl+C or `SIGTERM`, `caja` started through npm now waits for the program to finish.
 - **Code folding for `#region`/`#endregion`** in the language server and the VS Code extension.
 - **`caja init` installs npm dependencies** for any project type whose template has a `package.json`, and now creates nested template folders.
 
 ### Changed
 - **Breaking: imports are no longer re-exported.** A module exports only what it declares. To forward a name, declare it (`let registerRoutes = router.registerRoutes`, or `type MyPoint Point` for a type). An imported `enum` cannot be forwarded this way, so import it from the module that declares it.
+- **Breaking: the Caja runtime is the default.** `run`, `build`, `serve` and `listen` use it. `--backend go` still selects the old way, for this release only. Results can differ, and every difference is in [section 13 of IL.md](docs/runtime/IL.md#13-differences-from-the-go-backend). The most important ones:
+  - A `Number` is an exact decimal with 34 digits, so `0.1 + 0.2` is `0.3`.
+  - Mistakes that gave a wrong value now stop the program with an error: a missing map key, division by zero, a number that isn't whole where one is needed. `cast.to(data["age"], 0)` still gives the fallback for a missing key.
+  - `time.format` and `time.parse` use patterns such as `YYYY-MM-DD`.
+  - `date.today()` and all instants are in UTC.
+- `caja run` now accepts programs that use `doc.write`.
+- `caja build` no longer leaves an executable next to a web app, only `dist/`.
 - **Breaking: only `log` prints.** `caja run` no longer prints the value a script returns or ends with. Use `log.info` to see it.
 - **Breaking for anyone building from `develop`** (none of these were in a tagged release):
   - The `page` module is now `doc` (`doc.write`).

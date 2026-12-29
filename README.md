@@ -23,7 +23,16 @@ caja run -f <file.caja>
 - `-f, --file`: The path to the `.caja` script file.
 - `-e, --export` (Optional): File name to export log values to (e.g., `data.csv`).
 
-### 2. Encode a Script
+### 2. Build a Program
+Compile a script to a single executable. It needs neither Caja nor anything else on the machine it runs on.
+
+```bash
+caja build -f <file.caja>
+```
+- `--os`, `--arch` (Optional): Build for another system: `linux`, `darwin` or `windows`, on `amd64` or `arm64`.
+- `--emit-il` (Optional): Also write the program in Caja's readable intermediate language, which `caja start <file.cajail>` runs.
+
+### 3. Encode a Script
 Encode a `.caja` script file and its dependencies into a single base64-like token string.
 
 ```bash
@@ -31,7 +40,7 @@ caja encode -f <file.caja>
 ```
 - `-f, --file`: The path to the script to encode.
 
-### 3. Decode a Token
+### 4. Decode a Token
 Decode a token string back into its original `.caja` script modules and save them to a directory.
 
 ```bash
@@ -39,7 +48,7 @@ caja decode <token> -o <output_dir>
 ```
 - `-o, --output`: Directory path to save the decoded scripts (use `-o .` for the current directory).
 
-### 4. Check Version
+### 5. Check Version
 Retrieve the currently installed version of the Caja CLI.
 
 ```bash

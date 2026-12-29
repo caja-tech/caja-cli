@@ -33,6 +33,10 @@ func TestServeCmd_MissingFile(t *testing.T) {
 // directory over HTTP — mirroring TestServeCmd_ServesBuiltBrowserPage's
 // approach of fetching over a real, pre-reserved port.
 func TestServeCmd_ServesStaticPageDist(t *testing.T) {
+	onEachBackend(t, testServeCmd_ServesStaticPageDist)
+}
+
+func testServeCmd_ServesStaticPageDist(t *testing.T, backend string) {
 	dir := t.TempDir()
 	source := "import doc\ndoc.write(\"dist/index.html\", \"hello from static-page\")\n"
 	if err := os.WriteFile(filepath.Join(dir, "main.caja"), []byte(source), 0644); err != nil {
@@ -53,7 +57,7 @@ func TestServeCmd_ServesStaticPageDist(t *testing.T) {
 	port := ln.Addr().(*net.TCPAddr).Port
 
 	filePath := filepath.Join(dir, "main.caja")
-	server, url, err := buildWebAppServer(filePath, port, false)
+	server, url, err := buildWebAppServer(filePath, port, backend == "il")
 	if err != nil {
 		t.Fatalf("buildWebAppServer failed: %v", err)
 	}

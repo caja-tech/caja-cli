@@ -110,23 +110,10 @@ func NewBuildCmd() (*cobra.Command, error) {
 				return err
 			}
 			if useIL {
-				for _, name := range []string{"os", "arch", "emit-go"} {
-					if cmd.Flags().Changed(name) {
-						return fmt.Errorf("--%s doesn't apply to the IL backend", name)
-					}
-				}
-				output := strings.TrimSuffix(filePath, filepath.Ext(filePath)) + file.IL_EXTENSION
-				if err := writeIL(filePath, output); err != nil {
-					return err
-				}
-				if manifest != nil && manifest.Type == project.TypeWebApp {
-					if err := generateWebAppFromIL(output, filepath.Dir(filePath)); err != nil {
-						return err
-					}
-					fmt.Printf("Wrote static output to %s\n", filepath.Join(filepath.Dir(filePath), project.OutputDir))
-				}
-				fmt.Printf("Successfully built %s\n", output)
-				return nil
+				return buildOnIL(cmd, filePath, manifest)
+			}
+			if cmd.Flags().Changed("emit-il") {
+				return fmt.Errorf("--emit-il doesn't apply to the Go backend")
 			}
 
 			goCode, err := transpileCajaFile(filePath)
@@ -189,9 +176,10 @@ func NewBuildCmd() (*cobra.Command, error) {
 
 	cmd.Flags().StringP("file", "f", "", "File path of the script to compile")
 	addBackendFlag(cmd)
-	cmd.Flags().Bool("emit-go", false, "Emit the intermediate Go source code alongside the binary")
-	cmd.Flags().String("os", "", "Target OS for cross-compilation (mirrors Go's GOOS, e.g. linux, darwin, windows); defaults to the host OS when omitted")
-	cmd.Flags().String("arch", "", "Target architecture for cross-compilation (mirrors Go's GOARCH, e.g. amd64, arm64); defaults to the host architecture when omitted")
+	cmd.Flags().Bool("emit-il", false, "Also write the program's IL, a .cajail file that 'caja start' runs")
+	cmd.Flags().Bool("emit-go", false, "Emit the intermediate Go source code alongside the binary (only with --backend go)")
+	cmd.Flags().String("os", "", "Target OS for cross-compilation (linux, darwin or windows); defaults to the host OS when omitted")
+	cmd.Flags().String("arch", "", "Target architecture for cross-compilation (amd64 or arm64); defaults to the host architecture when omitted")
 
 	return cmd, nil
 }

@@ -23,7 +23,7 @@ fn text(bytes: &[u8]) -> &str {
 fn version_names_the_il_version() {
     let out = caja_rt(&["--version"]);
     assert!(out.status.success());
-    assert_eq!(text(&out.stdout), "caja-rt 0.0.0 (IL 1)\n");
+    assert_eq!(text(&out.stdout), "caja-rt dev (IL 1)\n");
 }
 
 #[test]
