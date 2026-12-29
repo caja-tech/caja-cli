@@ -454,16 +454,6 @@ Each difference below was checked by running the current backend, except the one
 | `(-8) ^ 0.5` | `NaN` | Trap |
 | Order in which struct fields and map pairs are evaluated | Changes from build to build | As written |
 | `arr[i]` with `i = 1.9` | Element 1 | Trap |
-| `p?.x = 5` when `p` is `nil` | Crashes | Does nothing, and doesn't evaluate the value |
-| `array.push(move box.items, 2)` | Also changes `box` | Leaves `box` as it was |
-| Giving an `Adult?` parameter, result, field or element a plain `Customer` | Doesn't build | Checks the constraint |
-| Copying a generic struct that holds a struct, then changing the inner one | Changes both | Changes one |
-| A `memo` function inside a function, calling itself | Doesn't build | Works |
-| A struct as the key in `map.containsKey` or `map.delete` | Doesn't build | Works |
-| `xs[0] = 9` on an `active` array | Doesn't update what depends on it | Updates it, like any other write |
-| One file imported by two different paths | Runs twice | Runs once |
-| Two different files imported by the same relative path, from different folders | One replaces the other | Compile error |
-| Two equal structs or arrays, `==` | `false`; `true` only while they share storage | `true` |
 | `m["zzz"]`, key missing, on `map[String]Number` | `0` | Trap |
 | `map.keys` of keys 1, 2, 10 | `[1, 10, 2]` | `[1, 2, 10]` |
 | Printed struct fields | `Out { Inner: ... }` | `Out { inner: ... }` |
@@ -471,7 +461,6 @@ Each difference below was checked by running the current backend, except the one
 | Date patterns in `time.format` and `time.parse` (from the code) | `2006-01-02` | `YYYY-MM-DD`; the old style traps |
 | `time.unix(0, 0)`, printed or taken apart | In the machine's time zone | In UTC |
 | Printed `Instant` with a fraction of a second | Without it | With it |
-| `date.parse("junk")` | `0001-01-01` | Trap |
 | `math.log(1000, 10)` | `2.9999999999999996` | `3` |
 | `math.sqrt(-1)`, `math.log(0, 10)`, `math.log(10, 1)` | `NaN`, `-Inf`, `+Inf` | Trap |
 | `string.charAt("abc", 1.9)`, and other fractions where a whole number is needed | Drops the fraction | Trap |
@@ -480,21 +469,14 @@ Each difference below was checked by running the current backend, except the one
 | `string.format("%s", 42)` | `%!s(float64=42)` | `42` |
 | `%x`, `%e`, `%q` and other parts in `string.format` | What Go does | Compile error |
 | `string.toLower("İ")` | `i` | `İ` |
-| `cast.to(nil, "none")` | `<nil>` | `none` |
-| `cast.to([1, "b"], "")` | `&{[1 b] false}` | `[1, b]` |
 | `cast.to(value, ["none"])`, from JSON, when the value isn't a list of text | The value as it is | The fallback |
-| `cast.to` with a struct that can be `nil` | Doesn't build | Works |
-| `http.toJSON` of a `Date` or an `Instant` | `{}` | `"2026-12-28"`, `"2026-12-28T13:40:00Z"` |
-| A variable that changes between `async` and the moment the task reads it | Either value | The value at `async` |
-| `async` or a stream with a function that returns nothing, or `async` only inside functions | Doesn't build | Works |
-| The line in an error from inside a task or a stream | The one with `async`, or the stream | The one that failed, and then the calls that led to it |
+| A task calls a function that reads a variable, which changes after the `async` | Either value | The new value, if the change comes before the first wait |
+| Where an error happened | The line | The line, and the calls that led to it |
 | A task fails while the program waits for another one (from the code) | Stops as soon as that wait ends | Stops at the wait for the failed task, or at the end |
 | `http.toJSON` of a map with number keys | Sorted as text: 10, 2 | Sorted by value: 2, 10 |
 | `http.toJSON` of a struct field `Name` | `"name"` | `"Name"` |
 | `http.parseJSON("null")` | An empty map | Trap |
-| `array.len([])`, `array.head([])`, or a built-in as a value | Usually doesn't build | Works, or traps |
 | The messages of errors in `array.head`, `string.substring` and `http.parseJSON` | Go's | Section 12 |
-| Memo with arrays or structs (from the code) | 64-bit hash, collisions possible | Compared by content |
 
 ### Decisions
 

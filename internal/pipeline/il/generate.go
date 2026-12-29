@@ -95,8 +95,7 @@ type generator struct {
 	// The source file being compiled.
 	*unit
 	module *Module
-	// units holds every source file by the path the analyzer knows it by. An
-	// imported file has one for each way it is imported.
+	// units holds every source file by the ID that the analyzer gives it.
 	units map[string]*unit
 	// moduleNames counts the files that asked for each name.
 	moduleNames map[string]int

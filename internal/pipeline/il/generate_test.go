@@ -451,15 +451,19 @@ func TestModulesAreLinked(t *testing.T) {
 		}
 	}
 
-	// The analyzer mixes these two up, so nothing can be generated.
-	write("a/main.caja", "import \"./helper\" as h\n")
-	write("b/main.caja", "import \"./helper\" as h\n")
-	write("a/helper.caja", "const n = 1\n")
-	write("b/helper.caja", "const n = 2\n")
-	_, err = link("import \"./a/main\" as a\nimport \"./b/main\" as b\n")
-	const want = "two different files are imported as './helper'; rename one of them (a/main.caja:1)"
-	if err == nil || err.Error() != want {
-		t.Errorf("got %v, want %q", err, want)
+	// Two files that are imported by the same text are still two.
+	write("a/main.caja", "import \"./helper\" as h\nlet n = h.n\n")
+	write("b/main.caja", "import \"./helper\" as h\nlet n = h.n\n")
+	write("a/helper.caja", "let n = 1\n")
+	write("b/helper.caja", "let n = 2\n")
+	got, err = link("import \"./a/main\" as a\nimport \"./b/main\" as b\nlet sum = a.n + b.n\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"\"a/helper.caja\"\n", "\"b/helper.caja\"\n"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("%q is missing:\n%s", want, got)
+		}
 	}
 }
 

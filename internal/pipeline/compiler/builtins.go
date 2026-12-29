@@ -43,7 +43,12 @@ func UsesDocModule(goSource string) bool {
 // unmarked — a real, if unenforced, ownership handoff.
 func isOwned(n ast.Expression) bool {
 	if prefix, ok := n.(*ast.PrefixExpression); ok && prefix.Operator == "move" {
-		return true
+		// Only a variable can be given up. In `move box.items`, box still
+		// owns the array and stays usable, so that is an ordinary read.
+		if _, isVariable := prefix.Right.(*ast.Identifier); isVariable {
+			return true
+		}
+		return isOwned(prefix.Right)
 	}
 	switch e := n.(type) {
 	case *ast.CallExpression, *ast.SafePipeExpression, *ast.StreamPipeExpression, *ast.StructLiteral, *ast.ArrayLiteral, *ast.MapLiteral:
@@ -121,10 +126,11 @@ func transpileBuiltinCall(module string, fn string, args []ast.Expression, ctx *
 	// through as expectedType reuses the exact fallback MapLiteral/
 	// ArrayLiteral codegen already has for this (transpiler.go) -- previously
 	// only reachable via a return statement or explicit let-binding type,
-	// never a plain builtin call argument.
+	// never a plain builtin call argument. The analyzer has already done this
+	// for a generic builtin, whose parameter types mean nothing here.
 	var paramTypes []symbol.Symbol
 	if funcs, _, ok := symbol.GetStandardModule(module); ok {
-		if fnSym, ok := funcs[fn].(*symbol.FunctionSymbol); ok {
+		if fnSym, ok := funcs[fn].(*symbol.FunctionSymbol); ok && len(fnSym.TypeParameters) == 0 {
 			paramTypes = fnSym.ParamTypes()
 		}
 	}
@@ -135,7 +141,14 @@ func transpileBuiltinCall(module string, fn string, args []ast.Expression, ctx *
 		if i < len(paramTypes) {
 			expectedType = ctx.mapSymbolToGoType(paramTypes[i])
 		}
-		s, err := transpileExpression(arg, ctx, expectedType)
+		var s string
+		var err error
+		if module == "array" && fn == "push" && i == 1 {
+			list, _ := ctx.analyzer.GetSymbol(args[0])
+			s, err = transpileValue(arg, ctx, expectedType, itemType(list))
+		} else {
+			s, err = transpileExpression(arg, ctx, expectedType)
+		}
 		if err != nil {
 			return "", err
 		}
@@ -217,7 +230,7 @@ func transpileBuiltinCall(module string, fn string, args []ast.Expression, ctx *
 		case "today":
 			return "caja_date_today()", nil
 		case "new":
-			return fmt.Sprintf("time.Date(int(%s), time.Month(%s), int(%s), 0, 0, 0, 0, time.UTC)", argStrs[0], argStrs[1], argStrs[2]), nil
+			return fmt.Sprintf("time.Date(int(%s), time.Month(%s), int(%s), 0, 0, 0, 0, cajaDateZone)", argStrs[0], argStrs[1], argStrs[2]), nil
 		case "addDays":
 			return fmt.Sprintf("%s.AddDate(0, 0, int(%s))", argStrs[0], argStrs[1]), nil
 		case "diffDays":
@@ -302,10 +315,12 @@ func transpileBuiltinCall(module string, fn string, args []ast.Expression, ctx *
 	case "map":
 		ctx.usedModules["cow_map"] = true
 		switch fn {
-		case "containsKey":
-			return fmt.Sprintf("caja_map_containsKey(%s, %s)", argStrs[0], argStrs[1]), nil
-		case "delete":
-			return fmt.Sprintf("caja_map_delete(%s, %s)", argStrs[0], argStrs[1]), nil
+		case "containsKey", "delete":
+			key := argStrs[1]
+			if keySym, _ := ctx.analyzer.GetSymbol(args[1]); isStructKeySymbol(keySym) {
+				key += ".Key()"
+			}
+			return fmt.Sprintf("caja_map_%s(%s, %s)", fn, argStrs[0], key), nil
 		case "keys":
 			ctx.usedModules["sort"] = true
 			ctx.usedModules["cow_array"] = true
@@ -335,6 +350,10 @@ func transpileBuiltinCall(module string, fn string, args []ast.Expression, ctx *
 	case "cast":
 		if fn == "to" {
 			ctx.usedModules["fmt"] = true
+
+			if _, isNil := args[0].(*ast.NilLiteral); isNil {
+				return argStrs[1], nil
+			}
 
 			fallbackSym, _ := ctx.analyzer.GetSymbol(args[1])
 			fallbackType := ""
@@ -392,6 +411,13 @@ func transpileBuiltinCall(module string, fn string, args []ast.Expression, ctx *
 			switch fallbackType {
 			case "String":
 				result = valStr
+				switch inputType {
+				case "Number", "Boolean", "Date", "String":
+				default:
+					ctx.usedModules["cast_text"] = true
+					enableValueFormatting(ctx)
+					result = fmt.Sprintf("caja_cast_text(%s, %s)", inputExpr, argStrs[1])
+				}
 			case "Number":
 				if inputType == "Number" {
 					result = inputExpr
@@ -411,7 +437,7 @@ func transpileBuiltinCall(module string, fn string, args []ast.Expression, ctx *
 					result = inputExpr
 				} else {
 					ctx.usedModules["time"] = true
-					result = fmt.Sprintf("func() time.Time { v, err := time.Parse(\"2006-01-02\", %s); if err != nil { return %s }; return v }()", valStr, argStrs[1])
+					result = fmt.Sprintf("func() time.Time { v, err := time.ParseInLocation(\"2006-01-02\", %s, cajaDateZone); if err != nil { return %s }; return v }()", valStr, argStrs[1])
 				}
 			default:
 				result = inputExpr
@@ -424,7 +450,12 @@ func transpileBuiltinCall(module string, fn string, args []ast.Expression, ctx *
 						outputGoType = t
 					}
 				}
-				return fmt.Sprintf("func() %s { p := %s; if p == nil { return %s }; v := *p; return %s }()", outputGoType, argStrs[0], argStrs[1], result), nil
+				value := "*p"
+				if ctx.mapSymbolToGoType(inputSym) == nullableUnderlyingGoType {
+					// Structs, arrays and maps are pointers already.
+					value = "p"
+				}
+				return fmt.Sprintf("func() %s { p := %s; if p == nil { return %s }; v := %s; return %s }()", outputGoType, argStrs[0], argStrs[1], value, result), nil
 			}
 			return result, nil
 		}
@@ -570,7 +601,7 @@ func caja_panic_location() string {
 	return ""
 }
 
-// cajaContainer lets caja_format_value/caja_memo_hash/caja_flush_export
+// cajaContainer lets caja_format_value/caja_plain/caja_flush_export
 // treat a copy-on-write array/map wrapper the same as the bare Go slice/map
 // it holds, by unwrapping to the raw data before their reflect.Slice/
 // reflect.Map handling runs, rather than needing their own reflect.Struct
@@ -582,6 +613,37 @@ type cajaContainer interface {
 	cajaRawData() any
 }
 `)
+
+	if ctx.usedModules["inspect"] {
+		buf.WriteString(inspectionRuntime)
+	}
+	if ctx.usedModules["equal"] {
+		buf.WriteString(equalityRuntime)
+	}
+
+	if ctx.usedModules["nullable"] {
+		buf.WriteString(`
+func cajaSome[T any](v T) *T { return &v }
+
+// cajaNest and cajaFlatten convert between a nullable value and a T? of
+// something generic whose T can be nil by itself. In Go the second is a pointer
+// to the first, except for nil.
+func cajaNest[T any](v T) *T {
+	if rv := reflect.ValueOf(&v).Elem(); rv.IsNil() {
+		return nil
+	}
+	return &v
+}
+
+func cajaFlatten[T any](v *T) T {
+	if v == nil {
+		var none T
+		return none
+	}
+	return *v
+}
+`)
+	}
 
 	if ctx.usedModules["async_panic_guard"] {
 		buf.WriteString(`
@@ -600,6 +662,15 @@ type cajaContainer interface {
 var cajaAsyncPanicMu sync.Mutex
 var cajaAsyncPanicSet bool
 var cajaAsyncPanicMsg string
+
+// caja_catch_async_panic must be deferred itself. A function around it in the
+// goroutine would have the line of the async or the stream, and
+// caja_panic_location would take that for where the panic began.
+func caja_catch_async_panic() {
+	if r := recover(); r != nil {
+		caja_report_async_panic(r)
+	}
+}
 
 func caja_report_async_panic(r any) {
 	cajaAsyncPanicMu.Lock()
@@ -641,6 +712,20 @@ type cajaSharable interface {
 
 func cajaShare[T cajaSharable](v T) T {
 	v.cajaSetShared()
+	return v
+}
+
+func cajaShareGeneric[T any](v T) T {
+	if s, ok := any(v).(cajaSharable); ok {
+		s.cajaSetShared()
+	}
+	return v
+}
+
+func cajaShareNullable[T any](v *T) *T {
+	if v != nil {
+		cajaShareGeneric(*v)
+	}
 	return v
 }
 `)
@@ -791,6 +876,11 @@ func caja_array_push[T any](arr *cajaArray[T], item T) *cajaArray[T] {
 	return &cajaArray[T]{Data: append(newData, item)}
 }
 func caja_array_push_owned[T any](arr *cajaArray[T], item T) *cajaArray[T] {
+	// Moving a variable gives up that variable only: another one may still
+	// hold the same array.
+	if arr.cajaShared {
+		return caja_array_push(arr, item)
+	}
 	arr.Data = append(arr.Data, item)
 	return arr
 }
@@ -804,6 +894,9 @@ func caja_array_pop[T any](arr *cajaArray[T]) *cajaArray[T] {
 func caja_array_pop_owned[T any](arr *cajaArray[T]) *cajaArray[T] {
 	if len(arr.Data) == 0 {
 		return arr
+	}
+	if arr.cajaShared {
+		return caja_array_pop(arr)
 	}
 	arr.Data = arr.Data[:len(arr.Data)-1]
 	return arr
@@ -2031,6 +2124,12 @@ func caja_http_distributed_rate_limit(maxRequests float64, windowSeconds float64
 		if ctx.usedModules["json"] {
 			buf.WriteString(`
 func caja_http_to_jsonable(v any) any {
+	if t, ok := v.(time.Time); ok {
+		if t.Location() == cajaDateZone {
+			return t.Format("2006-01-02")
+		}
+		return t.Format(time.RFC3339Nano)
+	}
 	if c, ok := v.(cajaContainer); ok {
 		v = c.cajaRawData()
 	}
@@ -2137,7 +2236,7 @@ func caja_http_parse_json(body string) *cajaMap[string, any] {
 		buf.WriteString(`
 func caja_date_today() time.Time {
 	now := time.Now()
-	return time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	return time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, cajaDateZone)
 }
 `)
 	}
@@ -2231,6 +2330,21 @@ func caja_print_result(v any) {
 }
 `)
 	}
+	if ctx.usedModules["cast_text"] {
+		buf.WriteString(`
+// caja_cast_text is cast.to with a String fallback, for a value whose type
+// isn't known until now, or that Go would write in its own way.
+func caja_cast_text(v any, fallback string) string {
+	if v == nil {
+		return fallback
+	}
+	if t, ok := v.(time.Time); ok && t.Location() == cajaDateZone {
+		return t.Format("2006-01-02")
+	}
+	return caja_format_value(v)
+}
+`)
+	}
 	if ctx.usedModules["format_value"] {
 		buf.WriteString(`
 // caja_format_value renders a compiled runtime value the same way the
@@ -2317,40 +2431,9 @@ func caja_log_error(msg string, args any) {
 `)
 	}
 
-	if ctx.usedModules["fnv"] {
-		buf.WriteString(`
-// caja_memo_hash builds a fixed-size cache key for a memoized function
-// parameter that isn't natively comparable (arrays, maps, structs), by
-// streaming a JSON encoding of its contents through a 64-bit FNV-1a hash
-// instead of materializing a full string. JSON encoding is used instead of
-// fmt formatting because fmt only dereferences a pointer value at the top
-// level (e.g. a lone *Node prints as &{...}) — a pointer nested inside a
-// slice or map (e.g. []*Node, which is how Caja compiles an array of struct
-// instances) prints as its raw address instead, which would silently hash
-// by identity rather than content. encoding/json dereferences pointers
-// recursively at any depth, so two equal-content struct slices always hash
-// the same regardless of which underlying pointers they hold.
-// Known limitation: a 64-bit hash is not guaranteed collision-free, so two
-// distinct values could in principle hash to the same key; the odds are
-// negligible for realistic workloads and this is accepted deliberately
-// rather than paying for a verify-on-hit check on every cache lookup.
-func caja_memo_hash(v any) uint64 {
-	if c, ok := v.(cajaContainer); ok {
-		v = c.cajaRawData()
+	if ctx.usedModules["memo_key"] {
+		buf.WriteString(memoKeyRuntime)
 	}
-	h := fnv.New64a()
-	json.NewEncoder(h).Encode(v)
-	return h.Sum64()
-}
-`)
-	}
-
-
-
-
-
-
-
 
 	if ctx.usedModules["doc_write"] {
 		buf.WriteString(`
@@ -2394,6 +2477,45 @@ func transpileBuiltinProperty(module string, prop string, ctx *transpileContext)
 		}
 	}
 
-	// Fallback to capitalizing first letter
-	return fmt.Sprintf("%s.%s", module, strings.Title(prop)), nil
+	return transpileBuiltinValue(module, prop, ctx)
+}
+
+// transpileBuiltinValue returns the name of a Go function that calls a
+// built-in, for a built-in that is used as a value.
+func transpileBuiltinValue(module, fn string, ctx *transpileContext) (string, error) {
+	functions, _, _ := symbol.GetStandardModule(module)
+	sym, ok := functions[fn].(*symbol.FunctionSymbol)
+	if !ok || module == "cast" {
+		// The analyzer doesn't know the type of these, and what cast.to does
+		// depends on the types of its arguments.
+		return "", fmt.Errorf("%s.%s can't be used as a value: call it inside a function instead", module, fn)
+	}
+	name := "caja_value_" + module + "_" + fn
+	if ctx.usedModules[name] {
+		return name, nil
+	}
+	ctx.usedModules[name] = true
+
+	args := make([]ast.Expression, len(sym.ParamTypes()))
+	params := make([]string, len(args))
+	for i, typ := range sym.ParamTypes() {
+		param := fmt.Sprintf("caja_arg%d", i+1)
+		args[i] = &ast.Identifier{Value: param}
+		params[i] = param + " " + ctx.mapSymbolToGoType(typ)
+	}
+	call, err := transpileBuiltinCall(module, fn, args, ctx)
+	if err != nil {
+		return "", err
+	}
+	result := ""
+	if !isNothingReturnType(sym.ReturnType()) {
+		result = ctx.mapSymbolToGoType(sym.ReturnType())
+		call = "return " + call
+	}
+	var typeParams string
+	if len(sym.TypeParameters) > 0 {
+		typeParams = "[" + typeParameters(sym, ctx) + "]"
+	}
+	fmt.Fprintf(ctx.packageLevelCode, "func %s%s(%s) %s {\n\t%s\n}\n", name, typeParams, strings.Join(params, ", "), result, call)
+	return name, nil
 }

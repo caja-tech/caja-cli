@@ -34,6 +34,37 @@ All notable changes to the Caja Language and CLI will be documented in this file
 - A recursive function that was not tail-recursive, or that passed itself as a value, failed to compile.
 - In an imported module, a parameter or local with the same name as a top-level binding could resolve to the top-level one.
 - A nested import was resolved against the entry script's folder instead of the importing module's.
+- Struct fields and map pairs were evaluated in a random order, which could also reject a valid use of `move`.
+- `array.push(move box.items, 1)` also changed `box`, and moving one of two variables that share an array changed the other.
+- Writing through `?.` crashed when the value was nil. It now does nothing.
+- Constraints were only checked in `let` and `const`. They now also work for arguments, results, assignments, fields and elements, and on `Number`, `String` and `Boolean`.
+- Changing a struct inside a copied generic struct also changed the original.
+- A `memo` function declared inside another function failed to compile.
+- `map.containsKey` and `map.delete` failed to compile with a struct as the key.
+- Two different files imported by the same relative path replaced each other. One file imported by two paths ran twice.
+- Writing an element of an `active` array or map didn't update what depends on it, and the type of the new value wasn't checked.
+- Names such as `go`, `range` or `strings` failed to compile, because they mean something in Go.
+- A program whose only use of `http` was `http.parseJSON` failed to compile.
+- `http.toJSON` and `http.json` wrote dates and instants as `{}`. `date.today()` was never equal to the same day written as a literal.
+- **`date.parse` stops with an error for invalid text** instead of returning January 1 of the year 1.
+- Built-ins used as values, such as `apply(string.toUpper, "a")`, failed to compile.
+- `cast.to` with a struct that can be nil failed to compile.
+- `cast.to(nil, "none")` returned `<nil>`, and arrays, maps and instants became text in Go's format.
+- `async` failed to compile when only functions used it, or with a function that returns nothing. So did a stream with a stage that returns nothing.
+- An error inside a task or a stream named the line of the `async` or the stream, not the line that failed.
+- A task could see changes made to its variables after the `async`. It now gets the values they had at that point.
+- **`==` compares arrays, maps and structs by content.** It used to compare where they are in memory, so `[1, 2] == [1, 2]` was false. Functions can be compared too, by identity.
+- A `memo` function ignored changes of the variables it captured, returned the wrong result for structs with functions in them, and didn't keep the results of its tail calls.
+- Generic functions can use the rest of the top level, take and return generic structs, be declared inside other functions, and get another name (`let size = array.len`). All of these failed to compile.
+- Generic functions can take functions as arguments, be used as values with their types (`same::<Number>`), and use the variables around them.
+- Arithmetic, comparisons, conditions and indexes accepted a value that can be nil, such as `p?.x + 1`, and then failed to compile. It is now a type error. Use a safe pipe, as in `p?.x ?> inc`.
+- `Box<Number>` was accepted as a `Box<String>` and then failed to compile. It is now a type error.
+- A `T?` in a generic struct or function failed to compile.
+- An empty array or map failed to compile in a struct field, inside another array, or as the argument of a generic function.
+- A safe pipe into a function that returns a number, a string, a boolean or nothing failed to compile.
+- An active variable failed to compile in an array or map literal, and when read through its module's name.
+- A script that ends in an `if` failed to compile, and a struct returned by a function was rejected as a key in a map literal.
+- The compiler crashed on a built-in used as a value inside a function.
 
 ## [v0.1.0-alpha.5] - 2026-08-29
 

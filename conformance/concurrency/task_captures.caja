@@ -1,9 +1,13 @@
 import "log"
+import "time"
 let plus = fn(a: Number, b: Number) -> Number { return a + b }
 let apply = fn(f: fn() -> Number, n: Number) -> Number { return f() + n }
 let outer = fn(n: Number) -> [Number] {
 	let count = n
-	let read = fn() -> Number { return count }
+	let read = fn() -> Number {
+		time.sleep(time.milliseconds(50))
+		return count
+	}
 	let argument = async plus(count, 1)
 	let closure = async read()
 	let stream = async [1, 2] |>> plus(count)

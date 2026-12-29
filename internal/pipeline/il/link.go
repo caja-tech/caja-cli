@@ -7,7 +7,6 @@ import (
 	"caja-cli/internal/pipeline/analyzer/symbol"
 	"caja-cli/internal/pipeline/ast"
 	"caja-cli/internal/pipeline/environment"
-	"caja-cli/internal/pipeline/modules"
 )
 
 // unit is one source file of the program.
@@ -39,7 +38,6 @@ func (g *generator) load(program *ast.Program, a *analyzer.Analyzer) []*unit {
 		entryFile = filepath.Base(env.FileName)
 	}
 	var files []*unit
-	byPath := map[string]*unit{}
 
 	var add func(program *ast.Program, a *analyzer.Analyzer, file string) *unit
 	add = func(program *ast.Program, a *analyzer.Analyzer, file string) *unit {
@@ -61,22 +59,11 @@ func (g *generator) load(program *ast.Program, a *analyzer.Analyzer) []*unit {
 			if _, _, builtin := symbol.GetStandardModule(s.Path); builtin {
 				continue
 			}
-			path := env.ModuleFilePaths[s.Path]
-			// The analyzer knows files by how they are imported, relative to
-			// the importing one, and keeps only the last for each.
-			if own, err := modules.Resolve(a.GlobalEnv().BaseDir, s.Path); err != nil || !sameFile(own, path) {
-				panic(&SourceError{
-					Message: "two different files are imported as '" + s.Path + "'; rename one of them",
-					File:    file, Line: s.Token.Line,
-				})
+			id := a.ImportedModuleID(s)
+			if _, ok := g.units[id]; !ok {
+				moduleAnalyzer := env.ModuleAnalyzers[id].(*analyzer.Analyzer)
+				g.units[id] = add(env.ModuleASTs[id], moduleAnalyzer, relative(env.BaseDir, env.ModuleFilePaths[id]))
 			}
-			imported, ok := byPath[absolute(path)]
-			if !ok {
-				moduleAnalyzer := env.ModuleAnalyzers[s.Path].(*analyzer.Analyzer)
-				imported = add(env.ModuleASTs[s.Path], moduleAnalyzer, relative(env.BaseDir, path))
-				byPath[absolute(path)] = imported
-			}
-			g.units[s.Path] = imported
 		}
 		files = append(files, u)
 		return u
@@ -91,8 +78,6 @@ func absolute(path string) string {
 	}
 	return path
 }
-
-func sameFile(a, b string) bool { return absolute(a) == absolute(b) }
 
 // relative names a file as seen from a folder.
 func relative(folder, path string) string {
@@ -112,7 +97,8 @@ func (g *generator) importAll(program *ast.Program) {
 		if !ok {
 			continue
 		}
-		imported, ok := g.units[s.Path]
+		id := g.analyzer.ImportedModuleID(s)
+		imported, ok := g.units[id]
 		if !ok {
 			continue
 		}
@@ -127,7 +113,7 @@ func (g *generator) importAll(program *ast.Program) {
 		if s.IsWildcard {
 			for name, entry := range g.analyzer.GlobalScope() {
 				found, ok := imported.scope[name]
-				if ok && len(entry.WildcardModules) > 0 && entry.FilePath == s.Path {
+				if ok && len(entry.WildcardModules) > 0 && entry.FilePath == id {
 					g.bind(name, found)
 				}
 			}

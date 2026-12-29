@@ -17,7 +17,12 @@ type EnvConfig struct {
 type EnvRegistry struct {
 	ModuleASTs      map[string]*ast.Program // ASTs parsed during semantic analysis
 	ModuleAnalyzers map[string]interface{}
-	ModuleFilePaths map[string]string // resolved on-disk path per import specifier, for source-location reporting
+	ModuleFilePaths map[string]string // resolved on-disk path per module, for source-location reporting
+	// ModuleIDs names each module file: it maps the file's real path to the
+	// key the three maps above use for it. A key is an import specifier, but
+	// specifiers don't identify files: "./helper" means a different file in
+	// each folder.
+	ModuleIDs map[string]string
 }
 
 // Environment carries a script or module's base directory, file identity,
@@ -41,6 +46,7 @@ func NewEnvironment(baseDir string, fileName string, isModule bool) *Environment
 			ModuleASTs:      make(map[string]*ast.Program),
 			ModuleAnalyzers: make(map[string]interface{}),
 			ModuleFilePaths: make(map[string]string),
+			ModuleIDs:       make(map[string]string),
 		},
 	}
 }
