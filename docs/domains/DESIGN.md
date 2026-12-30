@@ -1,0 +1,288 @@
+# Domains: a Caja program as an oracle
+
+A Caja program holds business rules. This design lets people and agents ask a program about them: what is a valid balance sheet, is this one valid, and can you give me an example?
+
+**Status:** a design, nothing here is implemented. It says what we want and why. It isn't an implementation plan.
+
+## The goal
+
+Every Caja executable can answer questions about its own rules, from the command line, over MCP and over HTTP. An agent doesn't need the source code, which may run in a container that the agent can't look into.
+
+There are four questions:
+
+| Question | Example |
+|---|---|
+| **Describe** | Which concepts, rules and actions are there, and what do they mean? |
+| **Verify** | Is this balance sheet valid? If not, which rules does it break? |
+| **Run** | What is the net worth for this balance sheet? |
+| **Generate** | Give me a valid balance sheet, or an invalid one |
+
+Two limits are part of the design:
+
+- **An oracle only answers what its program contains.** When there's no rule for something, it says so. It doesn't guess.
+- **It's only as right as its rules.** Readable rules and samples help people to notice a wrong one.
+
+## An example
+
+```
+import { description, domain, subdomain, concepts, concept, rules, rule, actions, action, generators, generator } from "domain"
+
+@description("What a company owns and owes on one day")
+type BalanceSheet struct {
+	@description("Everything the company owns, in euros")
+	assets Number
+	liabilities Number
+	netWorth Number
+}
+
+type Invoice struct { total Number }
+
+type Payment struct { amount Number }
+
+@description("Assets must equal liabilities plus net worth")
+const balances = fn(sheet: BalanceSheet) -> Boolean {
+	return sheet.assets == sheet.liabilities + sheet.netWorth
+}
+
+@description("A payment must be for the whole invoice")
+const paymentMatches = fn(payment: Payment, invoice: Invoice) -> Boolean {
+	return payment.amount == invoice.total
+}
+
+const netWorthOf = fn(sheet: BalanceSheet) -> Number {
+	return sheet.assets - sheet.liabilities
+}
+
+# Every third sheet is wrong on purpose, so there are invalid samples too.
+const bsGenerator = fn(seed: Number) -> BalanceSheet {
+	let assets = 1000 + (seed * 7919) % 5000
+	let liabilities = (seed * 3571) % assets
+	let mistake = if (seed % 3 == 0) { 1 } else { 0 }
+	return BalanceSheet { assets: assets, liabilities: liabilities, netWorth: assets - liabilities + mistake }
+}
+
+@description("Everything about the company's money")
+const finance = domain("Finance")
+
+@description("Balance sheets, invoices and payments")
+const accounting = subdomain("Accounting", finance) {
+	concepts {
+		concept(::BalanceSheet)
+		concept(::Invoice)
+		concept(::Payment)
+	}
+	rules {
+		rule(::balances)
+		rule(::paymentMatches)
+	}
+	actions { action(::netWorthOf) }
+	generators { generator(::bsGenerator) }
+}
+```
+
+## Domains
+
+A domain only says what belongs together. Its parts stay ordinary types and functions, which can be tested, imported and used without it.
+
+| Section | Holds | Answers |
+|---|---|---|
+| `concepts` | Types | Describe |
+| `rules` | Functions that return a `Boolean` | Verify |
+| `actions` | Functions that calculate something | Run |
+| `generators` | Functions that make a concept from a seed | Generate |
+
+- **Rules run only when someone verifies.** Invalid data can exist, so it can be explained and generated.
+- **A domain is a library written in Caja.** `domain`, `rules`, `rule` and the others are ordinary functions, and the language knows nothing about domains. So `domain` isn't a keyword.
+- **Domains are exposed automatically.** The program offers every constant that holds a domain, because domains have no other use.
+- **The designer writes the generators.** Caja doesn't invent samples. A concept without a generator gets the answer that there is none.
+- **The rules decide whether a sample is valid,** not its generator. The same seed always gives the same sample.
+
+## What the language needs
+
+These four features are general. Any library can use them.
+
+### 1. Shapes: `::`
+
+`::` before the name of a type or function gives its shape: what the compiler knows about it, as a value.
+
+```
+::BalanceSheet     # Shape<BalanceSheet>
+::balances         # FunctionShape<Boolean>
+```
+
+The types are in a new built-in module, `reflection`. `::` works without importing it.
+
+```
+type Field struct {
+	name String
+	kind String
+}
+
+type Shape<T> struct {
+	name String
+	fields [Field]
+	read fn(String) -> T?       # from JSON
+}
+
+type FunctionShape<R> struct {
+	name String
+	parameters [Field]
+	call fn(String) -> R?       # with the arguments as a JSON object
+}
+```
+
+**Why it's needed.** A generic function can't find out what `T` is called or which fields it has, so a library can't read a `BalanceSheet` from JSON by itself. A function also doesn't know its own name, and an oracle has to say which rule was broken.
+
+**Why functions have shapes.** A rule can then take any number of concepts, and rules about different concepts fit in one list.
+
+**Limits:**
+
+- Only for declared names, such as `::balances` or `::shop.Product`. Not for functions without a name, parameters, or variables that hold a function.
+- Not for a type parameter: `::T` is an error. A generic function takes the shape as a parameter.
+- `::<` stays the turbofish, which gives type arguments: `box::<Number>(1)`. The next character tells the two apart.
+- A line in a block may start with `::`. Today the parser joins such a line to the one above it.
+
+### 2. Annotations: `@`
+
+An annotation is metadata about something in the code. **It never changes how code runs.** Something happens only when other code reads it.
+
+`@name(...)` calls an ordinary function and attaches its result, so anyone can create annotations. `description` isn't built into the language either:
+
+```
+type Description struct { text String }
+
+const description = fn(text: String) -> Description {
+	return Description { text: text }
+}
+```
+
+Code reads an annotation by its type, and gets `nil` if there is none:
+
+```
+let found = reflection.annotation::<Description>(::balances)
+```
+
+- **Where:** above types, fields, functions and top-level constants.
+- **Arguments** are fixed values, such as text, numbers and enum values, so an editor can show them without running the program.
+- **The function must be pure.**
+- **No repeats:** at most one annotation of each type per item.
+- Unknown names and wrong arguments are compile errors, as in any call.
+
+Descriptions are annotations and not comments, because comments are written for developers and may contain internal notes. An annotation is a deliberate choice of what others see.
+
+### 3. Default values for parameters
+
+```
+let greet = fn(name: String, greeting: String = "Hello") -> String { ... }
+
+greet("Ana")
+```
+
+A default is worked out where the function is called. The domain library uses one so that `domain("Finance")` needs no sections.
+
+### 4. Blocks without parentheses
+
+`rules { ... }` means `rules() { ... }`. Today it's read as a struct literal. Type names must start with a capital letter, so a lowercase name before `{` can only be a function.
+
+## The domain library
+
+A sketch of the main part. The other sections follow the same pattern.
+
+```
+type Rule struct {
+	name String
+	parameters [reflection.Field]
+	holds fn(String) -> Boolean?
+}
+
+let rule = fn(check: reflection.FunctionShape<Boolean>) -> Rule {
+	return Rule { name: check.name, parameters: check.parameters, holds: check.call }
+}
+
+union Section = Concepts | Rules | Actions | Generators
+
+let rules = fn(items: [Rule]) -> Section { return Rules { items: items } }
+```
+
+`FunctionShape<Boolean>` accepts every function that returns a `Boolean`, so a rule that returns something else is a compile error.
+
+## Asking a program
+
+| Command | What it does |
+|---|---|
+| `./accounting describe` | Lists the domains with their concepts, rules, actions and descriptions |
+| `./accounting verify BalanceSheet '{...}'` | Checks data against the rules |
+| `./accounting run netWorthOf '{...}'` | Runs an action and returns its result |
+| `./accounting generate BalanceSheet --invalid` | Creates sample data |
+| `./accounting mcp` | Offers these four over MCP |
+| `./accounting serve` | Offers these four over HTTP |
+
+The first four exist once, and MCP and HTTP only pass questions on to them. So all three give the same answers. `./accounting` alone runs the program as it does today.
+
+### Programs that do more than answer
+
+Finding the domains means running the program's top-level code. If that code also logged something or started a server, a question would do so too, and printed text would break MCP over standard output.
+
+So these commands **refuse a program that can log, start a server or use the network**, with a message that names the line. `caja check` already finds these lines. It looks at everything the program can reach, so a rule or action that logs is refused too, not only top-level code. `./accounting` alone still runs any program.
+
+### MCP tools
+
+- `describe`, `verify` and `generate` are one tool each.
+- Every action is a tool of its own, such as `netWorthOf`, so agents see its description and parameters directly.
+
+### Verify
+
+```
+$ ./accounting verify BalanceSheet '{"assets": 5, "liabilities": 1, "netWorth": 1}'
+
+Not valid. It breaks 1 rule:
+  balances: Assets must equal liabilities plus net worth
+```
+
+This checks data, not the program. `caja check` is for the program.
+
+- **A concept's name** runs every rule that takes only that concept.
+- **A rule's name** runs that rule, which is how to check one that takes several concepts:
+  `./accounting verify paymentMatches '{"payment": {...}, "invoice": {...}}'`
+- **Rules that didn't run are reported.** Verifying an invoice says that `paymentMatches` wasn't checked. Otherwise "valid" would claim more than we know.
+- **Invalid data gives an error code,** so that a script can stop there.
+
+### Reading JSON
+
+Reading is strict, because an oracle shouldn't guess what someone meant. A missing field, an unknown field or a wrong type is refused, with a message that names the field. Data that can't be read is neither valid nor invalid: it isn't a balance sheet.
+
+## Decisions, and what we didn't choose
+
+| Decision | Instead of | Why |
+|---|---|---|
+| A library | `domain ... at ...` as syntax | General features help every library |
+| `::name` | `shapeof`, `@name` | Short, and it leaves `@` for annotations |
+| One operator for types and functions | `shapeof` and `nameof` | The name is part of the shape |
+| Automatic exposure | `domain.expose(accounting)` | Domains have no other use |
+| `@description` | Comments, or a line in the block | Deliberate, and the same everywhere |
+| Annotations are functions | A fixed list of annotations | Users can create their own |
+| Refusing programs with effects | Running them anyway | A question must only answer |
+| One MCP tool for each action | A single `run` tool | Agents see its description and parameters |
+| Written generators | Samples made by Caja | The designer knows what is realistic |
+
+## What we tried
+
+A version of the library runs on today's Caja, with names and shapes written by hand. It found the broken rules, refused an invoice as a balance sheet, ran an action, and found valid and invalid samples by trying one seed after another. `::`, annotations, default values and blocks without parentheses don't exist yet, so nothing that depends on them is tested.
+
+## Still open
+
+These came up while writing this down, or were mentioned but never decided.
+
+1. **Which domains count.** Only those of the main file, or also those of the modules it imports? `private` could hide one.
+2. **`call` and `read` give `nil`** when the JSON doesn't fit, but a strict message needs the reason. They need a result that carries it.
+3. **More about shapes.** A generator's shape needs the name of its result type, to know which concept it makes. Annotations of a field need a way to be read. Enums, unions and nested structs need a description too.
+4. **Constrained types.** Data that breaks a `define ... constraints` can't exist, so it should fail while reading, not as a broken rule.
+5. **Protection.** `serve` can be reached by others. Who may ask, and what stops an action that never ends?
+6. **Before building.** Should `caja` have the same commands for a `.caja` file?
+7. **Dates and random values.** An action that uses today's date gives another answer tomorrow. Is that allowed, or refused like logging?
+
+## Later
+
+- **Annotations that Caja itself reads,** such as another name in JSON or a field hidden from logs. They'd have to come from a built-in module.
+- **Searching for a counterexample,** such as a valid trip with a negative price. Finding one shows a mistake in the rules. Finding none proves nothing.
+- **An MCP server in `caja` itself,** which helps agents to write programs. The one in this design is for using them.
