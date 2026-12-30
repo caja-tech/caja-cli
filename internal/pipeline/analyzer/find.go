@@ -94,10 +94,20 @@ func (a *Analyzer) findTypeSymbolInTypes(typeName string) (symbol.Symbol, bool) 
 		return symbol.AnySymbol(), false
 	}
 
+	// In fn() -> T? and map[K]T?, the ? belongs to T. The whole is nullable in
+	// (fn() -> T)? and (map[K]T)?.
 	isNullable := false
-	if strings.HasSuffix(typeName, "?") {
+	if strings.HasSuffix(typeName, "?") && !strings.HasPrefix(typeName, "fn(") && !strings.HasPrefix(typeName, "map[") {
 		isNullable = true
 		typeName = typeName[:len(typeName)-1]
+	}
+
+	if strings.HasPrefix(typeName, "(") && strings.HasSuffix(typeName, ")") {
+		resultSymbol, ok := a.findTypeSymbolInTypes(typeName[1 : len(typeName)-1])
+		if isNullable {
+			resultSymbol = orNil(resultSymbol)
+		}
+		return resultSymbol, ok
 	}
 
 	resultSymbol, ok := a.findTypeSymbolInTypesRaw(typeName)

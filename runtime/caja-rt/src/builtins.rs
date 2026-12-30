@@ -138,6 +138,7 @@ pub fn native(name: &str) -> Option<NativeFunction> {
         "date.year" => native!(|Value::Date(date)| number(date.parts().0)),
         "http.parseJSON" => native!(|Text(body)| json::parse(body)),
         "http.toJSON" => native!(|value| json::write(value).map(text)),
+        "http.tryParseJSON" => native!(|Text(body)| Ok(json::parse(body).unwrap_or(Value::Nil))),
         "map.containsKey" => {
             native!(|Map(map), key| { Ok(Boolean(map.entries.contains_key(&map_key(key)?))) })
         }

@@ -697,7 +697,8 @@ func (g *generator) store(destination, source string) {
 	}
 	from, isFunction := NotNil(given).(Callable)
 	if to, ok := NotNil(wanted).(Callable); ok && isFunction {
-		if len(from.Parameters()) == len(to.Parameters()) {
+		// If they fit, only a nil has to be ruled out.
+		if len(from.Parameters()) == len(to.Parameters()) && !g.assignable(from, to) {
 			g.adapt(destination, source, from, to)
 			return
 		}
@@ -1238,6 +1239,11 @@ func (g *generator) path(target ast.Expression, ifNil Label, purpose access) pla
 // root starts a path at a value that isn't a part of another.
 func (g *generator) root(n ast.Expression, writing bool) place {
 	name, ok := n.(*ast.Identifier)
+	if _, done := g.replaced[n]; !done && !writing && g.analyzer.IsCheckedForNil(n) {
+		// A path can start at a value whose type allows nil.
+		register := g.variable(name.Value, g.temporary)
+		return place{root: register, typ: g.typeIn(register)}
+	}
 	if _, done := g.replaced[n]; done || !ok || !writing {
 		register := g.value(n)
 		return place{root: register, typ: g.typeIn(register)}
@@ -1575,7 +1581,11 @@ func (g *generator) produce(expression ast.Expression, destination string) strin
 		if module, name, ok := g.builtinName(n); ok {
 			return g.builtinValue(module, name, target)
 		}
-		return g.variable(n.Value, target)
+		register := g.variable(n.Value, target)
+		if g.analyzer.IsCheckedForNil(n) {
+			return g.ensure(register, g.typeOf(n))
+		}
+		return register
 	case *ast.GenericIdentifier:
 		return g.variable(n.Identifier.Value, target)
 	case *ast.PrefixExpression:

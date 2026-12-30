@@ -36,7 +36,9 @@ func TestQuotesAPI(t *testing.T) {
 		`{"state":"NY","lines":[{"sku":"MUG","quantity":10}]}`: `200 {"couponDiscount":0,"lines":[{"discount":6.25,"product":{"name":"Mug","price":12.5,"sku":"MUG","taxFree":false},"quantity":10,"total":118.75}],"shipping":0,"subtotal":118.75,"tax":10.54,"tierDiscount":0,"total":129.29}`,
 		`{"state":"NY","lines":[{"sku":"CUP"},{"sku":"MUG"}]}`: `422 {"errors":["no product 'CUP'","quantity of MUG must be more than 0"]}`,
 		`{"state":"TX","lines":[{"sku":"MUG","quantity":10}]}`: `422 {"errors":["no tax rate for 'TX'"]}`,
-		`{}`: `422 {"errors":["no tax rate for ''"]}`,
+		`{"state":`: `400 {"error":"the body must be a JSON object"}`,
+		`[]`:        `400 {"error":"the body must be a JSON object"}`,
+		`{}`:        `422 {"errors":["no tax rate for ''"]}`,
 	} {
 		request, err := http.NewRequest("POST", "http://"+s.address+"/quotes", strings.NewReader(body))
 		if err != nil {
@@ -76,6 +78,21 @@ func TestRefusedPrograms(t *testing.T) {
 		"variants without a union":      {"let x = [A{n: 1}, B{s: \"\"}]", "type error: array elements must have the same type, expected A, got B"},
 		"something else than a variant": {"let x: [E] = [A{n: 1}, 5]", "type error: array elements must have the same type, expected A, got Number"},
 		"a date with a number":          {"let x = '2026-01-01' < 5", "type error: operator '<' requires two Numbers, got Date and Number"},
+		"nil that isn't checked":        {"let f = fn(a: A?) -> Number { return a.n }", "property access on nullable type requires safe navigation operator '?.' (property: n). Suggestion: check it first, as in 'if (a != nil)'"},
+		"the wrong branch":              {"let f = fn(a: A?) -> Number {\n\tif (a == nil) { return a.n }\n\treturn 1\n}", "[Line 6, Column 26] semantic error: property access on nullable type"},
+		"after a check that goes on":    {"let f = fn(a: A?) -> Number {\n\tif (a != nil) { let b = a.n }\n\treturn a.n\n}", "[Line 7, Column 10] semantic error: property access on nullable type"},
+		"a check that proves nothing":   {"let f = fn(a: A?, b: Boolean) -> Number {\n\tif (a != nil or b) { return a.n }\n\treturn 1\n}", "property access on nullable type"},
+		"nil after the check":           {"let f = fn(a: A?) -> Number {\n\tlet b = a\n\tif (b == nil) { return 0 }\n\tb = nil\n\treturn b.n\n}", "[Line 9, Column 10] semantic error: property access on nullable type"},
+		"nil in one branch":             {"let f = fn(a: A?, c: Boolean) -> Number {\n\tlet b = a\n\tif (b == nil) { return 0 }\n\tif (c) { b = a }\n\treturn b.n\n}", "[Line 9, Column 10] semantic error: property access on nullable type"},
+		"nil from the condition":        {"let f = fn(a: A?) -> Number {\n\tlet b = a\n\tif (b != nil and (if (yes2) {\n\t\tb = nil\n\t\ttrue\n\t} else { false })) { return b.n }\n\treturn 1\n}\nconst yes2 = true", "property access on nullable type"},
+		"an active variable runs later": {"let a: A? = nil\nif (a != nil) {\n\tlet active one = 1\n\tlet active two = (react one) + a.n\n}", "[Line 8, Column 34] semantic error: property access on nullable type"},
+		"a checked field":               {"type H struct { a A? }\nlet f = fn(h: H) -> Number {\n\tif (h.a != nil) { return h.a.n }\n\treturn 1\n}", "Suggestion: copy it into a variable and check that first"},
+		"nil for a Number":              {"let f = fn(n: Number?) -> Number { return n }", "type error: function declared to return Number, but body returns Number?"},
+		"adding nil":                    {"let f = fn(n: Number?) -> Number { return n + 1 }", "type error: operator '+' requires a value that can't be nil, got Number?"},
+		"an index of nil":               {"let f = fn(n: [Number]?) -> Number { return n[0] }", "type error: an index requires a value that can't be nil, got [Number]?"},
+		"an index after ?.":             {"type H struct { l [Number] }\nlet f = fn(h: H?) -> Number { return h?.l[0] }", "but body returns Number?"},
+		"calling nil":                   {"let f = fn(g: (fn() -> Number)?) -> Number { return g() }", "type error: a call requires a value that can't be nil, got (fn() -> Number)?"},
+		"nil as a key":                  {"let m: map[String?]Number = {}", "syntax error: the key of a map cannot be nil"},
 		"changing a parameter":          {"let f = fn(a: A) -> A {\n\ta.n = 5\n\treturn a\n}", "[Line 6, Column 6] semantic error: cannot change the parameter 'a'. Suggestion: return a new value, or change a copy: let copy = a"},
 		"a variable of the module":      {"let f = fn() -> Boolean { return yes }", "semantic error: pure functions cannot capture global/module variable 'yes'. Suggestion: declare it with 'const', or pass it as a parameter"},
 	} {

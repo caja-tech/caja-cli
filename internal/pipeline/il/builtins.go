@@ -102,6 +102,9 @@ func (p *signatureParser) typ() Type {
 	if p.eat("[") {
 		typ = Array{p.typ()}
 		p.expect("]")
+	} else if p.eat("(") {
+		typ = p.typ()
+		p.expect(")")
 	} else if p.eat("map[") {
 		key := p.typ()
 		p.expect("]")

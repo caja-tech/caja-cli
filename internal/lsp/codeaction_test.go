@@ -74,7 +74,7 @@ func TestClassifyDiagnostic(t *testing.T) {
 	cases := []struct{ message, want string }{
 		{"type error: cannot assign String to Number", codeTypeError},
 		{"semantic error: use of moved variable 'x'", codeSemanticError},
-		{"syntax error: primitive type 'Number' cannot be nullable", codeSyntaxError},
+		{"syntax error: the key of a map cannot be nil", codeSyntaxError},
 		{"type name 'money' must start with a capital letter", codeUnclassified},
 	}
 

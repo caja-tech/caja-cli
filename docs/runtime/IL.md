@@ -404,7 +404,7 @@ The last row compiles to `is` and `check`, and the others to `cast.to`.
 | Duration | Its nanoseconds, a number |
 | Function | Traps |
 
-`http.parseJSON` reads an object, since its result is a `map[String]Any`, and traps on anything else or on invalid JSON. When a key is repeated, the last one counts.
+`http.parseJSON` reads an object, since its result is a `map[String]Any`, and traps on anything else or on invalid JSON. When a key is repeated, the last one counts. `http.tryParseJSON` gives `nil` where the other traps.
 
 ### Date patterns
 

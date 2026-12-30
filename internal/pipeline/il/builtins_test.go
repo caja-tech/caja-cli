@@ -105,6 +105,8 @@ func describe(t *testing.T, s symbol.Symbol) string {
 		return s.Name
 	case *symbol.ArraySymbol:
 		return "[" + describe(t, s.ElementSymbol()) + "]"
+	case *symbol.NullableSymbol:
+		return "(" + describe(t, s.Underlying) + ")?"
 	case *symbol.MapSymbol:
 		return "map[" + describe(t, s.Key) + "]" + describe(t, s.Value)
 	case *symbol.StructDefSymbol:

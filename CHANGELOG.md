@@ -24,6 +24,9 @@ All notable changes to the Caja Language and CLI will be documented in this file
 - **Record and replay**: `caja run --record <file>` keeps the time, random numbers and network answers that a script got. `--replay <file>` runs it again with those, without touching anything outside, and shows what is different. It also works with `caja start` and `caja listen`.
 - **Servers use every core**: `http.listen` answers requests on several threads, as many as the machine has cores or as `CAJA_THREADS` says. Limiters still count exactly.
 - **Tasks use every core**: `async` and `|>>` compute on several threads when what they run is pure and takes long enough. The output is the same with any number of threads.
+- **Checks for nil count**: after `if (coupon == nil) { return 0 }`, `coupon.percent` works, and so it does inside `if (coupon != nil) { ... }` and in `coupon != nil and coupon.percent > 0`. This is for variables and parameters. Copy a field into a variable first.
+- **`Number?`, `String?`, `Boolean?` and `Date?`** can be written, also as in `[Date?]` and `Box::<Number?>`.
+- **`http.tryParseJSON`** gives `nil` for text that isn't a JSON object, so that a server can answer with status 400. `http.parseJSON` still stops with an error.
 - **`if` as a value**: `let shipping = if (total >= 100) { 0 } else { 7.9 }`. The value is the last expression of the branch that runs. Both branches must have the same type, unless the place asks for a union.
 - **`else if`**.
 - **Dates can be compared** with `<`, `<=`, `>` and `>=`.
@@ -42,6 +45,8 @@ All notable changes to the Caja Language and CLI will be documented in this file
   - Mistakes that gave a wrong value now stop the program with an error: a missing map key, division by zero, a number that isn't whole where one is needed. `cast.to(data["age"], 0)` still gives the fallback for a missing key.
   - `time.format` and `time.parse` use patterns such as `YYYY-MM-DD`.
   - `date.today()` and all instants are in UTC.
+- **Breaking: `?` belongs to the type right before it.** `fn(Number) -> Person?` is a function that may return `nil`, and `map[String]Person?` a map whose values may be `nil`. Before, both meant that the function or the map itself may be `nil`, which is now `(fn(Number) -> Person)?` and `(map[String]Person)?`.
+- **Breaking: an array, map or function that may be `nil` has to be checked** before `list[0]` or `call()`. `order?.tags[0]` still works, and its type now says that it may be `nil`.
 - **Breaking: every `return` is checked.** Only the last one of a function was, so an early `return nil` or a value of another type passed the compiler and failed later. A variable whose type can't be `nil` can't start as `nil` either.
 - **Going through a list takes linear time.** `array.tail`, `array.pop` and `array.slice` no longer copy a long list, so `@caja/query` goes through 80,000 items in 0.2 seconds instead of 107.
 - Errors in a module name its file, and no longer cause others in the file that imports it. `key not found` says which key, and `index out of range` which index.

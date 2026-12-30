@@ -35,6 +35,9 @@ type Analyzer struct {
 	functionDepth       int
 	captures            []capture           // see purity.go
 	changes             map[variable]change // the first one of each variable
+	present             present             // see narrowing.go
+	checkedForNil       map[*ast.Identifier]bool
+	assignments         int // how many there were so far
 	globalEnv           *environment.Environment
 	cache               map[string]*Analyzer
 	loading             map[string]bool
@@ -106,6 +109,8 @@ func New(globalEnv *environment.Environment) *Analyzer {
 		loading:                make(map[string]bool),
 		importedModuleIDs:      make(map[*ast.ImportStatement]string),
 		changes:                make(map[variable]change),
+		present:                present{},
+		checkedForNil:          make(map[*ast.Identifier]bool),
 		privates:               make(map[string]bool),
 		unwrappedPipeArgs:      make(map[ast.Node]symbol.Symbol),
 		expectedTypeStack:      make([]symbol.Symbol, 0),
@@ -632,7 +637,7 @@ func (a *Analyzer) analyzeArrayLiteral(n *ast.ArrayLiteral) symbol.Symbol {
 	for i, el := range n.Elements {
 		elements[i] = a.analyzeExpecting(el, expected)
 	}
-	if holdsVariants(expected, elements) {
+	if isMixed(expected, elements) {
 		return symbol.NewArraySymbol(expected)
 	}
 	firstElSymbol := elements[0]
@@ -657,6 +662,22 @@ func holdsVariants(expected symbol.Symbol, items []symbol.Symbol) bool {
 	}
 	_, isUnion := inner.(*symbol.UnionSymbol)
 	return isUnion && !slices.ContainsFunc(items, func(item symbol.Symbol) bool {
+		return item.Type() == environment.ANY_OBJ || !expected.Equals(item)
+	})
+}
+
+// isMixed reports whether expected, the type that the place of a literal asks
+// for its items, allows items that have no other type together: variants of a
+// union, or some that can be nil.
+func isMixed(expected symbol.Symbol, items []symbol.Symbol) bool {
+	nullable, ok := expected.(*symbol.NullableSymbol)
+	if !ok {
+		return holdsVariants(expected, items)
+	}
+	if _, isOpen := nullable.Underlying.(*symbol.GenericSymbol); isOpen {
+		return false
+	}
+	return !slices.ContainsFunc(items, func(item symbol.Symbol) bool {
 		return item.Type() == environment.ANY_OBJ || !expected.Equals(item)
 	})
 }
@@ -696,7 +717,7 @@ func (a *Analyzer) analyzeMapLiteral(n *ast.MapLiteral) symbol.Symbol {
 	for _, keyNode := range n.Keys() {
 		values = append(values, a.analyzeExpecting(n.Pairs[keyNode], expected))
 	}
-	if holdsVariants(expected, values) {
+	if isMixed(expected, values) {
 		for i := range values {
 			values[i] = expected
 		}
@@ -809,7 +830,9 @@ func (a *Analyzer) analyzeFunctionLiteral(n *ast.FunctionLiteral) symbol.Symbol 
 	}
 
 	a.returns = append(a.returns, functionReturns{expected: expectedReturnSymbol})
+	outside := maps.Clone(a.present)
 	actualReturnSymbol := a.analyze(n.Body)
+	a.present = outside
 	returned := a.returns[len(a.returns)-1].found
 	a.returns = a.returns[:len(a.returns)-1]
 
@@ -1130,7 +1153,14 @@ func (a *Analyzer) analyzeLetStatement(n *ast.LetStatement) symbol.Symbol {
 		if fnLit, ok := n.Value.(*ast.FunctionLiteral); ok && fnLit.IsMemo {
 			a.memoBindingAllowed = true
 		}
+		outside, assignments := a.present, a.assignments
+		if n.IsActive {
+			a.present = outside.onlyConstants()
+		}
 		rhsType := a.analyzeTopLevelValue(n.Value)
+		if n.IsActive && a.assignments == assignments {
+			a.present = outside
+		}
 		a.memoBindingAllowed = false
 		if hasExplicitType {
 			a.popExpectedType()
@@ -1674,6 +1704,7 @@ func (a *Analyzer) analyzeAssignStatement(n *ast.AssignStatement) symbol.Symbol 
 		a.nodeDefinitions[n.Name] = entry.DefinitionToken
 		a.enforcePurity(n.Name, n.Token)
 		a.noteChange(n.Name, n.Token, "assigned again")
+		a.noteAssigned(n.Name.Value, entry.Sym, sym)
 		expectedType := entry.Sym
 		if !expectedType.Equals(sym) && expectedType.Type() != environment.ANY_OBJ && sym.Type() != environment.ANY_OBJ {
 			a.reportError(n.Token, fmt.Sprintf("type error: cannot assign %s to variable '%s' of type %s", sym.String(), n.Name.Value, expectedType.String()))
@@ -2048,7 +2079,7 @@ func (a *Analyzer) analyzeIdentifier(n *ast.Identifier) symbol.Symbol {
 			}
 			a.nodeImportedFiles[n] = entry.FilePath
 		}
-		return entry.Sym
+		return a.known(n, entry)
 	}
 
 	a.reportError(n.Token, fmt.Sprintf("semantic error: undeclared variable '%s'. Use 'let' to declare it.", n.Value))
@@ -2139,7 +2170,7 @@ func (a *Analyzer) analyzePrefixExpression(n *ast.PrefixExpression) symbol.Symbo
 func (a *Analyzer) reportNullable(token lexer.Token, place string, values ...symbol.Symbol) bool {
 	for _, value := range values {
 		if nullable, ok := value.(*symbol.NullableSymbol); ok {
-			a.reportError(token, fmt.Sprintf("type error: %s requires a value that can't be nil, got %s: use '?>' to call a function with it if there is one", place, nullable))
+			a.reportError(token, fmt.Sprintf("type error: %s requires a value that can't be nil, got %s. Suggestion: check it first, as in 'if (x != nil)', or use '?>' to call a function with it if there is one", place, nullable))
 			return true
 		}
 	}
@@ -2147,8 +2178,13 @@ func (a *Analyzer) reportNullable(token lexer.Token, place string, values ...sym
 }
 
 func (a *Analyzer) analyzeInfixExpression(n *ast.InfixExpression) symbol.Symbol {
-	leftSymbol := a.analyze(n.Left)
-	rightSymbol := a.analyze(n.Right)
+	leftSymbol, learn := a.analyzeCondition(n.Left)
+	var rightSymbol symbol.Symbol
+	if n.Operator == "and" || n.Operator == "or" {
+		rightSymbol = a.analyzeRightSide(n.Right, n.Operator == "and", learn)
+	} else {
+		rightSymbol = a.analyze(n.Right)
+	}
 
 	if n.Operator != "==" && n.Operator != "!=" && a.reportNullable(n.Token, fmt.Sprintf("operator '%s'", n.Operator), leftSymbol, rightSymbol) {
 		return symbol.AnySymbol()
@@ -2190,7 +2226,8 @@ func (a *Analyzer) analyzeInfixExpression(n *ast.InfixExpression) symbol.Symbol 
 		_, leftNullable := leftSymbol.(*symbol.NullableSymbol)
 		_, rightNullable := rightSymbol.(*symbol.NullableSymbol)
 
-		isValid := leftSymbol.Type() == rightSymbol.Type()
+		// A second check for nil isn't needed, but does no harm.
+		isValid := leftSymbol.Type() == rightSymbol.Type() || a.isCheckedAgain(n)
 		if !isValid {
 			if leftSymbol.Type() == environment.NULL_OBJ && (rightNullable || rightSymbol.Type() == environment.ANY_OBJ || environment.IsReferenceType(rightSymbol.Type())) {
 				isValid = true
@@ -2298,7 +2335,7 @@ func orNil(sym symbol.Symbol) symbol.Symbol {
 // analyzeConditional analyzes the condition, and each branch with the function
 // given. It returns the type of the first branch.
 func (a *Analyzer) analyzeConditional(n *ast.IfExpression, analyzeBranch func(*ast.BlockStatement) symbol.Symbol) symbol.Symbol {
-	condSymbol := a.analyze(n.Condition)
+	condSymbol, learn := a.analyzeCondition(n.Condition)
 	if a.reportNullable(n.Token, "condition", condSymbol) {
 		// already reported
 	} else if condSymbol.Type() != environment.BOOLEAN_OBJ && condSymbol.Type() != environment.ANY_OBJ {
@@ -2306,17 +2343,30 @@ func (a *Analyzer) analyzeConditional(n *ast.IfExpression, analyzeBranch func(*a
 	}
 
 	snapshot := a.snapshotMovedVars()
+	before := maps.Clone(a.present)
 
+	learn(true)
 	trueType := analyzeBranch(n.Consequence)
 
 	movedAfterIf := a.snapshotMovedVars()
 	a.restoreMovedVars(snapshot)
+	afterIf := a.present
+	a.present = before
 
+	learn(false)
 	if n.Alternative != nil {
 		analyzeBranch(n.Alternative)
 	}
 
 	a.unionMovedVars(movedAfterIf)
+	switch {
+	case ast.GuaranteesReturn(n.Consequence):
+		// Only the other branch goes on after the if.
+	case n.Alternative != nil && ast.GuaranteesReturn(n.Alternative):
+		a.present = afterIf
+	default:
+		a.present = inBoth(a.present, afterIf)
+	}
 	return trueType
 }
 
@@ -2385,6 +2435,9 @@ func (a *Analyzer) analyzeCallExpression(n *ast.CallExpression) symbol.Symbol {
 
 	fnSymbol, isFunction := sym.(*symbol.FunctionSymbol)
 	if !isFunction {
+		if a.reportNullable(n.Token, "a call", sym) {
+			return symbol.AnySymbol()
+		}
 		if sym.Type() != environment.ANY_OBJ && sym.Type() != environment.BUILTIN_OBJ {
 			a.reportError(n.Token, fmt.Sprintf("type error: cannot call a non-function (got %s)", sym.Type()))
 		}
@@ -2709,12 +2762,63 @@ func (a *Analyzer) resolveNamedCallArguments(n *ast.CallExpression, fnSymbol *sy
 
 // analyzeIndexExpression ensures the left side is an array or map and the index is valid.
 func (a *Analyzer) analyzeIndexExpression(n *ast.IndexExpression) symbol.Symbol {
-	leftSym := a.analyze(n.Left)
+	leftSym, skips := a.analyzeIndexed(n.Token, n.Left)
 	indexSym := a.analyze(n.Index)
 	if a.reportNullable(n.Token, "index", indexSym) {
 		indexSym = symbol.AnySymbol()
 	}
+	item := a.itemType(n, leftSym, indexSym)
+	if skips {
+		return orNil(item)
+	}
+	return item
+}
 
+// analyzeIndexed analyzes what an index is for. That can only be nil because
+// of a ?. before it, and then the index isn't used either.
+func (a *Analyzer) analyzeIndexed(token lexer.Token, container ast.Expression) (sym symbol.Symbol, skips bool) {
+	sym = a.analyze(container)
+	nullable, isNullable := sym.(*symbol.NullableSymbol)
+	if !isNullable {
+		return sym, false
+	}
+	if a.skipsNil(container) {
+		return nullable.Underlying, true
+	}
+	a.reportNullable(token, "an index", sym)
+	return symbol.AnySymbol(), false
+}
+
+// skipsNil tells whether something is only nil if a ?. in it finds a nil.
+func (a *Analyzer) skipsNil(n ast.Expression) bool {
+	switch n := n.(type) {
+	case *ast.PropertyExpression:
+		_, isNullable := a.nodeSymbols[n.Property].(*symbol.NullableSymbol)
+		return n.Safe && !isNullable
+	case *ast.IndexExpression:
+		return a.skipsNil(n.Left) && !holdsNil(a.nodeSymbols[n.Left])
+	}
+	return false
+}
+
+// holdsNil tells whether an item of an array or a map can be nil.
+func holdsNil(container symbol.Symbol) bool {
+	if nullable, ok := container.(*symbol.NullableSymbol); ok {
+		container = nullable.Underlying
+	}
+	var item symbol.Symbol
+	switch s := container.(type) {
+	case *symbol.ArraySymbol:
+		item = s.ElementSymbol()
+	case *symbol.MapSymbol:
+		item = s.Value
+	}
+	_, ok := item.(*symbol.NullableSymbol)
+	return ok
+}
+
+// itemType returns the type of what the index finds in an array or a map.
+func (a *Analyzer) itemType(n *ast.IndexExpression, leftSym, indexSym symbol.Symbol) symbol.Symbol {
 	if leftSym.Type() == environment.ARRAY_OBJ {
 		if indexSym.Type() != environment.NUMBER_OBJ && indexSym.Type() != environment.ANY_OBJ {
 			a.reportError(n.Token, fmt.Sprintf("type error: array index expected Number, got %s", indexSym.Type()))
@@ -2741,7 +2845,7 @@ func (a *Analyzer) analyzeIndexExpression(n *ast.IndexExpression) symbol.Symbol 
 func (a *Analyzer) analyzeIndexAssignmentStatement(n *ast.IndexAssignmentStatement) symbol.Symbol {
 	a.enforcePurity(n.Left, n.Token)
 	a.noteChange(n.Left, n.Token, "changed")
-	leftSym := a.analyze(n.Left)
+	leftSym, _ := a.analyzeIndexed(n.Token, n.Left)
 	idxSym := a.analyze(n.Index)
 	if a.reportNullable(n.Token, "index", idxSym) {
 		idxSym = symbol.AnySymbol()
@@ -2796,9 +2900,9 @@ func (a *Analyzer) analyzePropertyExpression(n *ast.PropertyExpression) symbol.S
 	}
 
 	if isNullable && !n.Safe {
-		a.reportError(n.Token, fmt.Sprintf("semantic error: property access on nullable type requires safe navigation operator '?.' (property: %s)", n.Property.Value))
+		a.reportError(n.Token, fmt.Sprintf("semantic error: property access on nullable type requires safe navigation operator '?.' (property: %s). Suggestion: %s", n.Property.Value, checkForNil(n.Object)))
 		return symbol.AnySymbol()
-	} else if !isNullable && n.Safe {
+	} else if !isNullable && n.Safe && !a.IsCheckedForNil(n.Object) {
 		a.reportError(n.Token, fmt.Sprintf("semantic error: unnecessary safe navigation on non-nullable type (property: %s)", n.Property.Value))
 		return symbol.AnySymbol()
 	}
@@ -2903,9 +3007,9 @@ func (a *Analyzer) analyzePropertyAssignmentStatement(n *ast.PropertyAssignmentS
 	}
 
 	if isNullable && !n.Safe {
-		a.reportError(n.Token, fmt.Sprintf("semantic error: property assignment on nullable type requires safe navigation operator '?.' (property: %s)", n.Property.Value))
+		a.reportError(n.Token, fmt.Sprintf("semantic error: property assignment on nullable type requires safe navigation operator '?.' (property: %s). Suggestion: %s", n.Property.Value, checkForNil(n.Object)))
 		return symbol.AnySymbol()
-	} else if !isNullable && n.Safe {
+	} else if !isNullable && n.Safe && !a.IsCheckedForNil(n.Object) {
 		a.reportError(n.Token, fmt.Sprintf("semantic error: unnecessary safe navigation on non-nullable type (property: %s)", n.Property.Value))
 		return symbol.AnySymbol()
 	}
@@ -3041,7 +3145,9 @@ func (a *Analyzer) analyzeSafePipeExpression(n *ast.SafePipeExpression) symbol.S
 	} else if leftSymbol.Type() == environment.ANY_OBJ {
 		underlying = symbol.AnySymbol()
 	} else {
-		a.reportError(n.Token, fmt.Sprintf("semantic error: unnecessary safe pipe on non-nullable type"))
+		if !a.IsCheckedForNil(n.Left) {
+			a.reportError(n.Token, "semantic error: unnecessary safe pipe on non-nullable type")
+		}
 		underlying = leftSymbol
 	}
 

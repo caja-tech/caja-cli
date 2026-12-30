@@ -41,5 +41,10 @@ func (ns *NullableSymbol) Equals(other Symbol) bool {
 
 // String returns the string representation of the nullable type.
 func (ns *NullableSymbol) String() string {
+	switch ns.Underlying.(type) {
+	case *FunctionSymbol, *MapSymbol:
+		// Otherwise the ? would belong to the result, or the map's values.
+		return fmt.Sprintf("(%s)?", ns.Underlying.String())
+	}
 	return fmt.Sprintf("%s?", ns.Underlying.String())
 }

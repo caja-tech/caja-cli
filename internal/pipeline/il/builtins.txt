@@ -55,6 +55,7 @@ http.finish(Pass, http.Response) -> http.Response needs http
 
 http.parseJSON(String) -> map[String]Any
 http.toJSON(T) -> String
+http.tryParseJSON(String) -> (map[String]Any)?
 
 log.error(String, Any) -> Nothing needs log
 log.export(Any) -> Nothing needs log

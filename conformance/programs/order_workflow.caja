@@ -2,7 +2,6 @@
 # breaks a rule.
 import "log"
 import "array"
-import "cast"
 import "date"
 import "./lib/lists"
 
@@ -34,7 +33,7 @@ type Order struct {
 	total Number
 	paid Number
 	refunded Number
-	delivered Date
+	delivered Date?
 	history [String]
 }
 
@@ -96,7 +95,9 @@ let cancel = fn(event: Cancel, order: Order) -> Result {
 
 let refund = fn(event: Refund, order: Order) -> Result {
 	if (order.status != Status.Delivered) { return reject(order, "only a delivered order can be refunded") }
-	if (event.on > date.addDays(order.delivered, REFUND_DAYS)) { return reject(order, "too late to refund") }
+	let delivered = order.delivered
+	if (delivered == nil) { return reject(order, "no day of delivery") }
+	if (event.on > date.addDays(delivered, REFUND_DAYS)) { return reject(order, "too late to refund") }
 	if (order.refunded + event.amount > order.paid) { return reject(order, "refunded too much") }
 	let refunded = order.refunded + event.amount
 	let result = accept(order, if (refunded == order.paid) { Status.Refunded } else { Status.Delivered }, "refunded ${event.amount}")
@@ -105,15 +106,22 @@ let refund = fn(event: Refund, order: Order) -> Result {
 }
 
 let apply = fn(order: Order, event: Event) -> Result {
-	return cast.to(event is Place ?> place(order),
-		cast.to(event is Pay ?> pay(order),
-		cast.to(event is Ship ?> ship(order),
-		cast.to(event is Deliver ?> deliver(order),
-		cast.to(event is Cancel ?> cancel(order),
-		cast.to(event is Refund ?> refund(order), reject(order, "unknown event")))))))
+	let placing = event is Place
+	if (placing != nil) { return place(placing, order) }
+	let paying = event is Pay
+	if (paying != nil) { return pay(paying, order) }
+	let shipping = event is Ship
+	if (shipping != nil) { return ship(shipping, order) }
+	let delivering = event is Deliver
+	if (delivering != nil) { return deliver(delivering, order) }
+	let cancelling = event is Cancel
+	if (cancelling != nil) { return cancel(cancelling, order) }
+	let refunding = event is Refund
+	if (refunding != nil) { return refund(refunding, order) }
+	return reject(order, "unknown event")
 }
 
-let start = Order { id: "A1", status: Status.Draft, total: 100, paid: 0, refunded: 0, delivered: '1970-01-01', history: [] }
+let start = Order { id: "A1", status: Status.Draft, total: 100, paid: 0, refunded: 0, delivered: nil, history: [] }
 let events: [Event] = [
 	Place { items: 2 },
 	Pay { amount: 40 },

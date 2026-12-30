@@ -40,7 +40,8 @@ let problems = fn(line: pricing.Line) -> [String] {
 }
 
 router.post("/quotes", fn(req: http.Request) -> http.Response {
-	let body = http.parseJSON(req.body)
+	let body = http.tryParseJSON(req.body)
+	if (body == nil) { return http.json(400, { "error": "the body must be a JSON object" }) }
 	let state = cast.to(body["state"], "")
 	if (!map.containsKey(pricing.taxRates, state)) { return http.json(422, { "errors": ["no tax rate for '${state}'"] }) }
 	let lines = lists.each(cast.to(body["lines"], []), line => pricing.Line {

@@ -1400,24 +1400,33 @@ func TestNullableTypesAndNavigation(t *testing.T) {
 		}
 	})
 
-	t.Run("Nullable Primitives Forbidden", func(t *testing.T) {
-		inputs := []string{
-			"type T struct { a Number? }",
-			"type T struct { a String? }",
-			"type T struct { a Boolean? }",
-			"type T struct { a Date? }",
+	t.Run("Nullable Types", func(t *testing.T) {
+		for source, want := range map[string]string{
+			"Number?":                 "Number?",
+			"[Date?]?":                "[Date?]?",
+			"map[String]Number?":      "map[String]Number?",
+			"(map[String]Number)?":    "(map[String]Number)?",
+			"fn(String?) -> Boolean?": "fn(String?) -> Boolean?",
+			"(fn(Number) -> Number)?": "(fn(Number) -> Number)?",
+		} {
+			p := New(lexer.New("type T struct { a " + source + " }"))
+			program := p.Parse()
+			if len(p.Errors()) > 0 {
+				t.Errorf("%s: %v", source, p.Errors())
+				continue
+			}
+			got := program.Statements[0].(*ast.TypeAliasStatement).StructDefinition.Fields[0].Type.Text()
+			if got != want {
+				t.Errorf("%s is read as %s", source, got)
+			}
 		}
-		for _, input := range inputs {
-			l := lexer.New(input)
-			p := New(l)
-			p.Parse()
+	})
 
-			if len(p.Errors()) == 0 {
-				t.Fatalf("expected parsing error for input '%s', but found none", input)
-			}
-			if !contains(p.Errors()[0], "cannot be nullable") {
-				t.Errorf("expected primitive nullable error, got: %v", p.Errors())
-			}
+	t.Run("Nullable Key", func(t *testing.T) {
+		p := New(lexer.New("type T struct { a map[String?]Number }"))
+		p.Parse()
+		if len(p.Errors()) == 0 || !contains(p.Errors()[0], "the key of a map cannot be nil") {
+			t.Errorf("got %v", p.Errors())
 		}
 	})
 }

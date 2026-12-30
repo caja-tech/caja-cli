@@ -34,6 +34,8 @@ type Parser struct {
 
 	currToken lexer.Token
 	peekToken lexer.Token
+	// afterPeek has the tokens after peekToken that were read already.
+	afterPeek []lexer.Token
 
 	prefixParseFuncs map[lexer.TokenType]prefixParseFunc
 	infixParseFuncs  map[lexer.TokenType]infixParseFunc
@@ -529,6 +531,25 @@ func (p *Parser) parseTypeParameters() []string {
 	}
 
 	return typeParams
+}
+
+// parseTypeArguments parses the types that a call or a struct literal gives
+// for type parameters. Assumes the opening '<' has been consumed.
+func (p *Parser) parseTypeArguments() []string {
+	if p.peekToken.Type == lexer.GT {
+		p.reportError(p.peekToken, "expected at least one type argument")
+		p.nextToken() // consume '>'
+		return nil
+	}
+	typeArgs := []string{p.parseTypeSignature()}
+	for p.peekToken.Type == lexer.COMMA {
+		p.nextToken() // consume ','
+		typeArgs = append(typeArgs, p.parseTypeSignature())
+	}
+	if !p.expectPeek(lexer.GT) {
+		return nil
+	}
+	return typeArgs
 }
 
 // parseFunctionParameters parses the comma-separated list of typed parameters
@@ -1325,6 +1346,19 @@ func (p *Parser) parseTypeExpr() *ast.TypeExpr {
 		return child.Name
 	}
 
+	if p.peekToken.Type == lexer.LPAREN {
+		p.nextToken() // move to (
+		inner := absorb(p.parseTypeExpr())
+		if inner == "" || !p.expectPeek(lexer.RPAREN) {
+			return nil
+		}
+		typeName := "(" + inner + ")"
+		if p.eatNullable() {
+			typeName += "?"
+		}
+		return finish(typeName)
+	}
+
 	if p.peekToken.Type == lexer.FN {
 		p.nextToken() // move to fn
 		if !p.expectPeek(lexer.LPAREN) {
@@ -1353,13 +1387,7 @@ func (p *Parser) parseTypeExpr() *ast.TypeExpr {
 			p.nextToken() // move to ->
 			returnType = absorb(p.parseTypeExpr())
 		}
-
-		typeName := "fn(" + strings.Join(params, ", ") + ") -> " + returnType
-		if p.peekToken.Type == lexer.QUESTION {
-			p.nextToken() // move to ?
-			typeName += "?"
-		}
-		return finish(typeName)
+		return finish("fn(" + strings.Join(params, ", ") + ") -> " + returnType)
 	}
 
 	if p.peekToken.Type == lexer.LBRACKET {
@@ -1370,8 +1398,7 @@ func (p *Parser) parseTypeExpr() *ast.TypeExpr {
 		}
 
 		typeName := "[" + innerType + "]"
-		if p.peekToken.Type == lexer.QUESTION {
-			p.nextToken() // move to ?
+		if p.eatNullable() {
 			typeName += "?"
 		}
 		return finish(typeName)
@@ -1408,6 +1435,10 @@ func (p *Parser) parseTypeExpr() *ast.TypeExpr {
 		if typeName == "map" && p.peekToken.Type == lexer.LBRACKET {
 			p.nextToken() // move to [
 			keyType := absorb(p.parseTypeExpr())
+			if strings.HasSuffix(keyType, "?") {
+				p.reportError(p.currToken, "syntax error: the key of a map cannot be nil")
+				keyType = strings.TrimSuffix(keyType, "?")
+			}
 			if !p.expectPeek(lexer.RBRACKET) {
 				return nil
 			}
@@ -1430,13 +1461,7 @@ func (p *Parser) parseTypeExpr() *ast.TypeExpr {
 			}
 		}
 
-		if p.peekToken.Type == lexer.QUESTION {
-			if typeName == "Number" || typeName == "String" || typeName == "Boolean" || typeName == "Date" {
-				p.reportError(p.peekToken, fmt.Sprintf("syntax error: primitive type '%s' cannot be nullable", typeName))
-				p.nextToken() // consume ?
-				return finish(typeName)
-			}
-			p.nextToken() // move to ?
+		if p.eatNullable() {
 			typeName += "?"
 		}
 		return finish(typeName)
@@ -2121,7 +2146,7 @@ func (p *Parser) parseTurbofishExpression(left ast.Expression) ast.Expression {
 		return nil
 	}
 
-	typeArgs := p.parseTypeParameters()
+	typeArgs := p.parseTypeArguments()
 
 	// If the next token is `(`, it's a generic function call
 	if p.peekToken.Type == lexer.LPAREN {
@@ -2154,7 +2179,30 @@ func (p *Parser) reportError(token lexer.Token, msg string) {
 // currToken and reading the next token from the Tokenizer into peekToken.
 func (p *Parser) nextToken() {
 	p.currToken = p.peekToken
+	if len(p.afterPeek) > 0 {
+		p.peekToken, p.afterPeek = p.afterPeek[0], p.afterPeek[1:]
+		return
+	}
 	p.peekToken = p.tknzr.NextToken()
+}
+
+// eatNullable moves to the ? after a type, if there is one. In Box<Number?>,
+// the lexer takes ?> for an operator, so this takes that apart.
+func (p *Parser) eatNullable() bool {
+	switch p.peekToken.Type {
+	case lexer.QUESTION:
+	case lexer.SAFE_PIPE, lexer.SAFE_STREAM_PIPE:
+		for i := 1; i < len(p.peekToken.Literal); i++ {
+			end := p.peekToken
+			end.Type, end.Literal, end.Column = lexer.GT, ">", end.Column+i
+			p.afterPeek = append(p.afterPeek, end)
+		}
+		p.peekToken.Type, p.peekToken.Literal = lexer.QUESTION, "?"
+	default:
+		return false
+	}
+	p.nextToken()
+	return true
 }
 
 // expectPeek checks whether the peek token matches the expected type. If it

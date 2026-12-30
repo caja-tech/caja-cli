@@ -1,0 +1,115 @@
+import "log"
+import "array"
+import "map"
+import "cast"
+import "http"
+type Coupon struct { percent Number
+ code String? }
+type Pay struct { amount Number }
+type Ship struct { at Date? }
+union Event = Pay | Ship
+type Order struct { coupon Coupon?
+ delivered Date?
+ tags [String?] }
+
+let discount = fn(coupon: Coupon?, total: Number) -> Number {
+	if (coupon == nil) { return 0 }
+	return total * coupon.percent / 100
+}
+log.info("early", [discount(nil, 50), discount(Coupon { percent: 10, code: nil }, 50)])
+let inside = fn(n: Number?) -> Number {
+	if (nil != n) { return n + 1 } else { return -1 }
+}
+log.info("inside", [inside(nil), inside(4)])
+let value = fn(n: Number?) -> Number { return if (n == nil) { 0 } else { n * 2 } }
+log.info("value", [value(nil), value(4)])
+let both = fn(a: Number?, b: Number?) -> Number {
+	if (a == nil or b == nil) { return 0 }
+	return a + b
+}
+log.info("both", [both(1, nil), both(1, 2)])
+let big = fn(n: Number?) -> Boolean { return n != nil and n > 10 }
+log.info("and", [big(nil), big(5), big(11)])
+let small = fn(n: Number?) -> Boolean { return n == nil or n < 10 }
+log.info("or", [small(nil), small(5), small(11)])
+let negated = fn(n: Number?) -> Number {
+	if (!(n != nil)) { return 0 }
+	return n
+}
+log.info("not", [negated(nil), negated(5)])
+let default = fn(n: Number?) -> Number {
+	let m = n
+	if (m == nil) { m = 7 }
+	return m
+}
+log.info("default", [default(nil), default(5)])
+let field = fn(o: Order) -> String {
+	let when = o.delivered
+	if (when == nil) { return "not yet" }
+	return "on ${when}, late: ${when > '2026-01-05'}"
+}
+log.info("field", [field(Order { coupon: nil, delivered: nil, tags: [] }), field(Order { coupon: nil, delivered: '2026-01-06', tags: ["a", nil] })])
+let paid = fn(e: Event) -> Number {
+	let pay = e is Pay
+	if (pay != nil) { return pay.amount }
+	let ship = e is Ship
+	if (ship != nil and ship.at != nil) { return -1 }
+	return -2
+}
+log.info("union", [paid(Pay { amount: 3 }), paid(Ship { at: nil }), paid(Ship { at: '2026-01-01' })])
+let lambda = fn(n: Number?, items: [Number]) -> [Number] {
+	if (n == nil) { return items }
+	let add = fn(x: Number) -> Number { return x + n }
+	return [add(items[0])]
+}
+log.info("closure", [lambda(nil, [1]), lambda(5, [1])])
+let list: [Number?] = [1, nil, 3]
+log.info("list", array.push(list, nil))
+let ages: map[String]Number? = {"a": 1, "b": nil}
+log.info("map", ages)
+let m: (map[String]Number)? = nil
+log.info("nilmap", m)
+let find = fn(n: Number) -> Coupon? { return if (n > 0) { Coupon { percent: n, code: "X" } } else { nil } }
+let call = fn(g: fn(Number) -> Coupon?, h: (fn() -> Number)?) -> Number {
+	let c = g(5)
+	if (c == nil) { return 0 }
+	if (h == nil) { return c.percent }
+	return c.percent + h()
+}
+log.info("fn", [call(find, nil), call(find, fn() -> Number { return 1 })])
+let again = fn(c: Coupon?) -> Number {
+	if (c != nil) {
+		c?.percent
+		if (c == nil) { return 0 }
+		return cast.to(c ?> discount(100), 0)
+	}
+	return -1
+}
+log.info("again", again(Coupon { percent: 3, code: nil }))
+let change = fn(c: Coupon?) -> Coupon? {
+	let copy = c
+	if (copy != nil) { copy.percent = 50 }
+	return copy
+}
+log.info("write", change(Coupon { percent: 3, code: nil }))
+let items = fn(xs: [Number]?) -> Number {
+	if (xs == nil) { return 0 }
+	xs[0]
+	return xs[0] + array.len(xs)
+}
+log.info("index", [items(nil), items([4])])
+let body = http.tryParseJSON("{\"n\": 1}")
+if (body != nil) { log.info("json", body["n"]) }
+log.info("bad", [http.tryParseJSON("{"), http.tryParseJSON("[1]")])
+log.info("tojson", http.toJSON(Order { coupon: nil, delivered: nil, tags: [nil, "a"] }))
+type Box<T> struct { v T }
+let nested: Box<Box<Number?>> = Box::<Box<Number?>> { v: Box::<Number?> { v: 4 } }
+log.info("nested", nested)
+let same = fn<T>(x: T) -> T { return x }
+log.info("type argument", [same::<Number?>(nil), same::<Number?>(3)])
+let first = fn(o: Order?) -> String? { return o?.tags[0] }
+log.info("skip", [first(nil), first(Order { coupon: nil, delivered: nil, tags: ["a"] })])
+define Positive constraints Number with: fn(n: Number) -> Boolean { return n > 0 }
+let limit: Positive? = 5
+limit = -5
+log.info("constraint", limit)
