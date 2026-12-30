@@ -2,11 +2,11 @@
 
 ## Purpose
 
-The `caja` binary's entrypoint — a Cobra-based CLI that composes every other package in the repo into the commands end users actually run (`init`, `run`, `check`, `build`, `start`, `serve`, `listen`, `encode`, `decode`, `lsp`). This is the composition root: nothing in the repo depends on it, it depends on almost everything.
+The `caja` binary's entrypoint — a Cobra-based CLI that composes every other package in the repo into the commands end users actually run (`init`, `run`, `check`, `build`, `start`, `serve`, `listen`, `lsp`). This is the composition root: nothing in the repo depends on it, it depends on almost everything.
 
 ## Integration
 
-- **Imports:** `internal/file`, `internal/project`, `internal/script`, `internal/lsp`, `internal/encoder`, `internal/pipeline/il`, `internal/ilruntime`, `internal/bundle`.
+- **Imports:** `internal/file`, `internal/project`, `internal/script`, `internal/lsp`, `internal/pipeline/il`, `internal/ilruntime`, `internal/bundle`.
 - **Depended on by:** nothing — this is the leaf/executable package.
 
 ## How it works
@@ -22,7 +22,6 @@ The `caja` binary's entrypoint — a Cobra-based CLI that composes every other p
 - `serve.go`: `NewServeCmd()` — builds the project and serves its generated `dist/` over HTTP. One serving path now: a declared `http-api` is refused with a message pointing at `caja listen`, and everything else (a `web-app`, or a standalone script with no manifest) goes through `buildWebAppServer`. Its `init()` registers `application/manifest+json` for `.webmanifest`, which Go's mime table lacks — a manifest served as `text/plain` makes Chrome warn and Lighthouse mark the app uninstallable. Serving over HTTP rather than `file://` is not a convenience: a service worker will not register under `file://`.
 - `il.go`: what the commands share. `compile` is `script.ParseWithDir` → `il.Generate`, and `generateIL` gives its text. `runIL`/`runProgram` and `NewStartCmd()` (`caja start`) hand a `.cajail` file to `internal/ilruntime`. `build` gets the runtime for the target from `ilruntime.ForTarget` and calls `bundle.Write`. `buildWebApp` runs the program and copies the assets. A failed program surfaces as `*ilruntime.ExitError`, which `main.go` turns into the exit code without printing anything, because the runtime already has.
 - `listen.go`: `NewListenCmd()` — runs an http-api script live, auto-discovering `main.caja` through `resolveProjectContext` the same way the other commands do. `--port` reaches the runtime as `CAJA_HTTP_PORT`, which it prefers over the port in the `.caja` source — so the invocation, not the script, controls the actual port.
-- `encode.go` / `decode.go`: thin wrappers around `internal/encoder.Encode`/`Decode`.
 - `lsp.go`: `NewLspCmd()` — calls `lsp.Run(Version)`.
 - `templates.go` + `templates/{web-app,http-api}/`: the `caja init` scaffold content, one `*.tmpl` file per output file (`.tmpl` stripped on render). Caja string literals now support real backslash escapes (`\"`, `\n`, `\t`, `\\`, `\'`, `\$`, `\uXXXX`) — the web-app/http-api templates predate that and still use `'` for nested HTML-attribute quoting rather than `\"`, which is harmless (HTML accepts either) but no longer required; don't assume `\"` is unavailable if you're touching a template.
   - Two escaping traps specific to these files, both of which the web-app template hits. First, they are rendered by `text/template`, so a literal `{{` anywhere in the file is parsed as an action — keep a newline or space after every `{` in embedded CSS/Caja samples. Second, Caja now interpolates `${...}` inside string literals, so a code sample that *shows* interpolation has to write `\${...}` or it gets evaluated at build time instead of displayed.
@@ -35,6 +34,6 @@ The `caja` binary's entrypoint — a Cobra-based CLI that composes every other p
 
 ## Gotchas / invariants
 
-- The `.caja`-extension validation (`filepath.Ext(filePath) == file.EXTENSION`) is duplicated across `run.go`, `build.go`, `listen.go`, and `encode.go` rather than centralized in one helper. This is a known repetition, not an oversight to silently "fix" as a side effect of an unrelated change — if you do centralize it, update all four call sites deliberately.
+- The `.caja`-extension validation (`filepath.Ext(filePath) == file.EXTENSION`) is duplicated across `run.go`, `build.go` and `listen.go` rather than centralized in one helper. This is a known repetition, not an oversight to silently "fix" as a side effect of an unrelated change — if you do centralize it, update all three call sites deliberately.
 - `resolveProjectContext` is only ever consulted when `--file` is empty — a `cajaproj.yml` sitting in the cwd has zero effect on a command invoked with an explicit `--file`. Don't assume manifest-declared type ever overrides an explicit `--file` invocation; it doesn't, by design (see [[../internal/project/CLAUDE.md]]).
 - `caja build` has no http-api branch because none is needed today — if the `http` builtin module ever needs a build-time step analogous to web-app's generator-run, that's exactly where it would go, following the same `manifest.Type == project.TypeX` pattern the other two branches use.

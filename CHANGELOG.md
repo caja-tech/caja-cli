@@ -44,6 +44,7 @@ All notable changes to the Caja Language and CLI will be documented in this file
 - **`caja init` installs npm dependencies** for any project type whose template has a `package.json`, and now creates nested template folders.
 
 ### Changed
+- **Breaking: `caja encode` and `caja decode` are gone.** To share a program, build it with `caja build`, or send its source.
 - **Breaking: imports are no longer re-exported.** A module exports only what it declares. To forward a name, declare it (`let registerRoutes = router.registerRoutes`, or `type MyPoint Point` for a type). An imported `enum` cannot be forwarded this way, so import it from the module that declares it.
 - **Breaking: programs run on the Caja runtime.** `run`, `build`, `serve` and `listen` use it. Caja no longer turns programs into Go, or downloads a Go toolchain, and `--emit-go` is gone. Results can differ. The most important differences:
   - A `Number` is an exact decimal with 34 digits, so `0.1 + 0.2` is `0.3`.

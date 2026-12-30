@@ -7,7 +7,7 @@ Leaf constants package — the single source of truth for the `.caja` file exten
 ## Integration
 
 - **Imports:** none.
-- **Depended on by:** `cmd/cli/{root,run,build,encode}.go`, `internal/encoder`, `internal/pipeline/modules`.
+- **Depended on by:** `cmd/cli/{root,run,build}.go`, `internal/pipeline/modules`.
 
 ## How it works
 

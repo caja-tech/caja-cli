@@ -7,7 +7,7 @@ Defines the AST node types — the shared vocabulary every other pipeline stage 
 ## Integration
 
 - **Imports:** `internal/pipeline/lexer` only (for `Token`, so every node can carry its source position/lexeme).
-- **Depended on by:** `parser`, `analyzer`, `il`, `internal/pipeline/modules`, `internal/script`, `internal/lsp`, `internal/encoder` — essentially every package above `lexer` in the pipeline. Changing a node's shape here has the widest blast radius of any package in the repo.
+- **Depended on by:** `parser`, `analyzer`, `il`, `internal/pipeline/modules`, `internal/script`, `internal/lsp` — essentially every package above `lexer` in the pipeline. Changing a node's shape here has the widest blast radius of any package in the repo.
 
 ## How it works
 

@@ -2,7 +2,7 @@
 
 [![NPM Version](https://img.shields.io/npm/v/@caja/cli?style=for-the-badge&logo=npm)](https://www.npmjs.com/package/@caja/cli) [![Official Docs](https://img.shields.io/badge/docs-cajalang.com-orange?style=for-the-badge)](https://www.cajalang.com)
 
-A command-line interface for the Caja language. The `caja` CLI allows you to execute `.caja` scripts, as well as encode and decode them into transportable token strings.
+A command-line interface for the Caja language. The `caja` CLI runs `.caja` scripts and compiles them to executables.
 
 ## Installation
 
@@ -65,23 +65,7 @@ caja build -f <file.caja>
 - `--os`, `--arch` (Optional): Build for another system: `linux`, `darwin` or `windows`, on `amd64` or `arm64`.
 - `--emit-il` (Optional): Also write the program in Caja's readable intermediate language, which `caja start <file.cajail>` runs.
 
-### 4. Encode a Script
-Encode a `.caja` script file and its dependencies into a single base64-like token string.
-
-```bash
-caja encode -f <file.caja>
-```
-- `-f, --file`: The path to the script to encode.
-
-### 5. Decode a Token
-Decode a token string back into its original `.caja` script modules and save them to a directory.
-
-```bash
-caja decode <token> -o <output_dir>
-```
-- `-o, --output`: Directory path to save the decoded scripts (use `-o .` for the current directory).
-
-### 6. Check Version
+### 4. Check Version
 Retrieve the currently installed version of the Caja CLI.
 
 ```bash

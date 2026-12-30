@@ -29,8 +29,7 @@ Two cross-cutting support packages sit underneath/beside that chain:
 - **[internal/script](internal/script/CLAUDE.md)** — the orchestration facade (`ParseWithDir`) that runs lexer→parser→analyzer in one call. Used by the CLI's `run` and `build` commands.
 - **[internal/lsp](internal/lsp/CLAUDE.md)** — the Language Server Protocol implementation. Re-implements the parse+analyze sequence itself (rather than calling `internal/script`) because it needs cancellable, per-keystroke re-analysis. Powers the VS Code extension.
   - **[internal/lsp/posmap](internal/lsp/posmap/CLAUDE.md)** — the one place Caja's byte-based source coordinates become LSP's UTF-16 positions.
-- **[internal/encoder](internal/encoder/CLAUDE.md)** — bundles a script plus its local imports into a single portable compressed token, for the `encode`/`decode` CLI commands.
-- **[internal/file](internal/file/CLAUDE.md)** — the `.caja` extension / `main.caja` naming constants, shared across the CLI, encoder, and modules.
+- **[internal/file](internal/file/CLAUDE.md)** — the `.caja` extension / `main.caja` naming constants, shared across the CLI and modules.
 - **[internal/project](internal/project/CLAUDE.md)** — reads/writes `cajaproj.yml`, the manifest a `caja init`-scaffolded project (web-app, http-api) declares its type in, letting `build`/`run`/`serve`/`listen` auto-discover the entry file and branch behavior by type.
 - **[internal/text](internal/text/CLAUDE.md)** — trivial substring helper; test-only, not load-bearing production code.
 
@@ -46,12 +45,12 @@ Programs run on a runtime written in Rust, so users need no other tools. Read [d
 
 ## The composition root and the client
 
-- **[cmd/cli](cmd/cli/CLAUDE.md)** — the Cobra-based `caja` binary: `init`, `run`, `check`, `build`, `serve`, `listen`, `encode`, `decode`, `lsp` subcommands, wiring together everything above.
+- **[cmd/cli](cmd/cli/CLAUDE.md)** — the Cobra-based `caja` binary: `init`, `run`, `check`, `build`, `serve`, `listen`, `lsp` subcommands, wiring together everything above.
 - **[editors](editors/CLAUDE.md)** — the VS Code extension (TypeScript, not Go). Talks to `internal/lsp` indirectly by spawning `caja lsp` as a subprocess over stdio.
 
 ## Orienting yourself
 
 - If you're changing language syntax: start at `parser`, check `ast` for the node shape, then `analyzer` for semantics, then `il` for the code it becomes. A new instruction or built-in also needs `docs/runtime/IL.md` and `runtime`.
 - If you're changing IDE behavior: start at `lsp`; it has its own parse/analyze path independent of `internal/script`.
-- If you're changing CLI UX: start at `cmd/cli`; the actual work is delegated to `internal/script`, `internal/encoder`, or `internal/ilruntime`.
+- If you're changing CLI UX: start at `cmd/cli`; the actual work is delegated to `internal/script` or `internal/ilruntime`.
 - After an implementation's own tests pass, run `/refine` to run the refactor-then-test loop (`.claude/agents/refactor-agent.md` + `.claude/agents/test-agent.md`) before considering the change done.
