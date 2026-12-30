@@ -52,9 +52,9 @@ type Analyzer struct {
 	memoBindingAllowed bool
 	topLevelAwaitAsync map[ast.Node]bool
 	resolvedCallArgs   map[*ast.CallExpression][]callArgSource
-	// nodeDefaults has the default values of the function that a name stands
-	// for, as in its ScopeEntry.
-	nodeDefaults map[ast.Node][]symbol.Default
+	// nodeFunctions has the literal of the function that a name stands for, as
+	// in its ScopeEntry.
+	nodeFunctions map[ast.Node]*ast.FunctionLiteral
 	// typeDeclarations remembers where each named type was declared, giving
 	// go-to-definition on a type reference something to point at. Keyed by name
 	// rather than threaded through declareType because generic parameters and
@@ -121,7 +121,7 @@ func New(globalEnv *environment.Environment) *Analyzer {
 		streamStageTypes:       make(map[*ast.StreamPipeExpression]symbol.Symbol),
 		topLevelAwaitAsync:     make(map[ast.Node]bool),
 		resolvedCallArgs:       make(map[*ast.CallExpression][]callArgSource),
-		nodeDefaults:           make(map[ast.Node][]symbol.Default),
+		nodeFunctions:          make(map[ast.Node]*ast.FunctionLiteral),
 		typeDeclarations:       make(map[string]typeDeclSite),
 		wildcardTypes:          make(map[string][]string),
 		importedTypes:          make(map[string]bool),
@@ -553,7 +553,7 @@ func (a *Analyzer) buildModuleSymbol() symbol.Symbol {
 	privates := make(map[string]bool)
 	constants := make(map[string]bool)
 	definitions := make(map[string]lexer.Token)
-	defaults := make(map[string][]symbol.Default)
+	functions := make(map[string]*ast.FunctionLiteral)
 
 	// Assuming top-level declarations are in the first scope (index 0)
 	if len(a.scopes) > 0 {
@@ -563,8 +563,8 @@ func (a *Analyzer) buildModuleSymbol() symbol.Symbol {
 			}
 			exports[name] = entry.Sym
 			definitions[name] = entry.DefinitionToken
-			if entry.Defaults != nil {
-				defaults[name] = entry.Defaults
+			if entry.Function != nil {
+				functions[name] = entry.Function
 			}
 			if a.privates[name] {
 				privates[name] = true
@@ -585,7 +585,7 @@ func (a *Analyzer) buildModuleSymbol() symbol.Symbol {
 	}
 
 	module := symbol.NewModuleSymbol("module", exports, types, privates, constants, definitions, a.globalEnv.FileName)
-	module.Defaults = defaults
+	module.Functions = functions
 	return module
 }
 
@@ -1104,7 +1104,8 @@ func isReactiveCallExpression(expr ast.Expression) bool {
 // newly declared variable in the current scope with its analyzed type.
 func (a *Analyzer) analyzeLetStatement(n *ast.LetStatement) symbol.Symbol {
 	a.checkNameAvailable(n.Token, n.Name.Value)
-	defaults := a.analyzeDefaults(n.Value)
+	function, _ := n.Value.(*ast.FunctionLiteral)
+	a.analyzeDefaults(function)
 
 	var valType symbol.Symbol
 	var hasExplicitType bool
@@ -1167,7 +1168,7 @@ func (a *Analyzer) analyzeLetStatement(n *ast.LetStatement) symbol.Symbol {
 		}
 		fnSymbol := symbol.NewFunctionSymbol("", n.Name.Value, paramNames, fnNode.TypeParameters, len(fnNode.Parameters), paramTypes, returnType)
 		a.declare(n.Name.Value, fnSymbol, false, n.Name.Token)
-		a.setDefaults(n.Name.Value, defaults)
+		a.setFunction(n.Name.Value, function)
 
 		if ast.GuaranteesRecursiveCall(fnNode.Body, n.Name.Value) {
 			a.reportError(n.Token, fmt.Sprintf("semantic error: function '%s' contains unconditional recursion and will infinitely loop", n.Name.Value))
@@ -1222,9 +1223,9 @@ func (a *Analyzer) analyzeLetStatement(n *ast.LetStatement) symbol.Symbol {
 	}
 
 	a.declare(n.Name.Value, valType, false, n.Name.Token)
-	a.setDefaults(n.Name.Value, defaults)
+	a.setFunction(n.Name.Value, function)
 	a.recordDeclarationName(n.Name, valType)
-	a.noteDefaults(n.Name, defaults)
+	a.noteFunction(n.Name, function)
 
 	if n.IsPrivate {
 		if len(a.scopes) > 1 {
@@ -1241,7 +1242,8 @@ func (a *Analyzer) analyzeLetStatement(n *ast.LetStatement) symbol.Symbol {
 // newly declared constant in the current scope with its analyzed type.
 func (a *Analyzer) analyzeConstStatement(n *ast.ConstStatement) symbol.Symbol {
 	a.checkNameAvailable(n.Token, n.Name.Value)
-	defaults := a.analyzeDefaults(n.Value)
+	function, _ := n.Value.(*ast.FunctionLiteral)
+	a.analyzeDefaults(function)
 
 	var expectedFnType *symbol.FunctionSymbol
 	if n.ValueType.Text() != "" {
@@ -1287,7 +1289,7 @@ func (a *Analyzer) analyzeConstStatement(n *ast.ConstStatement) symbol.Symbol {
 		}
 		fnSymbol := symbol.NewFunctionSymbol("", n.Name.Value, paramNames, fnNode.TypeParameters, len(fnNode.Parameters), paramTypes, returnType)
 		a.declare(n.Name.Value, fnSymbol, true, n.Name.Token)
-		a.setDefaults(n.Name.Value, defaults)
+		a.setFunction(n.Name.Value, function)
 
 		if ast.GuaranteesRecursiveCall(fnNode.Body, n.Name.Value) {
 			a.reportError(n.Token, fmt.Sprintf("semantic error: function '%s' contains unconditional recursion and will infinitely loop", n.Name.Value))
@@ -1340,9 +1342,9 @@ func (a *Analyzer) analyzeConstStatement(n *ast.ConstStatement) symbol.Symbol {
 	}
 
 	a.declare(n.Name.Value, valType, true, n.Name.Token)
-	a.setDefaults(n.Name.Value, defaults)
+	a.setFunction(n.Name.Value, function)
 	a.recordDeclarationName(n.Name, valType)
-	a.noteDefaults(n.Name, defaults)
+	a.noteFunction(n.Name, function)
 
 	if n.IsPrivate {
 		if len(a.scopes) > 1 {
@@ -1548,7 +1550,7 @@ func (a *Analyzer) bindNamedImport(named *ast.Identifier, modSym *symbol.ModuleS
 			a.reportError(named.Token, fmt.Sprintf("import conflict: variable '%s' is already declared. Suggestion: create an alias for the module", named.Value))
 		} else {
 			a.declareImport(named.Value, sym, true, named.Token, modID)
-			a.setDefaults(named.Value, modSym.Defaults[named.Value])
+			a.setFunction(named.Value, modSym.Functions[named.Value])
 		}
 	}
 
@@ -1567,7 +1569,7 @@ func (a *Analyzer) bindNamedImport(named *ast.Identifier, modSym *symbol.ModuleS
 func (a *Analyzer) recordImportedNodeOrigin(named *ast.Identifier, modSym *symbol.ModuleSymbol) {
 	if defTok, ok := modSym.Definitions[named.Value]; ok {
 		a.nodeDefinitions[named] = defTok
-		a.noteDefaults(named, modSym.Defaults[named.Value])
+		a.noteFunction(named, modSym.Functions[named.Value])
 	}
 	if modSym.FilePath == "" {
 		return
@@ -1622,7 +1624,7 @@ func (a *Analyzer) bindWildcardImport(n *ast.ImportStatement, modSym *symbol.Mod
 				defTok = tok
 			}
 			a.declareWildcardImport(name, sym, defTok, modID, modName)
-			a.setDefaults(name, modSym.Defaults[name])
+			a.setFunction(name, modSym.Functions[name])
 		}
 	}
 
@@ -2097,7 +2099,7 @@ func (a *Analyzer) analyzeIdentifier(n *ast.Identifier) symbol.Symbol {
 			}
 		}
 		a.nodeDefinitions[n] = entry.DefinitionToken
-		a.noteDefaults(n, entry.Defaults)
+		a.noteFunction(n, entry.Function)
 		if entry.IsImport && entry.FilePath != "" {
 			// Both maps need this use-site node: GetImportedModule
 			// (nodeImportedFiles) says which built-in a bare call like
@@ -2489,7 +2491,7 @@ func (a *Analyzer) analyzeCallExpression(n *ast.CallExpression) symbol.Symbol {
 	if propFn != nil {
 		_, isUFCS = a.ufcsMatches[propFn]
 	}
-	defaults := a.DefaultsOf(n.Function)
+	literal := a.FunctionOf(n.Function)
 
 	// A UFCS call never supports named arguments, regardless of whether the
 	// matched function is a builtin/real module's or a plain local function
@@ -2519,8 +2521,8 @@ func (a *Analyzer) analyzeCallExpression(n *ast.CallExpression) symbol.Symbol {
 		receivers = 1
 	}
 	switch {
-	case len(n.NamedArguments) > 0 || defaults != nil && receivers+len(n.Arguments) < fnSymbol.Arity():
-		plan, ok := a.resolveCallArguments(n, fnSymbol, receivers, defaults)
+	case len(n.NamedArguments) > 0 || literal.HasDefault(receivers+len(n.Arguments)):
+		plan, ok := a.resolveCallArguments(n, fnSymbol, receivers, literal)
 		if !ok {
 			return symbol.AnySymbol()
 		}
@@ -2534,12 +2536,12 @@ func (a *Analyzer) analyzeCallExpression(n *ast.CallExpression) symbol.Symbol {
 		}
 	case isUFCS:
 		if fnSymbol.Type() != environment.ANY_OBJ && len(n.Arguments)+1 != fnSymbol.Arity() {
-			a.reportError(n.Token, fmt.Sprintf("arity error: expected %s arguments, got %d", argumentCount(fnSymbol.Arity(), 1, defaults), len(n.Arguments)))
+			a.reportError(n.Token, fmt.Sprintf("arity error: expected %s arguments, got %d", argumentCount(fnSymbol.Arity(), 1, literal), len(n.Arguments)))
 		}
 		argsToCheck = append([]ast.Expression{propFn.Object}, n.Arguments...)
 	default:
 		if fnSymbol.Type() != environment.ANY_OBJ && len(n.Arguments) != fnSymbol.Arity() {
-			a.reportError(n.Token, fmt.Sprintf("arity error: expected %s arguments, got %d", argumentCount(fnSymbol.Arity(), 0, defaults), len(n.Arguments)))
+			a.reportError(n.Token, fmt.Sprintf("arity error: expected %s arguments, got %d", argumentCount(fnSymbol.Arity(), 0, literal), len(n.Arguments)))
 		}
 		argsToCheck = n.Arguments
 	}
@@ -2652,15 +2654,13 @@ func (a *Analyzer) analyzeCallExpression(n *ast.CallExpression) symbol.Symbol {
 }
 
 // analyzeDefaults checks the default values of a function that is about to be
-// declared, and returns what its ScopeEntry has to know about them.
-func (a *Analyzer) analyzeDefaults(value ast.Expression) []symbol.Default {
-	literal, ok := value.(*ast.FunctionLiteral)
-	if !ok || len(ast.Defaults(value)) == 0 {
-		return nil
+// declared. Any other value has none.
+func (a *Analyzer) analyzeDefaults(literal *ast.FunctionLiteral) {
+	if literal == nil {
+		return
 	}
-	defaults := make([]symbol.Default, len(literal.Parameters))
 	optional := ""
-	for i, parameter := range literal.Parameters {
+	for _, parameter := range literal.Parameters {
 		if parameter.Default == nil {
 			if optional != "" {
 				a.reportError(parameter.Token, fmt.Sprintf("semantic error: parameter '%s' needs a default value too, because '%s' before it has one", parameter.Name, optional))
@@ -2669,30 +2669,28 @@ func (a *Analyzer) analyzeDefaults(value ast.Expression) []symbol.Default {
 		}
 		optional = parameter.Name
 		a.analyze(parameter.DefaultFunction())
-		defaults[i] = symbol.Default{Parameter: parameter.Name, Value: parameter.Default.String()}
 	}
-	return defaults
 }
 
-// DefaultsOf returns the default values of the function that a name stands for,
-// as in its ScopeEntry.
-func (a *Analyzer) DefaultsOf(name ast.Node) []symbol.Default {
+// FunctionOf returns the literal that a function is declared with, for a use
+// of its name. It is nil for anything else, and for built-ins.
+func (a *Analyzer) FunctionOf(name ast.Node) *ast.FunctionLiteral {
 	if property, ok := name.(*ast.PropertyExpression); ok {
 		name = property.Property
 	}
-	return a.nodeDefaults[name]
+	return a.nodeFunctions[name]
 }
 
-func (a *Analyzer) noteDefaults(name *ast.Identifier, defaults []symbol.Default) {
-	if defaults != nil {
-		a.nodeDefaults[name] = defaults
+func (a *Analyzer) noteFunction(name *ast.Identifier, literal *ast.FunctionLiteral) {
+	if literal != nil {
+		a.nodeFunctions[name] = literal
 	}
 }
 
 // argumentCount says how many arguments a call takes after the receivers.
-func argumentCount(arity, receivers int, defaults []symbol.Default) string {
+func argumentCount(arity, receivers int, literal *ast.FunctionLiteral) string {
 	required := arity
-	for required > receivers && required <= len(defaults) && defaults[required-1].Value != "" {
+	for required > receivers && literal.HasDefault(required-1) {
 		required--
 	}
 	if required < arity {
@@ -2770,10 +2768,9 @@ type callArgSource struct {
 // name, a duplicate, too many positional arguments, or a still-missing
 // parameter) and returns (nil, false) if any occurred -- the caller must not
 // type-check a partially-resolved list.
-func (a *Analyzer) resolveCallArguments(n *ast.CallExpression, fnSymbol *symbol.FunctionSymbol, receivers int, defaults []symbol.Default) ([]callArgSource, bool) {
+func (a *Analyzer) resolveCallArguments(n *ast.CallExpression, fnSymbol *symbol.FunctionSymbol, receivers int, literal *ast.FunctionLiteral) ([]callArgSource, bool) {
 	arity := fnSymbol.Arity() - receivers
 	paramNames := fnSymbol.ParamNames[min(receivers, len(fnSymbol.ParamNames)):]
-	defaults = defaults[min(receivers, len(defaults)):]
 	plan := make([]callArgSource, arity)
 	for i := range plan {
 		plan[i] = callArgSource{positionalIndex: -1, namedIndex: -1}
@@ -2860,8 +2857,8 @@ func (a *Analyzer) resolveCallArguments(n *ast.CallExpression, fnSymbol *symbol.
 
 	for i, f := range filled {
 		if !f {
-			if i < len(defaults) && defaults[i].Value != "" {
-				plan[i].parameter = defaults[i].Parameter
+			if literal.HasDefault(receivers + i) {
+				plan[i].parameter = literal.Parameters[receivers+i].Name
 				continue
 			}
 			name := "?"
@@ -3069,7 +3066,7 @@ func (a *Analyzer) analyzePropertyExpression(n *ast.PropertyExpression) symbol.S
 			}
 			propType = propertySymbol
 			a.nodeSymbols[n.Property] = propertySymbol
-			a.noteDefaults(n.Property, modSymbol.Defaults[n.Property.Value])
+			a.noteFunction(n.Property, modSymbol.Functions[n.Property.Value])
 			if defToken, ok := modSymbol.Definitions[n.Property.Value]; ok {
 				a.nodeDefinitions[n.Property] = defToken
 				a.nodeDefinitionFiles[n.Property] = modSymbol.FilePath

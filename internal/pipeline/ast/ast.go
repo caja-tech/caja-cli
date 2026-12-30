@@ -182,6 +182,12 @@ type Parameter struct {
 	computed *ConstStatement
 }
 
+// HasDefault tells whether a call can leave out the parameter at an index. A
+// nil function has no parameters.
+func (fl *FunctionLiteral) HasDefault(index int) bool {
+	return fl != nil && index < len(fl.Parameters) && fl.Parameters[index].Default != nil
+}
+
 // DefaultFunction returns the function that computes the default value.
 func (p *Parameter) DefaultFunction() *FunctionLiteral { return p.computed.Value.(*FunctionLiteral) }
 

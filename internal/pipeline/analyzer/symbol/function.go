@@ -1,6 +1,7 @@
 package symbol
 
 import (
+	"caja-cli/internal/pipeline/ast"
 	"caja-cli/internal/pipeline/environment"
 	"fmt"
 	"slices"
@@ -136,23 +137,17 @@ func (fs *FunctionSymbol) ReturnType() Symbol {
 // String returns the string representation of the function type.
 func (fs *FunctionSymbol) String() string { return fs.Signature(nil) }
 
-// Default is the default value of a parameter, as in the source. Value is empty
-// if it has none.
-type Default struct {
-	Parameter string
-	Value     string
-}
-
-// Signature is String with the default values of the parameters, if any.
-func (fs *FunctionSymbol) Signature(defaults []Default) string {
+// Signature is String with the default values of the parameters. The function
+// is declared with literal, which is nil if that isn't known.
+func (fs *FunctionSymbol) Signature(literal *ast.FunctionLiteral) string {
 	params := make([]string, len(fs.paramTypes))
 	for i, p := range fs.paramTypes {
 		params[i] = p.String()
 		if i < len(fs.ParamNames) && fs.ParamNames[i] != "" {
 			params[i] = fs.ParamNames[i] + ": " + params[i]
 		}
-		if i < len(defaults) && defaults[i].Value != "" {
-			params[i] += " = " + defaults[i].Value
+		if literal.HasDefault(i) {
+			params[i] += " = " + literal.Parameters[i].Default.String()
 		}
 	}
 	ret := "Nothing"
