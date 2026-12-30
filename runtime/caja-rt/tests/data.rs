@@ -138,11 +138,11 @@ fn types_are_checked_while_running() {
         ),
         (
             "  const %n, 1\n  array %ns, [%n]\n  const %n, -1\n  get %n, %ns[%n]\n  ret %n",
-            Err("index out of range"),
+            Err("index out of range: -1 of 1 item"),
         ),
         (
             "  const %n, 1\n  array %ns, [%n]\n  const %n, 1000000000000000000000\n  get %n, %ns[%n]\n  ret %n",
-            Err("index out of range"),
+            Err("index out of range: 1000000000000000000000 of 1 item"),
         ),
         (
             "  const %n, 0.5\n  array %ns, [%n]\n  set %ns[%n], %n\n  ret %n",
@@ -150,11 +150,11 @@ fn types_are_checked_while_running() {
         ),
         (
             "  map %m, {}\n  const %s, \"k\"\n  get %n, %m[%s]\n  ret %n",
-            Err("key not found"),
+            Err("key not found: \"k\""),
         ),
         (
             "  map %cats, {}\n  const %s, \"k\"\n  set %cats[%s].name, %s\n  ret %s",
-            Err("key not found"),
+            Err("key not found: \"k\""),
         ),
         // The last of two equal keys wins, and keys are sorted.
         (

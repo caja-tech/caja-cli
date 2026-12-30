@@ -903,7 +903,7 @@ impl Members {
 
     fn pairs(&self, name: &str) -> Result<Headers> {
         let pair = |item: &Value| match item {
-            Value::Array(pair) => match pair.items.as_slice() {
+            Value::Array(pair) => match &*pair.items {
                 [Value::String(name), Value::String(value)] => {
                     Some((name.to_string(), value.to_string()))
                 }

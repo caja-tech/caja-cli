@@ -24,6 +24,12 @@ All notable changes to the Caja Language and CLI will be documented in this file
 - **Record and replay**: `caja run --record <file>` keeps the time, random numbers and network answers that a script got. `--replay <file>` runs it again with those, without touching anything outside, and shows what is different. It also works with `caja start` and `caja listen`.
 - **Servers use every core**: `http.listen` answers requests on several threads, as many as the machine has cores or as `CAJA_THREADS` says. Limiters still count exactly.
 - **Tasks use every core**: `async` and `|>>` compute on several threads when what they run is pure and takes long enough. The output is the same with any number of threads.
+- **`if` as a value**: `let shipping = if (total >= 100) { 0 } else { 7.9 }`. The value is the last expression of the branch that runs. Both branches must have the same type, unless the place asks for a union.
+- **`else if`**.
+- **Dates can be compared** with `<`, `<=`, `>` and `>=`.
+- **Trailing commas** in arrays and calls, as in structs, maps and enums.
+- **Arrays and maps of a union**: `let pets: [Pet] = [Cat { ... }, Dog { ... }]`.
+- **Short lambdas know their types**: in `query.map(lines, line => line.total)`, `line` has the type of the items, and the function can return a struct.
 - **`caja check`**: shows which lines of a script and its modules print, read the clock, use random numbers or files, or talk to the network, without running it. It also says whether the result is the same each time. `--json` is for programs.
 - **Clean stop**: on Ctrl+C or `SIGTERM`, `caja` started through npm now waits for the program to finish.
 - **Code folding for `#region`/`#endregion`** in the language server and the VS Code extension.
@@ -36,6 +42,9 @@ All notable changes to the Caja Language and CLI will be documented in this file
   - Mistakes that gave a wrong value now stop the program with an error: a missing map key, division by zero, a number that isn't whole where one is needed. `cast.to(data["age"], 0)` still gives the fallback for a missing key.
   - `time.format` and `time.parse` use patterns such as `YYYY-MM-DD`.
   - `date.today()` and all instants are in UTC.
+- **Breaking: every `return` is checked.** Only the last one of a function was, so an early `return nil` or a value of another type passed the compiler and failed later. A variable whose type can't be `nil` can't start as `nil` either.
+- **Going through a list takes linear time.** `array.tail`, `array.pop` and `array.slice` no longer copy a long list, so `@caja/query` goes through 80,000 items in 0.2 seconds instead of 107.
+- Errors in a module name its file, and no longer cause others in the file that imports it. `key not found` says which key, and `index out of range` which index.
 - `caja run` now accepts programs that use `doc.write`.
 - `caja build` no longer leaves an executable next to a web app, only `dist/`.
 - **Breaking: only `log` prints.** `caja run` no longer prints the value a script returns or ends with. Use `log.info` to see it.

@@ -62,6 +62,16 @@ func resolveNodeModule(baseDir string, moduleName string) (string, error) {
 
 // Resolve locates the on-disk file an import names, without reading or parsing it.
 //
+// SyntaxError tells that a module was found, but can't be parsed.
+type SyntaxError struct {
+	Path   string
+	Errors []ast.DiagnosticError
+}
+
+func (e *SyntaxError) Error() string {
+	return fmt.Sprintf("failed to parse module %s: %v", e.Path, e.Errors)
+}
+
 // Load is the usual entry point, but a caller that only needs to know which file an
 // import points at — building a dependency graph, for instance — would otherwise have to
 // parse every module just to learn its path.
@@ -97,7 +107,7 @@ func Load(baseDir string, moduleName string) (*ast.Program, string, error) {
 	modParser := parser.New(modTknzr)
 	modProgram := modParser.Parse()
 	if modParser.HasErrors() {
-		return nil, "", fmt.Errorf("failed to parse module %s: %v", moduleName, modParser.Errors())
+		return nil, "", &SyntaxError{Path: modPath, Errors: modParser.DiagnosticErrors()}
 	}
 
 	return modProgram, modPath, nil

@@ -7,6 +7,9 @@ import (
 	"caja-cli/internal/pipeline/lexer"
 	"caja-cli/internal/pipeline/modules"
 	"context"
+	"errors"
+	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 
@@ -39,10 +42,12 @@ type Analyzer struct {
 	privates            map[string]bool
 	unwrappedPipeArgs   map[ast.Node]symbol.Symbol
 	expectedTypeStack   []symbol.Symbol
-	streamStageTypes    map[*ast.StreamPipeExpression]symbol.Symbol
-	memoBindingAllowed  bool
-	topLevelAwaitAsync  map[ast.Node]bool
-	resolvedCallArgs    map[*ast.CallExpression][]callArgSource
+	// returns has an entry for each function around what is analyzed.
+	returns            []functionReturns
+	streamStageTypes   map[*ast.StreamPipeExpression]symbol.Symbol
+	memoBindingAllowed bool
+	topLevelAwaitAsync map[ast.Node]bool
+	resolvedCallArgs   map[*ast.CallExpression][]callArgSource
 	// typeDeclarations remembers where each named type was declared, giving
 	// go-to-definition on a type reference something to point at. Keyed by name
 	// rather than threaded through declareType because generic parameters and
@@ -164,10 +169,32 @@ func (a *Analyzer) Run(node ast.Node) {
 func (a *Analyzer) PrintErrors() {
 	if a.HasErrors() {
 		fmt.Println("Semantic errors found:")
-		for _, msg := range a.Errors() {
-			fmt.Printf("\t- %s\n", msg)
+		for _, err := range firstToFix(a.diagnosticErrors) {
+			fmt.Printf("\t- %s\n", err)
 		}
 	}
+}
+
+// firstToFix leaves out the errors that others may have caused: with errors in
+// a module, only those count, since nothing is known about what it exports.
+func firstToFix(all []ast.DiagnosticError) []ast.DiagnosticError {
+	var inModules []ast.DiagnosticError
+	folder, folderErr := os.Getwd()
+	for _, err := range all {
+		if err.File == "" || strings.HasSuffix(err.Message, "' has errors") {
+			continue
+		}
+		if short, relErr := filepath.Rel(folder, err.File); folderErr == nil && relErr == nil && len(short) < len(err.File) {
+			err.File = short
+		}
+		if !slices.Contains(inModules, err) {
+			inModules = append(inModules, err)
+		}
+	}
+	if len(inModules) > 0 {
+		return inModules
+	}
+	return all
 }
 
 // Errors returns the list of semantic errors found during analysis.
@@ -601,9 +628,15 @@ func (a *Analyzer) analyzeArrayLiteral(n *ast.ArrayLiteral) symbol.Symbol {
 	if array, ok := a.peekExpectedType().(*symbol.ArraySymbol); ok {
 		expected = array.ElementSymbol()
 	}
-	firstElSymbol := a.analyzeExpecting(n.Elements[0], expected)
-	for _, el := range n.Elements[1:] {
-		elSymbol := a.analyzeExpecting(el, expected)
+	elements := make([]symbol.Symbol, len(n.Elements))
+	for i, el := range n.Elements {
+		elements[i] = a.analyzeExpecting(el, expected)
+	}
+	if holdsVariants(expected, elements) {
+		return symbol.NewArraySymbol(expected)
+	}
+	firstElSymbol := elements[0]
+	for _, elSymbol := range elements[1:] {
 		if !firstElSymbol.Equals(elSymbol) {
 			a.reportError(n.Token, fmt.Sprintf("type error: array elements must have the same type, expected %s, got %s", firstElSymbol.Type(), elSymbol.Type()))
 		} else if symbol.IsVague(firstElSymbol) {
@@ -612,6 +645,20 @@ func (a *Analyzer) analyzeArrayLiteral(n *ast.ArrayLiteral) symbol.Symbol {
 	}
 
 	return symbol.NewArraySymbol(firstElSymbol)
+}
+
+// holdsVariants reports whether expected, the type that the place of a literal
+// asks for its items, is a union that all of them belong to. Together they
+// have no other type.
+func holdsVariants(expected symbol.Symbol, items []symbol.Symbol) bool {
+	inner := expected
+	if nullable, ok := expected.(*symbol.NullableSymbol); ok {
+		inner = nullable.Underlying
+	}
+	_, isUnion := inner.(*symbol.UnionSymbol)
+	return isUnion && !slices.ContainsFunc(items, func(item symbol.Symbol) bool {
+		return item.Type() == environment.ANY_OBJ || !expected.Equals(item)
+	})
 }
 
 // analyzeInterpolatedStringLiteral analyzes every embedded expression
@@ -645,11 +692,19 @@ func (a *Analyzer) analyzeMapLiteral(n *ast.MapLiteral) symbol.Symbol {
 	var firstKeySymbol symbol.Symbol
 	var firstValueSymbol symbol.Symbol
 	first := true
-
+	var values []symbol.Symbol
 	for _, keyNode := range n.Keys() {
-		valueNode := n.Pairs[keyNode]
+		values = append(values, a.analyzeExpecting(n.Pairs[keyNode], expected))
+	}
+	if holdsVariants(expected, values) {
+		for i := range values {
+			values[i] = expected
+		}
+	}
+
+	for i, keyNode := range n.Keys() {
 		keySym := a.analyzeExpecting(keyNode, nil)
-		valSym := a.analyzeExpecting(valueNode, expected)
+		valSym := values[i]
 
 		if first {
 			firstKeySymbol = keySym
@@ -736,14 +791,12 @@ func (a *Analyzer) analyzeFunctionLiteral(n *ast.FunctionLiteral) symbol.Symbol 
 
 		paramTypes = append(paramTypes, paramSymbol)
 		a.declare(param.Name, paramSymbol, true, n.Token)
+		a.markParameter(param.Name)
 		a.nodeSymbols[param] = paramSymbol
 	}
 
-	actualReturnSymbol := a.analyze(n.Body)
-
-	// Resolve the return type (which may reference n.TypeParameters, e.g.
-	// fn<T>(x: T) -> T) before popping the scope those type parameters were
-	// registered into - popScope() also clears that scope's type registry.
+	// The return type may have some of n.TypeParameters in it, so it belongs
+	// inside of the scope that has them.
 	var expectedReturnSymbol symbol.Symbol
 	if n.ReturnType.Text() != "" {
 		resolvedReturn, ok := a.resolveTypeExpr(n.Token, n.ReturnType)
@@ -751,9 +804,14 @@ func (a *Analyzer) analyzeFunctionLiteral(n *ast.FunctionLiteral) symbol.Symbol 
 			a.reportError(n.Token, fmt.Sprintf("type error: cannot resolve type name for %s", n.ReturnType.Text()))
 		}
 		expectedReturnSymbol = resolvedReturn
-	} else if expectedFnType != nil {
+	} else if expectedFnType != nil && !isOpen(expectedFnType.ReturnType()) {
 		expectedReturnSymbol = expectedFnType.ReturnType()
 	}
+
+	a.returns = append(a.returns, functionReturns{expected: expectedReturnSymbol})
+	actualReturnSymbol := a.analyze(n.Body)
+	returned := a.returns[len(a.returns)-1].found
+	a.returns = a.returns[:len(a.returns)-1]
 
 	a.functionDepth--
 	a.popScope()
@@ -777,9 +835,11 @@ func (a *Analyzer) analyzeFunctionLiteral(n *ast.FunctionLiteral) symbol.Symbol 
 			a.reportError(n.Token, "semantic error: function is missing a guaranteed return statement. All code paths must return a value.")
 		}
 
+		isWrong := a.checkReturns(returned, expectedReturnSymbol, isNothing)
+
 		// If it's Nothing, and we returned Any (empty return) or Nothing, it's fine.
 		// If it's Nothing, and we returned something else, it's an error.
-		if !expectedReturnSymbol.Equals(actualReturnSymbol) {
+		if !isWrong && !expectedReturnSymbol.Equals(actualReturnSymbol) {
 			condition1 := isNothing && !ast.GuaranteesReturn(n.Body)
 			condition2 := isNothing && actualReturnSymbol.Type() == environment.RETURN_VALUE_OBJ
 			if !condition1 && !condition2 {
@@ -800,6 +860,43 @@ func (a *Analyzer) analyzeFunctionLiteral(n *ast.FunctionLiteral) symbol.Symbol 
 	}
 
 	return fnSymbol
+}
+
+// functionReturns is what the return statements of a function are checked with.
+type functionReturns struct {
+	// expected is nil if the function doesn't say what it returns.
+	expected symbol.Symbol
+	found    []returned
+}
+
+type returned struct {
+	token lexer.Token
+	value symbol.Symbol
+}
+
+// isOpen reports whether a type that a function should return says nothing, or
+// not everything, about it.
+func isOpen(result symbol.Symbol) bool {
+	return result == nil || result.Type() == environment.ANY_OBJ || symbol.IsVague(result)
+}
+
+// checkReturns reports each return statement that gives another type than the
+// function, and whether there is one.
+func (a *Analyzer) checkReturns(found []returned, expected symbol.Symbol, isNothing bool) bool {
+	isWrong := false
+	for _, r := range found {
+		isEmpty := r.value.Type() == environment.RETURN_VALUE_OBJ
+		switch {
+		case isEmpty && isNothing, !isEmpty && expected.Equals(r.value):
+			continue
+		case isEmpty:
+			a.reportError(r.token, fmt.Sprintf("type error: function declared to return %s, but this returns nothing", expected))
+		default:
+			a.reportError(r.token, fmt.Sprintf("type error: function declared to return %s, but body returns %s", expected, r.value))
+		}
+		isWrong = true
+	}
+	return isWrong
 }
 
 // validateMemoFunction enforces the semantic rules for a 'memo'-modified
@@ -1039,7 +1136,7 @@ func (a *Analyzer) analyzeLetStatement(n *ast.LetStatement) symbol.Symbol {
 			a.popExpectedType()
 		}
 		if hasExplicitType {
-			if !explicitType.Equals(rhsType) && rhsType.Type() != environment.NULL_OBJ && rhsType.Type() != environment.ANY_OBJ {
+			if !explicitType.Equals(rhsType) && rhsType.Type() != environment.ANY_OBJ {
 				a.reportError(n.Token, fmt.Sprintf("type error: cannot assign %s to %s", rhsType.String(), explicitType.String()))
 			}
 		} else {
@@ -1152,13 +1249,19 @@ func (a *Analyzer) analyzeConstStatement(n *ast.ConstStatement) symbol.Symbol {
 	}
 
 	if n.Value != nil {
+		if hasExplicitType {
+			a.pushExpectedType(explicitType)
+		}
 		if fnLit, ok := n.Value.(*ast.FunctionLiteral); ok && fnLit.IsMemo {
 			a.memoBindingAllowed = true
 		}
 		rhsType := a.analyzeTopLevelValue(n.Value)
 		a.memoBindingAllowed = false
 		if hasExplicitType {
-			if !explicitType.Equals(rhsType) && rhsType.Type() != environment.NULL_OBJ && rhsType.Type() != environment.ANY_OBJ {
+			a.popExpectedType()
+		}
+		if hasExplicitType {
+			if !explicitType.Equals(rhsType) && rhsType.Type() != environment.ANY_OBJ {
 				a.reportError(n.Token, fmt.Sprintf("type error: cannot assign %s to %s", rhsType.String(), explicitType.String()))
 			}
 		} else {
@@ -1212,6 +1315,11 @@ func (a *Analyzer) analyzeImportStatement(n *ast.ImportStatement) symbol.Symbol 
 		defer func() { a.loading[modID] = false }()
 
 		modProgram, _, err := modules.Load(a.globalEnv.BaseDir, modPath)
+		var syntax *modules.SyntaxError
+		if errors.As(err, &syntax) {
+			a.reportModule(n.Token, modPath, syntax.Path, syntax.Errors)
+			return symbol.AnySymbol()
+		}
 		if err != nil {
 			a.reportError(n.Token, fmt.Sprintf("semantic error: failed to import '%s': %v", modPath, err))
 			return symbol.AnySymbol()
@@ -1260,8 +1368,7 @@ func (a *Analyzer) analyzeImportStatement(n *ast.ImportStatement) symbol.Symbol 
 		}
 
 		if len(modAnalyzer.diagnosticErrors) > 0 {
-			a.reportError(n.Token, fmt.Sprintf("semantic error: failed to analyze module %s", modPath))
-			a.diagnosticErrors = append(a.diagnosticErrors, modAnalyzer.diagnosticErrors...)
+			a.reportModule(n.Token, modPath, resolvedModPath, modAnalyzer.diagnosticErrors)
 			return symbol.AnySymbol()
 		}
 	}
@@ -1523,11 +1630,24 @@ func (a *Analyzer) analyzeReturnStatement(n *ast.ReturnStatement) symbol.Symbol 
 		a.reportError(n.Token, "semantic error: top-level return statements are forbidden inside modules")
 	}
 
+	// A special type for empty returns, so that it doesn't match normal ones
+	// as AnySymbol would.
+	var value symbol.Symbol = symbol.NewBasicSymbol(environment.RETURN_VALUE_OBJ)
+	inFunction := len(a.returns) > 0
 	if n.ReturnValue != nil {
-		return a.analyzeTopLevelValue(n.ReturnValue)
+		var expected symbol.Symbol
+		if inFunction {
+			expected = a.returns[len(a.returns)-1].expected
+		}
+		a.pushExpectedType(expected)
+		value = a.analyzeTopLevelValue(n.ReturnValue)
+		a.popExpectedType()
 	}
-	// Return a special token for empty returns so it doesn't match normal types using AnySymbol
-	return symbol.NewBasicSymbol(environment.RETURN_VALUE_OBJ)
+	if inFunction {
+		current := &a.returns[len(a.returns)-1]
+		current.found = append(current.found, returned{n.Token, value})
+	}
+	return value
 }
 
 // analyzeAssignStatement ensures the assigned variable has been declared
@@ -1870,6 +1990,9 @@ func (a *Analyzer) analyzeTypeAliasStatement(n *ast.TypeAliasStatement) symbol.S
 
 // analyzeExpressionStatement wraps the analysis of the inner expression.
 func (a *Analyzer) analyzeExpressionStatement(n *ast.ExpressionStatement) symbol.Symbol {
+	if conditional, ok := n.Expression.(*ast.IfExpression); ok {
+		return a.analyzeConditional(conditional, a.analyzeBlockStatement)
+	}
 	if n.Expression != nil {
 		return a.analyzeTopLevelValue(n.Expression)
 	}
@@ -1899,7 +2022,7 @@ func (a *Analyzer) analyzeIdentifier(n *ast.Identifier) symbol.Symbol {
 		a.noteCapture(n, entry)
 		if a.functionDepth > 0 && entry.FunctionDepth == 0 {
 			if !entry.IsConstant && !entry.IsImport && entry.Sym.Type() != environment.FUNCTION_OBJ && entry.Sym.Type() != environment.MODULE_OBJ {
-				a.reportError(n.Token, fmt.Sprintf("semantic error: pure functions cannot capture global/module variable '%s'", n.Value))
+				a.reportError(n.Token, fmt.Sprintf("semantic error: pure functions cannot capture global/module variable '%s'. Suggestion: declare it with 'const', or pass it as a parameter", n.Value))
 			}
 		}
 		a.nodeDefinitions[n] = entry.DefinitionToken
@@ -2054,6 +2177,9 @@ func (a *Analyzer) analyzeInfixExpression(n *ast.InfixExpression) symbol.Symbol 
 		return symbol.NewBasicSymbol(environment.NUMBER_OBJ)
 
 	case "<", ">", "<=", ">=":
+		if leftSymbol.Type() == environment.DATE_OBJ && rightSymbol.Type() == environment.DATE_OBJ {
+			return symbol.NewBasicSymbol(environment.BOOLEAN_OBJ)
+		}
 		if leftSymbol.Type() != environment.NUMBER_OBJ || rightSymbol.Type() != environment.NUMBER_OBJ {
 			a.reportError(n.Token, fmt.Sprintf("type error: operator '%s' requires two Numbers, got %s and %s", n.Operator, leftSymbol.Type(), rightSymbol.Type()))
 		}
@@ -2088,9 +2214,90 @@ func (a *Analyzer) analyzeInfixExpression(n *ast.InfixExpression) symbol.Symbol 
 	return symbol.AnySymbol()
 }
 
-// analyzeIfExpression recursively analyzes its condition and both branches.
-// It returns the type of the consequence branch.
+// analyzeIfExpression analyzes an if whose value something uses. That is the
+// one of the last expression in the branch that runs.
 func (a *Analyzer) analyzeIfExpression(n *ast.IfExpression) symbol.Symbol {
+	if n.Alternative == nil {
+		a.reportError(n.Token, "semantic error: an 'if' used as a value needs an 'else'")
+		a.analyzeConditional(n, a.analyzeBlockStatement)
+		return symbol.AnySymbol()
+	}
+	var branches []symbol.Symbol
+	a.analyzeConditional(n, func(block *ast.BlockStatement) symbol.Symbol {
+		value := a.analyzeBranchValue(block)
+		if value != nil {
+			branches = append(branches, value)
+		}
+		return value
+	})
+	switch len(branches) {
+	case 0:
+		a.reportError(n.Token, "semantic error: this 'if' has no value, because both of its branches return")
+		return symbol.AnySymbol()
+	case 1:
+		return branches[0]
+	}
+	result := a.commonType(branches[0], branches[1])
+	if result == nil {
+		a.reportError(n.Token, fmt.Sprintf("type error: the branches of this 'if' have different types, %s and %s", branches[0], branches[1]))
+		return symbol.AnySymbol()
+	}
+	return result
+}
+
+// analyzeBranchValue analyzes a branch of an if whose value something uses. It
+// gives nil for a branch that returns, and so has no value.
+func (a *Analyzer) analyzeBranchValue(block *ast.BlockStatement) symbol.Symbol {
+	if ast.GuaranteesReturn(block) {
+		a.analyzeBlockStatement(block)
+		return nil
+	}
+	a.pushScope()
+	defer a.popScope()
+	for i, statement := range block.Statements {
+		last, isExpression := statement.(*ast.ExpressionStatement)
+		if i == len(block.Statements)-1 && isExpression {
+			value := a.analyze(last.Expression)
+			if def, ok := value.(*symbol.StructDefSymbol); ok && def.Name == "Nothing" {
+				break
+			}
+			return value
+		}
+		a.analyze(statement)
+	}
+	a.reportError(block.Token, "semantic error: a branch of an 'if' used as a value must end with that value")
+	return symbol.AnySymbol()
+}
+
+// commonType returns the type of something that is either a one or an other,
+// or nil if there is none.
+func (a *Analyzer) commonType(one, other symbol.Symbol) symbol.Symbol {
+	expected := a.peekExpectedType()
+	switch {
+	case holdsVariants(expected, []symbol.Symbol{one, other}):
+		return expected
+	case one.Type() == environment.NULL_OBJ && other.Type() != environment.NULL_OBJ:
+		return orNil(other)
+	case other.Type() == environment.NULL_OBJ && one.Type() != environment.NULL_OBJ:
+		return orNil(one)
+	case one.Equals(other) && !symbol.IsVague(one):
+		return one
+	case other.Equals(one):
+		return other
+	}
+	return nil
+}
+
+func orNil(sym symbol.Symbol) symbol.Symbol {
+	if _, ok := sym.(*symbol.NullableSymbol); ok || sym.Type() == environment.ANY_OBJ {
+		return sym
+	}
+	return &symbol.NullableSymbol{Underlying: sym}
+}
+
+// analyzeConditional analyzes the condition, and each branch with the function
+// given. It returns the type of the first branch.
+func (a *Analyzer) analyzeConditional(n *ast.IfExpression, analyzeBranch func(*ast.BlockStatement) symbol.Symbol) symbol.Symbol {
 	condSymbol := a.analyze(n.Condition)
 	if a.reportNullable(n.Token, "condition", condSymbol) {
 		// already reported
@@ -2100,13 +2307,13 @@ func (a *Analyzer) analyzeIfExpression(n *ast.IfExpression) symbol.Symbol {
 
 	snapshot := a.snapshotMovedVars()
 
-	trueType := a.analyze(n.Consequence)
+	trueType := analyzeBranch(n.Consequence)
 
 	movedAfterIf := a.snapshotMovedVars()
 	a.restoreMovedVars(snapshot)
 
 	if n.Alternative != nil {
-		a.analyze(n.Alternative)
+		analyzeBranch(n.Alternative)
 	}
 
 	a.unionMovedVars(movedAfterIf)
@@ -2236,12 +2443,30 @@ func (a *Analyzer) analyzeCallExpression(n *ast.CallExpression) symbol.Symbol {
 	}
 
 	inferredTypes := make(map[string]symbol.Symbol)
+	hasTypeArguments := len(n.TypeArguments) > 0 && len(n.TypeArguments) == len(fnSymbol.TypeParameters)
+	if hasTypeArguments {
+		inferredTypes = a.resolveTypeArguments(n.Token, fnSymbol, n.TypeArguments)
+	}
 	argSymbols := make([]symbol.Symbol, len(argsToCheck))
 
 	for i, arg := range argsToCheck {
 		var expectedArgType symbol.Symbol
 		if fnSymbol != nil && i < len(fnSymbol.ParamTypes()) {
 			expectedArgType = fnSymbol.ParamTypes()[i]
+			if _, isFunction := arg.(*ast.FunctionLiteral); isFunction && len(fnSymbol.TypeParameters) > 0 {
+				// What the arguments before it say about the types, for the
+				// ones that it leaves out.
+				known := maps.Clone(inferredTypes)
+				if !hasTypeArguments {
+					for j, before := range argsToCheck[:i] {
+						if !isEmptyLiteral(before) {
+							// A conflict is reported below.
+							_ = inferTypes(fnSymbol.ParamTypes()[j], argSymbols[j], known)
+						}
+					}
+				}
+				expectedArgType = instantiate(expectedArgType, fnSymbol, known)
+			}
 			a.pushExpectedType(expectedArgType)
 		}
 
@@ -2276,10 +2501,8 @@ func (a *Analyzer) analyzeCallExpression(n *ast.CallExpression) symbol.Symbol {
 	// First pass: resolve explicit type arguments or infer generic type parameters
 	if len(fnSymbol.TypeParameters) > 0 {
 		if len(n.TypeArguments) > 0 {
-			if len(n.TypeArguments) != len(fnSymbol.TypeParameters) {
+			if !hasTypeArguments {
 				a.reportError(n.Token, fmt.Sprintf("arity error: expected %d generic type arguments, got %d", len(fnSymbol.TypeParameters), len(n.TypeArguments)))
-			} else {
-				inferredTypes = a.resolveTypeArguments(n.Token, fnSymbol, n.TypeArguments)
 			}
 		} else {
 			for i := range argsToCheck {
@@ -2726,6 +2949,17 @@ func (a *Analyzer) analyzePropertyAssignmentStatement(n *ast.PropertyAssignmentS
 	return symbol.AnySymbol()
 }
 
+// reportModule reports the errors of a module that can't be imported.
+func (a *Analyzer) reportModule(token lexer.Token, specifier, path string, found []ast.DiagnosticError) {
+	a.reportError(token, fmt.Sprintf("semantic error: '%s' has errors", specifier))
+	for _, err := range found {
+		if err.File == "" {
+			err.File = path
+		}
+		a.diagnosticErrors = append(a.diagnosticErrors, err)
+	}
+}
+
 // reportError formats and appends a semantic error with the token's line and column.
 func (a *Analyzer) reportError(token lexer.Token, msg string) {
 	a.diagnosticErrors = append(a.diagnosticErrors, ast.DiagnosticError{Token: token, Message: msg})
@@ -2741,7 +2975,9 @@ func (a *Analyzer) enforcePurity(node ast.Node, token lexer.Token) {
 			if entry.FunctionDepth < a.functionDepth {
 				a.reportError(token, fmt.Sprintf("semantic error: cannot mutate outer scope variable '%s' inside a function", n.Value))
 			}
-			if entry.IsConstant {
+			if entry.IsParameter {
+				a.reportError(token, fmt.Sprintf("semantic error: cannot change the parameter '%s'. Suggestion: return a new value, or change a copy: let copy = %s", n.Value, n.Value))
+			} else if entry.IsConstant {
 				a.reportError(token, fmt.Sprintf("semantic error: cannot mutate property/index of constant variable '%s'", n.Value))
 			}
 		}

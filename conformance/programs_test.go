@@ -1,0 +1,134 @@
+package conformance
+
+import (
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"caja-cli/internal/script"
+)
+
+// TestQuotesAPI runs the API in programs/lib, which uses the same prices as
+// price_quotes.caja.
+func TestQuotesAPI(t *testing.T) {
+	folder := t.TempDir()
+	lib := os.DirFS(filepath.Join("programs", helperDir))
+	if err := os.CopyFS(folder, lib); err != nil {
+		t.Fatal(err)
+	}
+	source, err := os.ReadFile(filepath.Join(folder, "quotes_api.caja"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := start(t, folder, string(source))
+	const key, secret = "X-Api-Key", "secret"
+	s.expect("GET", "/health", 401, `{"error":"missing X-Api-Key"}`)
+	s.expect("GET", "/health", 401, `{"error":"wrong X-Api-Key"}`, key, "guess")
+	s.expect("GET", "/health", 200, `{"ok":true}`, key, secret)
+	s.expect("GET", "/products/mug", 200, `{"name":"Mug","price":12.5,"sku":"MUG","taxFree":false}`, key, secret)
+	s.expect("GET", "/products/cup", 404, `{"error":"no product CUP"}`, key, secret)
+
+	for body, want := range map[string]string{
+		`{"state":"NY","lines":[{"sku":"MUG","quantity":10}]}`: `200 {"couponDiscount":0,"lines":[{"discount":6.25,"product":{"name":"Mug","price":12.5,"sku":"MUG","taxFree":false},"quantity":10,"total":118.75}],"shipping":0,"subtotal":118.75,"tax":10.54,"tierDiscount":0,"total":129.29}`,
+		`{"state":"NY","lines":[{"sku":"CUP"},{"sku":"MUG"}]}`: `422 {"errors":["no product 'CUP'","quantity of MUG must be more than 0"]}`,
+		`{"state":"TX","lines":[{"sku":"MUG","quantity":10}]}`: `422 {"errors":["no tax rate for 'TX'"]}`,
+		`{}`: `422 {"errors":["no tax rate for ''"]}`,
+	} {
+		request, err := http.NewRequest("POST", "http://"+s.address+"/quotes", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set(key, secret)
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		answer, err := io.ReadAll(response.Body)
+		response.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := fmt.Sprintf("%d %s", response.StatusCode, answer); got != want {
+			t.Errorf("%s gives\n%s\nwant\n%s", body, got, want)
+		}
+	}
+}
+
+// TestRefusedPrograms checks what the compiler must not let through.
+func TestRefusedPrograms(t *testing.T) {
+	const types = "type A struct { n Number }\ntype B struct { s String }\nunion E = A | B\nlet yes = true\n"
+	for name, test := range map[string]struct{ source, want string }{
+		"early return of another type":  {"let f = fn(n: Number) -> Number {\n\tif (n == 0) { return \"zero\" }\n\treturn n\n}", "[Line 6, Column 16] type error: function declared to return Number, but body returns String"},
+		"early return of nil":           {"let f = fn(n: Number) -> A {\n\tif (n == 0) { return nil }\n\treturn A{n: 1}\n}", "[Line 6, Column 16] type error: function declared to return A, but body returns Nil"},
+		"early return of nothing":       {"let f = fn(n: Number) -> Number {\n\tif (n == 0) { return }\n\treturn n\n}", "[Line 6, Column 16] type error: function declared to return Number, but this returns nothing"},
+		"a value for nothing":           {"let f = fn(n: Number) -> Nothing {\n\tif (n == 0) { return 5 }\n}", "[Line 6, Column 16] type error: function declared to return Nothing, but body returns Number"},
+		"return in a lambda":            {"let f = fn(g: fn(Number) -> Number) -> Number { return g(1) }\nlet x = f(n => {\n\tif (n == 1) { return \"x\" }\n\treturn 1\n})", "[Line 7, Column 16] type error: function declared to return Number, but body returns String"},
+		"nil in a variable":             {"let a: A = nil", "[Line 5, Column 1] type error: cannot assign Nil to A"},
+		"branches of different types":   {"let n = if (yes) { 1 } else { \"x\" }", "[Line 5, Column 9] type error: the branches of this 'if' have different types, Number and String"},
+		"a branch that can be nil":      {"let n: A = if (yes) { A{n: 1} } else { nil }", "[Line 5, Column 1] type error: cannot assign A? to A"},
+		"if without else":               {"let n = if (yes) { 1 }", "[Line 5, Column 9] semantic error: an 'if' used as a value needs an 'else'"},
+		"a branch without a value":      {"let n = if (yes) { let y = 1 } else { 2 }", "[Line 5, Column 18] semantic error: a branch of an 'if' used as a value must end with that value"},
+		"branches that return":          {"let f = fn() -> Number {\n\tlet n = if (yes) { return 1 } else { return 2 }\n\treturn n\n}", "semantic error: this 'if' has no value, because both of its branches return"},
+		"variants without a union":      {"let x = [A{n: 1}, B{s: \"\"}]", "type error: array elements must have the same type, expected A, got B"},
+		"something else than a variant": {"let x: [E] = [A{n: 1}, 5]", "type error: array elements must have the same type, expected A, got Number"},
+		"a date with a number":          {"let x = '2026-01-01' < 5", "type error: operator '<' requires two Numbers, got Date and Number"},
+		"changing a parameter":          {"let f = fn(a: A) -> A {\n\ta.n = 5\n\treturn a\n}", "[Line 6, Column 6] semantic error: cannot change the parameter 'a'. Suggestion: return a new value, or change a copy: let copy = a"},
+		"a variable of the module":      {"let f = fn() -> Boolean { return yes }", "semantic error: pure functions cannot capture global/module variable 'yes'. Suggestion: declare it with 'const', or pass it as a parameter"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := refusal(t, map[string]string{"main.caja": types + test.source}); !strings.Contains(got, test.want) {
+				t.Errorf("got\n%s\nwant\n%s", got, test.want)
+			}
+		})
+	}
+}
+
+// TestErrorsInModules checks that an error names the file it is in, and that
+// none is shown that it only causes.
+func TestErrorsInModules(t *testing.T) {
+	const main = "import \"./shop\"\nlet p = shop.Product { price: 1 }\nlet q = shop.double(2)\n"
+	for name, test := range map[string]struct{ module, want string }{
+		"syntax": {"let x = 1\nlet y = [1, 2\n", "shop.caja, Line 3, Column 1] "},
+		"types":  {"let double = fn(n: Number) -> Number {\n\treturn \"x\"\n}\n", "shop.caja, Line 2, Column 2] type error: function declared to return Number, but body returns String\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := refusal(t, map[string]string{"main.caja": main, "shop.caja": test.module})
+			if !strings.Contains(got, test.want) || strings.Contains(got, "undefined struct") || strings.Contains(got, "undeclared") {
+				t.Errorf("got\n%s\nwant only\n%s", got, test.want)
+			}
+		})
+	}
+}
+
+// refusal returns what the compiler shows for a program that has errors.
+func refusal(t *testing.T, files map[string]string) string {
+	t.Helper()
+	folder := t.TempDir()
+	for name, source := range files {
+		if err := os.WriteFile(filepath.Join(folder, name), []byte(source), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shown, err := os.Create(filepath.Join(folder, "shown"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer shown.Close()
+	// The errors go to standard output.
+	stdout := os.Stdout
+	os.Stdout = shown
+	_, _, _, err = script.ParseWithDir(files["main.caja"], folder, filepath.Join(folder, "main.caja"))
+	os.Stdout = stdout
+	if err == nil {
+		t.Error("the compiler accepts it")
+	}
+	text, err := os.ReadFile(shown.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(text)
+}

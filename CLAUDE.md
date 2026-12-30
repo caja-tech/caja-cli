@@ -40,7 +40,7 @@ Programs run on a runtime written in Rust, so users need no other tools. Read [d
 
 - **[internal/ilruntime](internal/ilruntime/ilruntime.go)** — finds `caja-rt` (`CAJA_RT`, or next to `caja`) and runs it, for `start`, `run`, `build`, `serve` and `listen`. For `build --os/--arch` it downloads the runtime for another system from npm.
 - **[internal/bundle](internal/bundle/bundle.go)** — puts a program's IL into a copy of `caja-rt`, which makes the executable that `caja build` writes. Signs it again on macOS.
-- **[runtime](runtime)** — the Rust workspace: reader, verifier and interpreter. Run `cargo test` from inside it. `fuse.rs` joins instructions while loading, to run faster. `trace.rs` writes the events of `--trace`, `explain.rs` finds the causes for `--explain`, `recording.rs` has `--record` and `--replay`, `workers.rs` the threads of a server, and `errands.rs` those that compute for tasks.
+- **[runtime](runtime)** — the Rust workspace: reader, verifier and interpreter. Run `cargo test` from inside it. `fuse.rs` joins instructions while loading, to run faster. `items.rs` lets a part of an array use the memory of the whole. `trace.rs` writes the events of `--trace`, `explain.rs` finds the causes for `--explain`, `recording.rs` has `--record` and `--replay`, `workers.rs` the threads of a server, and `errands.rs` those that compute for tasks.
 - **[benchmarks](benchmarks/main.go)** — `go run ./benchmarks` measures the speed of the runtime, and compares it with another one.
 - **[conformance](conformance/README.md)** — programs with hand-written expected results, and all other tests that run whole programs.
 

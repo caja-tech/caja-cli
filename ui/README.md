@@ -398,11 +398,8 @@ const countryOptions = fn(countries: [String]) -> [View] {
 let dropdown = select(countryOptions(["Brazil", "Canada", "Denmark"]))
 ```
 
-One gotcha worth knowing: an `if`/`if-else` written as a bare statement inside `{ }` is **not**
-rejected by the parser (Caja treats `if` as an expression, not only a statement), but currently
-isn't supported: the build stops with `not supported yet: if as a value`. That is a gap in the
-trailing-block language feature itself, not specific to this library. Avoid it inside `{ }`; build
-any conditional child with a `let` beforehand instead, same as the data-driven case above.
+An `if` with an `else` works inside `{ }` as well, and gives the child of the branch that runs. Both
+branches must give one.
 
 ### Wildcard import — the simpler alternative
 

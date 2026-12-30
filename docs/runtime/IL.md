@@ -342,6 +342,7 @@ A built-in used as a value, as in `let up = string.toUpper`, becomes a function 
 
 - Positions count from 0, and characters are code points. A range includes its start and excludes its end.
 - `string.charAt` and `string.substring` trap outside of the text. `array.slice` gives an empty array for a range that isn't inside the array.
+- `array.tail`, `array.pop` and `array.slice` of a long array don't copy it: the result uses the same memory until one of the two changes. Going through an array with `array.tail` takes a time that grows with its length only.
 - `array.head` and `array.last` of an empty array trap. `array.pop` and `array.tail` of one give an empty array.
 - `string.split` with an empty separator gives the characters. Without a match, it gives the whole text.
 - `string.replace` replaces every match. An empty search matches before each character and at the end.
@@ -486,7 +487,7 @@ error: division by zero
 
 A stack of more than 21 calls shows the 10 innermost and the 10 outermost. Exit code 2 means that the program never ran: wrong usage, or a missing or invalid file.
 
-The conformance suite fixes the wording of each message: `division by zero`, `number too large`, `result is undefined`, `too many nested calls`, `index out of range`, `index must be a whole number`, `key not found`, `value is nil`, `expected T, found ...`, `a variable is read before it has a value`, `the array is empty`, `expected a whole number, found ...`, `invalid date pattern ...`, `invalid date ...`, `date out of range`, `duration out of range`, `invalid format ...`, `invalid JSON ...`, `a function has no JSON form`, `a task has no JSON form`, `too many tasks`, `every task is waiting for another`, `cannot write '...': ...`.
+The conformance suite fixes the wording of each message: `division by zero`, `number too large`, `result is undefined`, `too many nested calls`, `index out of range: 3 of 2 items`, `index must be a whole number`, `key not found: "zzz"`, `value is nil`, `expected T, found ...`, `a variable is read before it has a value`, `the array is empty`, `expected a whole number, found ...`, `invalid date pattern ...`, `invalid date ...`, `date out of range`, `duration out of range`, `invalid format ...`, `invalid JSON ...`, `a function has no JSON form`, `a task has no JSON form`, `too many tasks`, `every task is waiting for another`, `cannot write '...': ...`.
 
 The verifier reports the IL line instead, because its errors mean a compiler bug or a hand-edited file.
 

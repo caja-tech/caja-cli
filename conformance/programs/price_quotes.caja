@@ -1,0 +1,114 @@
+import "log"
+import "./lib/pricing"
+
+let spring = pricing.Coupon { code: "SPRING", percent: 10, minimum: 50, expires: '2026-06-30' }
+
+let show = fn(name: String, order: pricing.Order) -> Nothing {
+	let q = pricing.quote(order)
+	log.info(name, [q.subtotal, q.tierDiscount, q.couponDiscount, q.shipping, q.tax, q.total])
+}
+
+show("everything", pricing.Order {
+	tier: pricing.Tier.Gold,
+	state: "NY",
+	lines: [
+		pricing.Line { sku: "BOOK", quantity: 2 },
+		pricing.Line { sku: "MUG", quantity: 12 },
+		pricing.Line { sku: "LAMP", quantity: 1 },
+	],
+	coupon: spring,
+	placed: '2026-06-30',
+})
+
+show("coupon a day late", pricing.Order {
+	tier: pricing.Tier.Gold,
+	state: "NY",
+	lines: [
+		pricing.Line { sku: "BOOK", quantity: 2 },
+		pricing.Line { sku: "MUG", quantity: 12 },
+		pricing.Line { sku: "LAMP", quantity: 1 },
+	],
+	coupon: spring,
+	placed: '2026-07-01',
+})
+
+show("no coupon", pricing.Order {
+	tier: pricing.Tier.Silver,
+	state: "CA",
+	lines: [
+		pricing.Line { sku: "LAMP", quantity: 1 },
+	],
+	coupon: nil,
+	placed: '2026-06-01',
+})
+
+show("below the minimum", pricing.Order {
+	tier: pricing.Tier.Regular,
+	state: "CA",
+	lines: [
+		pricing.Line { sku: "BOOK", quantity: 1 },
+	],
+	coupon: spring,
+	placed: '2026-06-01',
+})
+
+show("free shipping from 100", pricing.Order {
+	tier: pricing.Tier.Regular,
+	state: "OR",
+	lines: [
+		pricing.Line { sku: "MUG", quantity: 8 },
+	],
+	coupon: nil,
+	placed: '2026-06-01',
+})
+
+show("nine", pricing.Order {
+	tier: pricing.Tier.Regular,
+	state: "NY",
+	lines: [
+		pricing.Line { sku: "MUG", quantity: 9 },
+	],
+	coupon: nil,
+	placed: '2026-06-01',
+})
+
+show("ten", pricing.Order {
+	tier: pricing.Tier.Regular,
+	state: "NY",
+	lines: [
+		pricing.Line { sku: "MUG", quantity: 10 },
+	],
+	coupon: nil,
+	placed: '2026-06-01',
+})
+
+show("fifty", pricing.Order {
+	tier: pricing.Tier.Regular,
+	state: "NY",
+	lines: [
+		pricing.Line { sku: "MUG", quantity: 50 },
+	],
+	coupon: nil,
+	placed: '2026-06-01',
+})
+
+show("a hundred", pricing.Order {
+	tier: pricing.Tier.Regular,
+	state: "NY",
+	lines: [
+		pricing.Line { sku: "MUG", quantity: 100 },
+	],
+	coupon: nil,
+	placed: '2026-06-01',
+})
+
+show("no lines", pricing.Order {
+	tier: pricing.Tier.Regular,
+	state: "NY",
+	lines: [],
+	coupon: nil,
+	placed: '2026-06-01',
+})
+
+# An unknown state must not get a tax of nothing.
+show("nowhere", pricing.Order { tier: pricing.Tier.Regular, state: "TX", lines: [], coupon: nil, placed: '2026-06-01' })

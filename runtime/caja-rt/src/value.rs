@@ -15,6 +15,7 @@ use std::sync::Arc;
 
 use crate::http::client::Client;
 use crate::http::limits::{Limiter, Pass};
+use crate::items::Items;
 use crate::number::Number;
 use crate::time::{Date, Duration, Instant};
 use crate::trap::Failure;
@@ -57,7 +58,7 @@ pub enum Key {
 
 #[derive(Clone, Debug)]
 pub struct Array {
-    pub items: Vec<Value>,
+    pub items: Items,
     _live: Live,
 }
 
@@ -184,6 +185,10 @@ impl Value {
     }
 
     pub fn array(items: Vec<Value>) -> Value {
+        Value::from_items(Items::Own(items))
+    }
+
+    pub(crate) fn from_items(items: Items) -> Value {
         Value::Array(Rc::new(Array {
             items,
             _live: Live::new(),
@@ -377,7 +382,7 @@ impl Key {
 
 impl Drop for Array {
     fn drop(&mut self) {
-        release(self.items.drain(..));
+        release(self.items.take());
     }
 }
 
@@ -440,7 +445,7 @@ fn empty(mut value: Value, pending: &mut Vec<Value>) {
     match &mut value {
         Value::Array(array) => {
             if let Some(array) = Rc::get_mut(array) {
-                keep(&mut array.items.drain(..));
+                keep(&mut array.items.take());
             }
         }
         Value::Map(map) => {
@@ -523,7 +528,7 @@ impl Hash for Value {
                 Value::Duration(duration) => duration.hash(state),
                 Value::Array(array) => {
                     array.items.len().hash(state);
-                    pending.extend(&array.items);
+                    pending.extend(array.items.iter());
                 }
                 Value::Map(map) => {
                     map.entries.len().hash(state);
@@ -561,7 +566,8 @@ fn same_level<'a>(a: &'a Value, b: &'a Value, pending: &mut Vec<(&'a Value, &'a 
         (Value::Duration(a), Value::Duration(b)) => a == b,
         (Value::Array(a), Value::Array(b)) => {
             Rc::ptr_eq(a, b)
-                || a.items.len() == b.items.len() && same_items(&mut a.items.iter().zip(&b.items))
+                || a.items.len() == b.items.len()
+                    && same_items(&mut a.items.iter().zip(b.items.iter()))
         }
         (Value::Map(a), Value::Map(b)) => {
             Rc::ptr_eq(a, b)

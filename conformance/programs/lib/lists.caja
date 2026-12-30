@@ -1,0 +1,21 @@
+# What the package @caja/query has, written the same way.
+import "array"
+
+private let mapInto = fn<T, K>(items: [T], change: fn(T) -> K, done: [K]) -> [K] {
+	if (array.len(items) == 0) { return done }
+	return mapInto(array.tail(items), change, array.push(done, change(items[0])))
+}
+
+let each = fn<T, K>(items: [T], change: fn(T) -> K) -> [K] { return mapInto(items, change, []) }
+
+private let filterInto = fn<T>(items: [T], keep: fn(T) -> Boolean, done: [T]) -> [T] {
+	if (array.len(items) == 0) { return done }
+	return filterInto(array.tail(items), keep, if (keep(items[0])) { array.push(done, items[0]) } else { done })
+}
+
+let filter = fn<T>(items: [T], keep: fn(T) -> Boolean) -> [T] { return filterInto(items, keep, []) }
+
+let reduce = fn<T, K>(items: [T], join: fn(T, K) -> K, sum: K) -> K {
+	if (array.len(items) == 0) { return sum }
+	return reduce(array.tail(items), join, join(items[0], sum))
+}

@@ -257,7 +257,7 @@ func TestReplaysAChangedProgram(t *testing.T) {
 			"replay: the first difference of doc\n  recorded: doc.write(report.txt, one) at main.caja:7\n  now:      nothing more\n",
 		}},
 		{"a failure", `doc.write("report.txt", "one")`, "let list: [Number] = [1]\nlog.info(\"none\", list[1])", 3, []string{
-			"error: index out of range\n", "replay: the program ends in another way\n  recorded: no error\n  now:      error: index out of range\n",
+			"error: index out of range: 1 of 1 item\n", "replay: the program ends in another way\n  recorded: no error\n  now:      error: index out of range: 1 of 1 item\n",
 		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {

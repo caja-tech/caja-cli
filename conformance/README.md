@@ -19,6 +19,8 @@ go test ./conformance -run 'TestPrograms/numbers'
 | `name.effects` | What `caja check` must find, without the lines that log: `time main.caja:3`. Missing means nothing |
 | `lib/` | Modules that programs import |
 | `samples/` | Larger programs, one folder each, which only have to run or compile. The language server's tests read them too |
+| `programs/` | Programs like those people write: prices, the life of an order, an API |
+| `programs_test.go` | The API in `programs/lib`, and what the compiler must refuse |
 | `samples_test.go` | Runs every sample, except that it only compiles the ones that need a server |
 | `fixes_test.go` | One test for each bug in [fixes](../fixes), with the program inside the test |
 | `samples_http_test.go`, `http_test.go`, `webapp_test.go` | Servers, clients, web apps and the `@caja/js` package |

@@ -79,13 +79,13 @@ if (a > 5) {
 			name: "Explicit type at variable declaration with custom type and structs",
 			input: `
 type MyType fn(Number) -> Number
-let a: MyType = nil
+let a: MyType? = nil
 
 type Person struct {
 	name String
 	age Number
 }
-let b: Person = nil
+let b: Person? = nil
 `,
 			expectedErrors: []string{},
 		},
@@ -484,7 +484,7 @@ f(myStruct)
 return myStruct.value
 `,
 			expectedErrors: []string{
-				"semantic error: cannot mutate property/index of constant variable 's'",
+				"semantic error: cannot change the parameter 's'",
 			},
 		},
 		{

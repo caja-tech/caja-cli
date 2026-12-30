@@ -1362,6 +1362,35 @@ func (g *generator) conditional(n *ast.IfExpression) {
 	g.place(end)
 }
 
+// choice compiles an if whose value something uses: that of the last
+// expression in the branch that runs.
+func (g *generator) choice(n *ast.IfExpression, target func(Type) string) string {
+	result, _ := g.symbolOf(n)
+	register := target(g.typeFor(result))
+	condition := g.operand(n.Condition, Boolean)
+	otherwise, end := g.newLabel("else"), g.newLabel("end")
+	g.emit("brfalse", Register(condition), Target(string(otherwise)))
+	g.branch(n.Consequence, result, register)
+	g.emit("jmp", Target(string(end)))
+	g.place(otherwise)
+	g.branch(n.Alternative, result, register)
+	g.place(end)
+	return register
+}
+
+func (g *generator) branch(block *ast.BlockStatement, result symbol.Symbol, destination string) {
+	if ast.GuaranteesReturn(block) {
+		g.block(block)
+		return
+	}
+	b := g.current
+	b.scopes = append(b.scopes, map[string]binding{})
+	last := len(block.Statements) - 1
+	g.statements(block.Statements[:last])
+	g.evaluateAs(block.Statements[last].(*ast.ExpressionStatement).Expression, result, destination)
+	b.scopes = b.scopes[:len(b.scopes)-1]
+}
+
 // --- expressions ---
 
 // value evaluates an expression that must have a value.
@@ -1562,8 +1591,8 @@ func (g *generator) produce(expression ast.Expression, destination string) strin
 		return constant(Any, "nil")
 	case *ast.ArrayLiteral:
 		item := symbol.Symbol(symbol.AnySymbol())
-		if len(n.Elements) > 0 {
-			item, _ = g.symbolOf(n.Elements[0])
+		if found, ok := g.symbolOf(n); ok && len(n.Elements) > 0 {
+			item = found.(*symbol.ArraySymbol).ElementSymbol()
 		}
 		register := target(Array{g.typeFor(item)})
 		g.array(n, item, register)
@@ -1591,7 +1620,7 @@ func (g *generator) produce(expression ast.Expression, destination string) strin
 		function, captured := g.function("", n, false)
 		return g.closure(function, captured, target)
 	case *ast.IfExpression:
-		g.unsupported("if as a value")
+		return g.choice(n, target)
 	case *ast.StreamPipeExpression:
 		return g.stream(n, target)
 	case *ast.AsyncExpression:
@@ -1826,6 +1855,12 @@ func (g *generator) infix(n *ast.InfixExpression, target func(Type) string) stri
 		g.unsupported(fmt.Sprintf("the operator '%s'", n.Operator))
 	}
 	left, right := g.value(n.Left), g.value(n.Right)
+	if operator.result == Boolean && g.typeIn(left) == Date && g.typeIn(right) == Date && n.Operator != "==" && n.Operator != "!=" {
+		// a < b is b - a > 0, and the days from b to a are a - b.
+		days, zero := g.callBuiltin("date.diffDays", signatures()["date.diffDays"][0], []string{right, left}, g.temporary), g.newRegister("", Number)
+		g.emit("const", Register(zero), "0")
+		left, right = days, zero
+	}
 	operands := Type(Number)
 	switch n.Operator {
 	case "==", "!=":

@@ -14,6 +14,8 @@ type ScopeEntry struct {
 	IsImport        bool
 	FilePath        string
 	IsMoved         bool
+	// IsParameter tells a parameter from other constants, for messages.
+	IsParameter bool
 	// WildcardModules records the bound module names (the alias when `as` was
 	// used, since that is what the reader must type to qualify) that
 	// wildcard-imported this name. Empty means the binding is explicit — a
@@ -157,6 +159,14 @@ func (a *Analyzer) declare(name string, sym symbol.Symbol, isConstant bool, defT
 		filePath = a.globalEnv.FileName
 	}
 	a.scopes[last][name] = ScopeEntry{Sym: sym, IsConstant: isConstant, FunctionDepth: a.functionDepth, DefinitionToken: defToken, FilePath: filePath}
+}
+
+// markParameter notes that the name just declared is a parameter.
+func (a *Analyzer) markParameter(name string) {
+	last := len(a.scopes) - 1
+	entry := a.scopes[last][name]
+	entry.IsParameter = true
+	a.scopes[last][name] = entry
 }
 
 // declareImport registers an imported variable name in the current scope.

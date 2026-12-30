@@ -1518,6 +1518,9 @@ func (p *Parser) parseExpressionList(end lexer.TokenType) []ast.Expression {
 	list = append(list, p.parseExpression(lexer.LOWEST_PRECEDENCE))
 	for p.peekToken.Type == lexer.COMMA {
 		p.nextToken() // Move to the comma
+		if p.peekToken.Type == end {
+			break // It was a trailing comma.
+		}
 		p.nextToken() // Move past the comma to the next expression
 
 		list = append(list, p.parseExpression(lexer.LOWEST_PRECEDENCE))
@@ -1552,6 +1555,9 @@ func (p *Parser) parseCallArgumentList(end lexer.TokenType) ([]ast.Expression, [
 
 	for p.peekToken.Type == lexer.COMMA {
 		p.nextToken() // Move to the comma
+		if p.peekToken.Type == end {
+			break // It was a trailing comma.
+		}
 		p.nextToken() // Move past the comma to the next argument
 
 		if !p.parseCallArgument(&positional, &named) {
@@ -1837,6 +1843,7 @@ func (p *Parser) parsePropertyExpression(left ast.Expression) ast.Expression {
 // parseIfExpression parses an 'if' expression, expecting an opening parenthesis,
 // a condition, a closing parenthesis, and a block statement for the consequence.
 // It also parses an optional 'else' block if the 'else' keyword is present.
+// "else if" is an 'else' block that holds only another 'if'.
 func (p *Parser) parseIfExpression() ast.Expression {
 	expression := &ast.IfExpression{Token: p.currToken}
 
@@ -1861,6 +1868,19 @@ func (p *Parser) parseIfExpression() ast.Expression {
 
 	if p.peekToken.Type == lexer.ELSE {
 		p.nextToken()
+
+		if p.peekToken.Type == lexer.IF {
+			p.nextToken()
+			inner := p.parseIfExpression()
+			if inner == nil {
+				return nil
+			}
+			token := inner.(*ast.IfExpression).Token
+			expression.Alternative = &ast.BlockStatement{Token: token, Statements: []ast.Statement{
+				&ast.ExpressionStatement{Token: token, Expression: inner},
+			}}
+			return expression
+		}
 
 		if !p.expectPeek(lexer.LBRACE) {
 			p.reportError(p.peekToken, fmt.Sprintf("expected '{', got %s", p.currToken.Type))

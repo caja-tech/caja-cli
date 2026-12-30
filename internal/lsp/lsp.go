@@ -242,6 +242,9 @@ func (h *CajaHandler) validateDocument(ctx context.Context, uri string) {
 	// nobody. Analysis still runs, because hover and completion work off its symbol table.
 	if !p.HasErrors() {
 		for _, err := range a.DiagnosticErrors() {
+			if err.File != "" {
+				continue // Its place is in a module. The import has an error too.
+			}
 			diagnostics = append(diagnostics, toLSPDiagnostic(ix, err))
 		}
 	}

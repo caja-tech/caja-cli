@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::fmt::Write;
 use std::rc::Rc;
 
+use crate::items::{Items, part};
 use crate::json;
 use crate::number::{Number, NumberError};
 use crate::program::{NativeFunction, SystemCall};
@@ -81,15 +82,24 @@ pub fn native(name: &str) -> Option<NativeFunction> {
         "array.head" => native!(|Array(array)| one_of(array.items.first())),
         "array.last" => native!(|Array(array)| one_of(array.items.last())),
         "array.join" => native!(|Array(array), Array(other)| {
-            Rc::make_mut(array).items.extend_from_slice(&other.items);
+            Rc::make_mut(array)
+                .items
+                .own()
+                .extend_from_slice(&other.items);
             Ok(Array(array.clone()))
         }),
         "array.len" => native!(|Array(array)| count(array.items.len())),
         "array.pop" => native!(|Array(array)| {
-            if !array.items.is_empty() {
-                Rc::make_mut(array).items.pop();
+            if let Some(crate::value::Array {
+                items: Items::Own(items),
+                ..
+            }) = Rc::get_mut(array)
+            {
+                items.pop();
+                return Ok(Array(array.clone()));
             }
-            Ok(Array(array.clone()))
+            let end = array.items.len().saturating_sub(1);
+            Ok(part(array, 0..end))
         }),
         "array.push" => native!(|Array(array), item| {
             Rc::make_mut(array).items.push(item.clone());
@@ -97,14 +107,11 @@ pub fn native(name: &str) -> Option<NativeFunction> {
         }),
         "array.slice" => native!(|Array(array), Value::Number(start), Value::Number(end)| {
             let range = position(*start)?..position(*end)?;
-            Ok(Value::array(
-                array.items.get(range).unwrap_or_default().to_vec(),
-            ))
+            Ok(part(array, range))
         }),
         "array.tail" => native!(|Array(array)| {
-            Ok(Value::array(
-                array.items.get(1..).unwrap_or_default().to_vec(),
-            ))
+            let end = array.items.len();
+            Ok(part(array, 1..end))
         }),
         "cast.to" => native!(|value, fallback| {
             Ok(cast(value, fallback).unwrap_or_else(|| fallback.clone()))

@@ -1,0 +1,8 @@
+[INFO] sizes [small, medium, large]
+[INFO] kinds [negative, zero, positive]
+[INFO] sum 6
+[INFO] half [-1, 102]
+[INFO] nil nil
+[INFO] pet Dog { name: Rex }
+[INFO] list []
+[INFO] inside 1 of 2

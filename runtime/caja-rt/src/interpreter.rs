@@ -28,7 +28,7 @@ use crate::scheduler::{Context, Reply, Role, Scheduler, Stage, Stream, TURN};
 use crate::trace::Tracer;
 pub use crate::trap::Trap;
 use crate::trap::{Calls, Failure};
-use crate::value::{Active, Closure, Origin, Router, Task, TaskState, Value};
+use crate::value::{Active, Closure, Key, Origin, Router, Task, TaskState, Value};
 use crate::workers::{Order, Threads, Workers};
 
 /// How much a program may use before it traps.
@@ -1378,7 +1378,7 @@ impl<'a> Machine<'a> {
             }
             (Value::Map(map), Step::Item(key)) => {
                 let key = map_key(self.get(key))?;
-                map.entries.get(&key).ok_or_else(|| MISSING_KEY.to_string())
+                map.entries.get(&key).ok_or_else(|| missing_key(&key))
             }
             (Value::Nil, _) => Err(NIL.to_string()),
             _ => unreachable!("the verifier checks the type of every level"),
@@ -1396,7 +1396,7 @@ impl<'a> Machine<'a> {
                 }
                 (Value::Array(array), Step::Item(index)) => {
                     let index = array_index(self.number(index), array.items.len())?;
-                    &mut Rc::make_mut(array).items[index]
+                    &mut Rc::make_mut(array).items.own()[index]
                 }
                 (Value::Map(map), Step::Item(key)) => {
                     let key = map_key(self.get(key))?;
@@ -1405,7 +1405,7 @@ impl<'a> Machine<'a> {
                         return Ok(());
                     }
                     let entry = Rc::make_mut(map).entries.get_mut(&key);
-                    entry.ok_or_else(|| MISSING_KEY.to_string())?
+                    entry.ok_or_else(|| missing_key(&key))?
                 }
                 (Value::Nil, _) => return Err(NIL.to_string()),
                 _ => unreachable!("the verifier checks the type of every level"),
@@ -1647,7 +1647,7 @@ impl<'a> Machine<'a> {
         if handlers.items.len() != routes.routes.len() {
             return Err("a server needs one function for each route".to_string());
         }
-        let handlers = handlers.items.clone();
+        let handlers = handlers.items.to_vec();
         if let Some(tape) = &mut self.host.tape {
             let names = routes.routes.iter();
             let names = names.map(|route| format!("{} {}", route.method, route.pattern.text()));
@@ -1806,11 +1806,20 @@ fn current_value(value: &Value) -> Value {
 
 const NIL: &str = "value is nil";
 const NO_VALUE_YET: &str = "a variable is read before it has a value";
-const MISSING_KEY: &str = "key not found";
+
+fn missing_key(key: &Key) -> String {
+    match key {
+        Key::Number(number) => format!("key not found: {number}"),
+        Key::String(text) => format!("key not found: {text:?}"),
+    }
+}
 
 fn array_index(index: Number, length: usize) -> Result<usize, String> {
     match position(index)? {
-        index if index >= length => Err("index out of range".to_string()),
-        index => Ok(index),
+        place if place >= length => {
+            let items = if length == 1 { "item" } else { "items" };
+            Err(format!("index out of range: {index} of {length} {items}"))
+        }
+        place => Ok(place),
     }
 }

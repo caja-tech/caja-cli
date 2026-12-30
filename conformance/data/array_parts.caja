@@ -1,0 +1,31 @@
+import "log"
+import "array"
+
+# A part of an array can use the memory of the whole. Nothing may show that.
+let fill = fn(n: Number, items: [Number]) -> [Number] {
+	return if (n == 0) { items } else { fill(n - 1, array.push(items, array.len(items))) }
+}
+let sum = fn(items: [Number], total: Number) -> Number {
+	return if (array.len(items) == 0) { total } else { sum(array.tail(items), total + items[0]) }
+}
+
+let all = fill(20, [])
+let tail = array.tail(all)
+let same = array.tail(all)
+tail[0] = 100
+all[2] = 200
+log.info("all", all)
+log.info("tail", tail)
+log.info("same", same)
+
+let front = array.pop(same)
+let longer = array.push(front, 300)
+log.info("front", front)
+log.info("longer", longer)
+log.info("same", same)
+log.info("middle", array.slice(array.slice(same, 2, 18), 1, 14))
+log.info("equal", array.slice(same, 5, 15) == array.slice(all, 6, 16))
+log.info("text", "${array.tail(array.tail(same))}")
+
+# Going through a long list must take a time that grows with its length only.
+log.info("sum", sum(fill(100000, []), 0))
