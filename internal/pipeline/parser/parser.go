@@ -605,13 +605,44 @@ func (p *Parser) parseFunctionParameters() []*ast.Parameter {
 // parseBraceInfixExpression is the sole entry point registered for '{' in
 // infix position. If left is a call expression, '{' introduces a trailing
 // block (Kotlin-style DSL sugar: call(args) { x y } -> call(args, [x, y])).
+// The name of a function is enough for that: call { x y } -> call([x, y]).
 // Otherwise it's a struct literal (existing behavior), including the
 // existing error for any other left type.
 func (p *Parser) parseBraceInfixExpression(left ast.Expression) ast.Expression {
 	if call, ok := left.(*ast.CallExpression); ok {
 		return p.parseTrailingBlockCall(call)
 	}
+	if name, ok := functionName(left); ok && name.Line == p.currToken.Line && !p.isBeforeField() {
+		return p.parseTrailingBlockCall(&ast.CallExpression{Token: p.currToken, Function: left})
+	}
 	return p.parseStructLiteral(left)
+}
+
+// functionName returns the last part of a name that a function can have, but a
+// type can't, since types start with a capital letter.
+func functionName(n ast.Expression) (lexer.Token, bool) {
+	var name *ast.Identifier
+	switch n := n.(type) {
+	case *ast.Identifier:
+		name = n
+	case *ast.PropertyExpression:
+		name = n.Property
+	}
+	if name == nil || startsWithCapital(name.Value) {
+		return lexer.Token{}, false
+	}
+	return name.Token, true
+}
+
+func startsWithCapital(name string) bool {
+	first, _ := utf8.DecodeRuneInString(name)
+	return unicode.IsUpper(first)
+}
+
+// isBeforeField tells whether "name:" comes next. No line of a block starts
+// like that, so it must be a struct whose name was written in lowercase.
+func (p *Parser) isBeforeField() bool {
+	return p.peekToken.Type == lexer.IDENT && p.tknzr.Clone().NextToken().Type == lexer.COLON
 }
 
 // parseTrailingBlockCall implements Kotlin-style trailing-block sugar:
@@ -965,6 +996,7 @@ func (p *Parser) parseImportStatement() *ast.ImportStatement {
 		}
 
 		statement.Name = &ast.Identifier{Token: p.currToken, Value: p.currToken.Literal}
+		statement.HasAlias = true
 	}
 
 	return statement
@@ -2138,7 +2170,8 @@ func (p *Parser) parseFunctionCallExpression(function ast.Expression) ast.Expres
 }
 
 // parseTurbofishExpression parses a turbofish operator `::` followed by `<Type>`.
-// It returns either a GenericIdentifier (if not followed by `(`) or a CallExpression.
+// It returns a CallExpression if a function follows with its arguments or a block, otherwise a
+// GenericIdentifier.
 func (p *Parser) parseTurbofishExpression(left ast.Expression) ast.Expression {
 	tok := p.currToken // The '::' token
 
@@ -2155,6 +2188,11 @@ func (p *Parser) parseTurbofishExpression(left ast.Expression) ast.Expression {
 		exp.Arguments, exp.NamedArguments = p.parseCallArgumentList(lexer.RPAREN)
 		exp.RParenToken = p.currToken
 		return exp
+	}
+
+	// Before a block, the parentheses can be left out.
+	if _, ok := functionName(left); ok && p.peekToken.Type == lexer.LBRACE {
+		return &ast.CallExpression{Token: tok, Function: left, TypeArguments: typeArgs}
 	}
 
 	// Otherwise, it's a generic identifier (e.g. for struct instantiation)

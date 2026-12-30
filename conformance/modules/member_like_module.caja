@@ -1,0 +1,9 @@
+# A module and its member can have the same name. The import asks for the
+# member, so that is what the name means, whatever the order.
+import "log"
+import { part } from "./lib/greet"
+import { greet } from "./lib/greet"
+import { double } from "./lib/shapes"
+log.info("member", greet("Ana"))
+log.info("other member", part("Ana"))
+log.info("module without a clash", shapes.double(4))

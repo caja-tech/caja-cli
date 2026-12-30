@@ -27,6 +27,7 @@ All notable changes to the Caja Language and CLI will be documented in this file
 - **Checks for nil count**: after `if (coupon == nil) { return 0 }`, `coupon.percent` works, and so it does inside `if (coupon != nil) { ... }` and in `coupon != nil and coupon.percent > 0`. This is for variables and parameters. Copy a field into a variable first.
 - **`Number?`, `String?`, `Boolean?` and `Date?`** can be written, also as in `[Date?]` and `Box::<Number?>`.
 - **A constrained value works as its base type**: with `define Positive constraints Number ...`, a `Positive` can be added, compared and passed as a `Number`. The result is a `Number`, which has to pass the constraint again to become a `Positive?`.
+- **Blocks without parentheses**: `rules { ... }` means `rules() { ... }`, for any function whose name starts with a lowercase letter.
 - **`http.tryParseJSON`** gives `nil` for text that isn't a JSON object, so that a server can answer with status 400. `http.parseJSON` still stops with an error.
 - **`if` as a value**: `let shipping = if (total >= 100) { 0 } else { 7.9 }`. The value is the last expression of the branch that runs. Both branches must have the same type, unless the place asks for a union.
 - **`else if`**.
@@ -62,6 +63,7 @@ All notable changes to the Caja Language and CLI will be documented in this file
   - WebAssembly output and the `browser` module are gone. Use `@caja/ui` with `@caja/js` for behavior in the page.
 
 ### Fixed
+- `import { domain } from "./domain"` failed because the module and its member have the same name, and `import * from "./domain"` left that member out. The name now means the member.
 - `http.ok`, `http.notFound` and the other functions that make a response can be used as values.
 - An `active` variable was rejected almost everywhere a plain value is expected: as an argument, in a pipe, in an assignment, as a struct field, and in `return`. A copy of one (`let y = x`) also counted as active.
 - An expression whose value isn't used, such as `a + 1` on its own line, failed in `go build`.

@@ -16,3 +16,19 @@ log.info("block after a name", total(label: "sum") {
 	2
 })
 log.info("lambda after a name", applyTo(n: 6) n => n * 2)
+
+# Without other arguments, a block needs no parentheses.
+let sum = fn(items: [Number]) -> Number {
+	return if (array.len(items) == 0) { 0 } else { items[0] + sum(array.tail(items)) }
+}
+let first = fn<T>(items: [T]) -> T {
+	return items[0]
+}
+log.info("no parentheses", sum {
+	1
+	sum { 2 }
+	sum() { 3 }
+})
+log.info("empty", sum {})
+log.info("module", array.len { "a" })
+log.info("type arguments", first::<String> { "b" })

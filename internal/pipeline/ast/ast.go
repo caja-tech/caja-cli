@@ -321,9 +321,12 @@ func (cs *ConstStatement) String() string {
 // ImportStatement represents an import declaration (e.g. "import second").
 // Token holds the "import" keyword token, and Name is the module identifier.
 type ImportStatement struct {
-	Token        lexer.Token
-	Name         *Identifier
-	Path         string
+	Token lexer.Token
+	Name  *Identifier
+	Path  string
+	// HasAlias tells whether "as" gave the Name. Otherwise it's the last part
+	// of the Path.
+	HasAlias     bool
 	NamedImports []*Identifier
 	// IsWildcard marks `import * from mod`, which binds every exported member
 	// of the module directly into the importing scope. Mutually exclusive with

@@ -491,6 +491,15 @@ myFunc(`,
 			expectedParam: 0,
 		},
 		{
+			name: "Block without parentheses",
+			text: `let sum = fn(items: [Number]) -> Number { return items[0] }
+let x = sum { 1 }`,
+			line:          1,
+			col:           14,
+			expectedLabel: "sum(items: [Number]) -> Number",
+			expectedParam: 0,
+		},
+		{
 			name: "Nested function calls",
 			text: `let add = fn(x: Number, y: Number) -> Number { return x + y }
 let mult = fn(a: Number, b: Number) -> Number { return a * b }

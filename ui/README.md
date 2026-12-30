@@ -371,9 +371,8 @@ column() {
 }
 ```
 
-**The parens before `{` are required.** `card { ... }` (no parens) is not the same syntax — a bare
-identifier followed by `{` parses as an unrelated (and here invalid) struct literal instead.
-Always write `card()`, `column()`, `select()`, etc., even with no other arguments.
+**Without other arguments, the parens can be left out:** `card { ... }` means `card() { ... }`. The
+`{` has to be on the same line as the name.
 
 **Only bare expression statements are allowed inside `{ }`** — no `let`, `return`, or assignment;
 each line becomes one array element. For anything computed — a data-driven `select`/`option` list

@@ -1521,6 +1521,36 @@ func TestTrailingBlockCallParsing(t *testing.T) {
 			input:    "workflow(\"Purchase Approval\") {\nstate(\"Pending\") {\ntransition(\"Approved\")\n}\n}",
 			expected: "workflow(\"Purchase Approval\", [state(\"Pending\", [transition(\"Approved\")])])",
 		},
+		{
+			name:     "Block without parentheses",
+			input:    "rules {\nrule(a)\nrule(b)\n}",
+			expected: "rules([rule(a), rule(b)])",
+		},
+		{
+			name:     "Nested blocks without parentheses",
+			input:    "column {\nrow { text }\nrow() { text }\n}",
+			expected: "column([row([text]), row([text])])",
+		},
+		{
+			name:     "Empty block without parentheses",
+			input:    "foo {}",
+			expected: "foo([])",
+		},
+		{
+			name:     "Block without parentheses on a property",
+			input:    "ui.column {\nbar()\n}",
+			expected: "(ui.column)([bar()])",
+		},
+		{
+			name:     "Block without parentheses after type arguments",
+			input:    "f::<Number> {\n1\n}",
+			expected: "f::<Number>([1])",
+		},
+		{
+			name:     "A name with a capital is still a struct",
+			input:    "foo { Config { retries: 3 } }",
+			expected: "foo([Config {retries: 3}])",
+		},
 	}
 
 	runTestScenarios(t, tests)
@@ -1534,6 +1564,8 @@ func TestTrailingBlockCallErrors(t *testing.T) {
 		"foo() {\nlet x = 1\n}", // let statement inside block
 		"foo() {\nreturn 1\n}",  // return statement inside block
 		"foo() {\nx = 1\n}",     // assignment inside block
+		"foo {\nlet x = 1\n}",   // the same without parentheses
+		"foo\n{ 1 }",            // a block starts on the line of its name
 		"(1 + 2) { x: 1 }",      // regression: non-identifier left is still invalid
 	}
 

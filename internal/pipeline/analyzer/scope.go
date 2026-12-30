@@ -2,6 +2,7 @@ package analyzer
 
 import (
 	"caja-cli/internal/pipeline/analyzer/symbol"
+	"caja-cli/internal/pipeline/ast"
 	"caja-cli/internal/pipeline/lexer"
 )
 
@@ -16,6 +17,9 @@ type ScopeEntry struct {
 	IsMoved         bool
 	// IsParameter tells a parameter from other constants, for messages.
 	IsParameter bool
+	// IsImplied marks the name of a module that the source doesn't ask for: in
+	// `import { a } from "./m"`, m can be used too. Members win over it.
+	IsImplied bool
 	// WildcardModules records the bound module names (the alias when `as` was
 	// used, since that is what the reader must type to qualify) that
 	// wildcard-imported this name. Empty means the binding is explicit — a
@@ -174,6 +178,33 @@ func (a *Analyzer) declareImport(name string, sym symbol.Symbol, isConstant bool
 	last := len(a.scopes) - 1
 
 	a.scopes[last][name] = ScopeEntry{Sym: sym, IsConstant: isConstant, FunctionDepth: a.functionDepth, DefinitionToken: defToken, IsImport: true, FilePath: filePath}
+}
+
+// declareModule registers the name of an imported module. If the import only
+// asks for members, the name is an extra, which must not take a name from
+// anything else: `import { domain } from "./domain"` is about the function.
+func (a *Analyzer) declareModule(n *ast.ImportStatement, sym symbol.Symbol) {
+	name := n.Name.Value
+	isImplied := !n.HasAlias && (n.IsWildcard || len(n.NamedImports) > 0)
+	if existing, found := a.findVarSymbolInScope(name); found && isImplied && !existing.IsImplied {
+		if !isSameModule(existing.Sym, sym) {
+			return
+		}
+		// Its symbols are new, and a method call compares them with those of
+		// the members.
+		isImplied = false
+	}
+	a.declare(name, sym, true, n.Name.Token)
+	last := len(a.scopes) - 1
+	entry := a.scopes[last][name]
+	entry.IsImplied = isImplied
+	a.scopes[last][name] = entry
+}
+
+func isSameModule(a, b symbol.Symbol) bool {
+	first, ok := a.(*symbol.ModuleSymbol)
+	second, isModule := b.(*symbol.ModuleSymbol)
+	return ok && isModule && first.FilePath == second.FilePath
 }
 
 // declareWildcardImport registers a name brought in by `import * from mod`.

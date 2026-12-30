@@ -1413,7 +1413,7 @@ func (a *Analyzer) analyzeImportStatement(n *ast.ImportStatement) symbol.Symbol 
 		}
 	}
 
-	a.declare(modName, modSymbol, true, n.Name.Token)
+	a.declareModule(n, modSymbol)
 
 	if n.IsWildcard {
 		modSym, ok := modSymbol.(*symbol.ModuleSymbol)
@@ -1516,7 +1516,7 @@ func (a *Analyzer) bindNamedImport(named *ast.Identifier, modSym *symbol.ModuleS
 		// import silently wins over `import * from ...`, which is what lets
 		// a user resolve a wildcard ambiguity by naming the one member they
 		// meant.
-		if existing, alreadyDeclared := a.findVarSymbolInScope(named.Value); alreadyDeclared && len(existing.WildcardModules) == 0 {
+		if existing, alreadyDeclared := a.findVarSymbolInScope(named.Value); alreadyDeclared && len(existing.WildcardModules) == 0 && !existing.IsImplied {
 			a.reportError(named.Token, fmt.Sprintf("import conflict: variable '%s' is already declared. Suggestion: create an alias for the module", named.Value))
 		} else {
 			a.declareImport(named.Value, sym, true, named.Token, modID)
@@ -1550,8 +1550,7 @@ func (a *Analyzer) recordImportedNodeOrigin(named *ast.Identifier, modSym *symbo
 
 // bindWildcardImport binds every exported member of modSym directly into the
 // importing scope, for `import * from mod`. Names already bound explicitly (a
-// local declaration, a named import, or the module's own alias, which is
-// declared just before this runs) are skipped silently — explicit always wins
+// local declaration, a named import, or an alias given with `as`) are skipped silently — explicit always wins
 // over a wildcard. A name already bound by an *earlier* wildcard is recorded
 // as ambiguous instead, which is reported only if the bare name is ever used.
 //
@@ -1583,9 +1582,9 @@ func (a *Analyzer) bindWildcardImport(n *ast.ImportStatement, modSym *symbol.Mod
 
 		existing, found := a.findVarSymbolInScope(name)
 		switch {
-		case found && len(existing.WildcardModules) == 0:
+		case found && len(existing.WildcardModules) == 0 && !existing.IsImplied:
 			continue
-		case found:
+		case found && !existing.IsImplied:
 			a.markWildcardAmbiguous(name, modName)
 		default:
 			defTok := n.Name.Token

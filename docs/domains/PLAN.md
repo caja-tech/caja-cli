@@ -2,7 +2,7 @@
 
 This plan builds what [DESIGN.md](DESIGN.md) describes: Caja programs that answer questions about their own rules, from the command line, over MCP and over HTTP.
 
-**Status:** nothing is implemented yet.
+**Status:** phase 1 is implemented.
 
 ## Rules
 
@@ -210,7 +210,7 @@ For each, an agent gets only the MCP server and a list of questions with known a
 | Reasons when JSON doesn't fit | `Reading<T>`, phase 4 |
 | More about shapes | `schema` and `result`, phase 3 |
 | Constrained types | A problem while reading, phase 4 |
-| Protection | Local by default, a token, a time limit, phases 7 and 9 |
+| Protection | Local by default, a token, a time limit, phases 8 and 9 |
 | Commands before building | `caja ask`, phase 7 |
 | Dates and random values | Allowed. `describe` marks an action or rule that uses them, because its answer can change |
 

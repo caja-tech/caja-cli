@@ -1,0 +1,7 @@
+# Two modules are called main. The second import only asks for a member, so
+# main stays the first one.
+import "log"
+import "./lib/left/main"
+import { name } from "./lib/right/main"
+log.info("module", main.name())
+log.info("member", name())

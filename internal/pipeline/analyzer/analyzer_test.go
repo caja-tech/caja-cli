@@ -3928,6 +3928,12 @@ import { max } from "math"
 			expectedError: "import conflict: variable 'max' is already declared. Suggestion: create an alias for the module",
 		},
 		{
+			name: "The name of a module is taken if the import asks for it",
+			input: `import { greet } from "../../../conformance/modules/lib/greet" as greet
+`,
+			expectedError: "import conflict: variable 'greet' is already declared. Suggestion: create an alias for the module",
+		},
+		{
 			name: "Named import missing from module",
 			input: `import { notExists } from "math"
 `,
