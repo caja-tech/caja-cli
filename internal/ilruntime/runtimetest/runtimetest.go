@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -30,32 +31,54 @@ func Build(t *testing.T) string {
 	if path == "" {
 		t.Skip("Rust is not installed, so the Caja runtime can't be built")
 	}
-	return keep(t, path)
+	return path
 }
 
-// keep returns another name for the runtime, only for this test. Cargo replaces
-// the file each time it builds, even if nothing has changed, and the tests of
-// other packages do that while this one runs.
-func keep(t *testing.T, path string) string {
-	t.Helper()
-	link := filepath.Join(t.TempDir(), filepath.Base(path))
+// keep returns another name for the runtime, only for this process. Cargo
+// replaces the file each time it builds, even if nothing has changed, and the
+// tests of other packages do that while this one runs.
+//
+// All tests share the name, and none removes it: macOS sometimes kills a
+// program that starts while another name of the same file disappears.
+func keep(path string) (string, error) {
+	folder := filepath.Join(filepath.Dir(path), "tests")
+	removeOld(folder)
+	link := filepath.Join(folder, strconv.Itoa(os.Getpid()), filepath.Base(path))
+	if err := os.MkdirAll(filepath.Dir(link), 0755); err != nil {
+		return "", err
+	}
+	// An earlier process may have had the same number.
+	if err := os.Remove(link); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
 	for range 50 {
 		err := os.Link(path, link)
 		if err == nil {
-			return link
+			return link, nil
 		}
 		if !errors.Is(err, fs.ErrNotExist) {
-			// Such as a temporary folder on another disk.
-			return path
+			// This disk may have no links.
+			return path, nil
 		}
 		// It is being replaced.
 		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatalf("the Caja runtime is missing: %s", path)
-	return ""
+	return "", fmt.Errorf("the Caja runtime is missing: %s", path)
 }
 
-// build runs cargo once. The path is empty if there is no cargo.
+// removeOld removes the names that earlier processes left. No test runs for an
+// hour.
+func removeOld(folder string) {
+	entries, _ := os.ReadDir(folder)
+	for _, entry := range entries {
+		info, err := entry.Info()
+		if err == nil && time.Since(info.ModTime()) > time.Hour {
+			_ = os.RemoveAll(filepath.Join(folder, entry.Name()))
+		}
+	}
+}
+
+// build runs cargo once for this process. The path is empty if there is no cargo.
 var build = sync.OnceValues(func() (string, error) {
 	cargo, err := exec.LookPath("cargo")
 	if err != nil {
@@ -75,5 +98,5 @@ var build = sync.OnceValues(func() (string, error) {
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
-	return filepath.Join(folder, "target", "debug", name), nil
+	return keep(filepath.Join(folder, "target", "debug", name))
 })
