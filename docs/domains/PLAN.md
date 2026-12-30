@@ -2,7 +2,7 @@
 
 This plan builds what [DESIGN.md](DESIGN.md) describes: Caja programs that answer questions about their own rules, from the command line, over MCP and over HTTP.
 
-**Status:** phases 1 to 3 are implemented.
+**Status:** phases 1 to 4 are implemented.
 
 ## Rules
 
@@ -100,11 +100,17 @@ type Reading<T> struct {
 - **Unions** need a way to say which type is meant. Proposed: read the one type that fits, and refuse the data if none or several do.
 - A shape that can't be read, such as a struct that holds a function, is a compile error only when something needs to read it.
 
-The IL erases enums and constraints, so a type in the IL isn't enough to read one. A new directive, `.shape`, keeps what is needed: fields, enum values and the function that checks a constraint. A new instruction, `decode`, reads text with it.
+The IL erases enums and constraints, so a type in the IL isn't enough to read one. The compiler writes ordinary functions that read each type, with some built-ins for the parts that are the same for all.
+
+What came up while building it:
+
+- **No new directive or instruction.** The plan was to have `.shape` and `decode`. But a constraint is a function written in Caja, which an instruction can't call. As ordinary functions, the readers also work with traces, explanations and recordings.
+- **Too many digits** are a problem as well: a number with more than 34 would be rounded.
+- **`(::Button).read`** is a compile error if JSON can't have a `Button`. A shape that was passed on is only known when the program runs, so there it's a problem in the `Reading`.
 
 **Done when** each reason for refusing has a hand-written message, and random values of every kind come back unchanged after writing and reading them.
 
-Main risk: this is the largest addition to the IL. Nested constraints inside arrays, maps and unions are where mistakes will hide, so the random test has to include them.
+Main risk: nested constraints inside arrays, maps and unions are where mistakes will hide, so the random test has to include them.
 
 ## Phase 5: Annotations
 

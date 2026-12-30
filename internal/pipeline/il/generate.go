@@ -126,7 +126,9 @@ type generator struct {
 	builtinStructs map[Named]bool
 	// helpers are the functions that httpHelper has made, by name.
 	helpers map[string]*Function
-	current *body
+	// unwritten writes the functions that read JSON, which come last.
+	unwritten []func()
+	current   *body
 }
 
 // global is a top-level variable. It lives in a register of the entry
@@ -195,6 +197,7 @@ func (g *generator) program(program *ast.Program, a *analyzer.Analyzer) {
 	g.importAll(program)
 
 	g.statements(program.Statements)
+	g.writeReaders()
 	g.leave()
 
 	g.dropUnusedGlobals(entry)
@@ -1514,16 +1517,20 @@ func (g *generator) unchecked(given, wanted symbol.Symbol) *symbol.ConstraintSym
 	return nil
 }
 
+// predicateOf returns the function that checks a constrained type.
+func (g *generator) predicateOf(constraint *symbol.ConstraintSymbol) *Function {
+	if file, ok := g.units[constraint.FilePath]; ok {
+		if predicate, ok := g.predicates[g.constraintKey(file, constraint.Predicate)]; ok {
+			return predicate
+		}
+	}
+	g.unsupported(fmt.Sprintf("the constraint '%s'", constraint.Name))
+	return nil
+}
+
 // constrained gives the value if it passes the constraint, otherwise nil.
 func (g *generator) constrained(n ast.Expression, constraint *symbol.ConstraintSymbol, destination string) string {
-	var predicate *Function
-	file, ok := g.units[constraint.FilePath]
-	if ok {
-		predicate, ok = g.predicates[g.constraintKey(file, constraint.Predicate)]
-	}
-	if !ok {
-		g.unsupported(fmt.Sprintf("the constraint '%s'", constraint.Name))
-	}
+	predicate := g.predicateOf(constraint)
 	base := g.typeFor(constraint.BaseType)
 	value := g.value(n)
 	if destination == "" {

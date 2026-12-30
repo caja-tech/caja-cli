@@ -265,6 +265,18 @@ impl Instant {
     pub fn from_rfc3339(text: &str) -> Option<Instant> {
         let (date, time) = text.strip_suffix('Z')?.split_once('T')?;
         let (time, fraction) = time.split_once('.').unwrap_or((time, "0"));
+        if time.len() != 8
+            || time
+                .bytes()
+                .zip(*b"29:59:59")
+                .any(|(given, most)| match most {
+                    b':' => given != b':',
+                    most => given > most,
+                })
+            || time > "23:59:59"
+        {
+            return None;
+        }
         let mut seconds = i128::from(Date::parse(date)?.0) * 24 * 60 * 60;
         for (part, unit) in time.splitn(3, ':').zip([60 * 60, 60, 1]) {
             seconds += digits(part)? * unit;
@@ -324,7 +336,7 @@ impl Unit {
 }
 
 impl Duration {
-    fn new(nanoseconds: i128) -> Option<Duration> {
+    pub fn new(nanoseconds: i128) -> Option<Duration> {
         (nanoseconds.abs() <= LONGEST).then_some(Duration(nanoseconds))
     }
 
@@ -495,6 +507,9 @@ mod tests {
             "2026-12-28",
             "2026-12-28T10:00:00",
             "2026-12-28T10:x:00Z",
+            "2026-12-28T24:00:00Z",
+            "2026-12-28T10:60:00Z",
+            "2026-12-28T1:2:3Z",
         ] {
             assert_eq!(Instant::from_rfc3339(text), None, "{text}");
         }

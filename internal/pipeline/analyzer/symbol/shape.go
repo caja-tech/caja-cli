@@ -12,34 +12,90 @@ var (
 		"kind": {Type: textSymbol},
 	}, ReflectionModule)
 
-	shapeSymbol = NewStructDefSymbol("Shape", []string{"T"}, map[string]StructFieldSymbol{
-		"name":   {Type: textSymbol},
-		"fields": {Type: NewArraySymbol(fieldSymbol)},
-		"schema": {Type: textSymbol},
-	}, ReflectionModule)
-
-	functionShapeSymbol = NewStructDefSymbol("FunctionShape", []string{"R"}, map[string]StructFieldSymbol{
-		"name":       {Type: textSymbol},
-		"parameters": {Type: NewArraySymbol(fieldSymbol)},
-		"result":     {Type: textSymbol},
-		"schema":     {Type: textSymbol},
-	}, ReflectionModule)
+	shapeSymbol         = NewStructDefSymbol("Shape", []string{"T"}, shapeFields(NewGenericSymbol("T")), ReflectionModule)
+	functionShapeSymbol = NewStructDefSymbol("FunctionShape", []string{"R"}, functionShapeFields(NewGenericSymbol("R")), ReflectionModule)
+	readingSymbol       = NewStructDefSymbol("Reading", []string{"T"}, readingFields(NewGenericSymbol("T")), ReflectionModule)
 
 	textSymbol = NewBasicSymbol(environment.STRING_OBJ)
 )
 
+func shapeFields(of Symbol) map[string]StructFieldSymbol {
+	return map[string]StructFieldSymbol{
+		"name":   {Type: textSymbol},
+		"fields": {Type: NewArraySymbol(fieldSymbol)},
+		"schema": {Type: textSymbol},
+		"read":   {Type: readerOf("read", of)},
+	}
+}
+
+func functionShapeFields(result Symbol) map[string]StructFieldSymbol {
+	return map[string]StructFieldSymbol{
+		"name":       {Type: textSymbol},
+		"parameters": {Type: NewArraySymbol(fieldSymbol)},
+		"result":     {Type: textSymbol},
+		"schema":     {Type: textSymbol},
+		"call":       {Type: readerOf("call", result)},
+	}
+}
+
+func readingFields(of Symbol) map[string]StructFieldSymbol {
+	value := of
+	if _, isNullable := of.(*NullableSymbol); !isNullable {
+		value = &NullableSymbol{Underlying: of}
+	}
+	return map[string]StructFieldSymbol{
+		"value":   {Type: value},
+		"problem": {Type: &NullableSymbol{Underlying: textSymbol}},
+	}
+}
+
+// readerOf is the type of a function that takes JSON.
+func readerOf(name string, result Symbol) Symbol {
+	if result.Type() == "Nothing" {
+		result = AnySymbol()
+	}
+	reading := instanceOf(readingSymbol, result, readingFields(result))
+	return NewFunctionSymbol("", name, []string{"json"}, nil, 1, []Symbol{textSymbol}, reading)
+}
+
 // Shape is the type of ::T.
-func Shape(of Symbol) *StructInstanceSymbol { return instanceOf(shapeSymbol, of) }
+func Shape(of Symbol) *StructInstanceSymbol {
+	return NewStructInstanceSymbol(instanceOf(shapeSymbol, of, shapeFields(of)))
+}
 
 // FunctionShape is the type of ::f, for a function that returns result.
 func FunctionShape(result Symbol) *StructInstanceSymbol {
-	return instanceOf(functionShapeSymbol, result)
+	return NewStructInstanceSymbol(instanceOf(functionShapeSymbol, result, functionShapeFields(result)))
 }
 
-func instanceOf(generic *StructDefSymbol, argument Symbol) *StructInstanceSymbol {
-	def := *generic
-	def.TypeParameters = nil
-	def.InstantiatedTypes = []Symbol{argument}
-	def.Generic = generic
-	return NewStructInstanceSymbol(&def)
+func instanceOf(generic *StructDefSymbol, argument Symbol, fields map[string]StructFieldSymbol) *StructDefSymbol {
+	return &StructDefSymbol{
+		Name:              generic.Name,
+		InstantiatedTypes: []Symbol{argument},
+		Fields:            fields,
+		FilePath:          ReflectionModule,
+		Generic:           generic,
+	}
+}
+
+// Unreadable says what a type is if JSON can't have its values, such as "a
+// function". It is empty for the others, whatever they have inside.
+func Unreadable(typ Symbol) string {
+	switch typ := typ.(type) {
+	case *FunctionSymbol, *BuiltinSymbol:
+		return "a function"
+	case *AsyncSymbol:
+		return "a task"
+	case *BasicSymbol:
+		if typ.Type() == environment.SCRIPT_OBJ {
+			// Only the compiler can check its JavaScript.
+			return "a Script"
+		}
+	case *StructDefSymbol, *StructInstanceSymbol:
+		def := StructDefinition(typ)
+		if def.FilePath == "" && (def.Name == "Router" || def.Name == "Client") {
+			return "a " + def.Name
+		}
+	}
+	return ""
 }

@@ -132,79 +132,180 @@ enum Open {
     Object(BTreeMap<Key, Value>, Rc<str>),
 }
 
-/// Reads an object.
+/// Reads an object. A key that is repeated has its last value.
 pub fn parse(text: &str) -> Result<Value, String> {
-    let mut reader = Reader { text, position: 0 };
+    let mut reader = Reader::new(text, false);
     reader.skip_space();
     if reader.peek() != Some('{') {
         return reader.fail("expected an object");
     }
-    let mut open: Vec<Open> = Vec::new();
-    loop {
-        // At the start of a value.
-        reader.skip_space();
-        let mut value = match reader.peek() {
-            Some('[') => {
-                reader.position += 1;
-                reader.skip_space();
-                if !reader.eat(']') {
-                    open.push(Open::Array(Vec::new()));
-                    continue;
-                }
-                Value::array(Vec::new())
-            }
-            Some('{') => {
-                reader.position += 1;
-                reader.skip_space();
-                if !reader.eat('}') {
-                    open.push(Open::Object(BTreeMap::new(), reader.key()?));
-                    continue;
-                }
-                Value::map(BTreeMap::new())
-            }
-            _ => reader.simple()?,
-        };
-        // After a value: it can be the last one of any number of containers.
-        loop {
-            reader.skip_space();
-            value = match open.pop() {
-                None if reader.peek().is_none() => return Ok(value),
-                None => return reader.fail("expected the end of the text"),
-                Some(Open::Array(mut items)) => {
-                    items.push(value);
-                    if reader.eat(',') {
-                        open.push(Open::Array(items));
-                        break;
-                    }
-                    if !reader.eat(']') {
-                        return reader.fail("expected ',' or ']'");
-                    }
-                    Value::array(items)
-                }
-                Some(Open::Object(mut entries, key)) => {
-                    entries.insert(Key::String(key), value);
-                    if reader.eat(',') {
-                        reader.skip_space();
-                        open.push(Open::Object(entries, reader.key()?));
-                        break;
-                    }
-                    if !reader.eat('}') {
-                        return reader.fail("expected ',' or '}'");
-                    }
-                    Value::map(entries)
-                }
-            };
+    reader.read()
+}
+
+/// Reads any value, and refuses what would lose something: a repeated key, or
+/// a number with too many digits.
+pub fn parse_strictly(text: &str) -> Result<Value, String> {
+    Reader::new(text, true).read()
+}
+
+/// What a value is in JSON.
+fn kind(value: &Value) -> &str {
+    match value {
+        Value::Nil => "null",
+        Value::Map(_) => "an object",
+        value => value.kind(),
+    }
+}
+
+pub fn expected(wanted: &str, given: &Value) -> String {
+    format!("expected {wanted}, got {}", kind(given))
+}
+
+/// A value as a message shows it.
+pub fn show(value: &Value) -> String {
+    match value {
+        Value::Number(number) => number.to_string(),
+        Value::Boolean(boolean) => boolean.to_string(),
+        Value::String(text) => format!("\"{text}\""),
+        value => kind(value).to_string(),
+    }
+}
+
+/// Why an object can't have exactly these fields, or `None` if it can.
+pub fn check_fields(
+    value: &Value,
+    owner: &str,
+    required: &[Value],
+    optional: &[Value],
+) -> Option<String> {
+    let Value::Map(map) = value else {
+        return Some(expected(&format!("an object for {owner}"), value));
+    };
+    let is_known = |name: &str| {
+        let mut names = required.iter().chain(optional);
+        names.any(|known| matches!(known, Value::String(known) if **known == *name))
+    };
+    for key in map.entries.keys() {
+        if let Key::String(name) = key
+            && !is_known(name)
+        {
+            return Some(format!("{owner} has no '{name}'"));
         }
     }
+    required.iter().find_map(|name| match name {
+        Value::String(name) if !map.entries.contains_key(&Key::String(name.clone())) => {
+            Some(format!("{name} is missing"))
+        }
+        _ => None,
+    })
+}
+
+/// Why a value isn't one of an enum, or `None` if it is.
+pub fn check_choice(value: &Value, name: &str, choices: &[Value]) -> Option<String> {
+    if choices.contains(value) {
+        return None;
+    }
+    if !matches!(value, Value::String(_)) {
+        return Some(expected(&format!("a String for {name}"), value));
+    }
+    let choices: Vec<_> = choices.iter().map(show).collect();
+    Some(format!(
+        "{} isn't a {name}. It can be {}",
+        show(value),
+        choices.join(", ")
+    ))
+}
+
+/// Reads a key that `write` made out of a number.
+pub fn number_key(text: &str) -> Option<Number> {
+    let number = Number::from_text(text)?.ok()?;
+    (number.to_string() == text).then_some(number)
 }
 
 struct Reader<'a> {
     text: &'a str,
     /// In bytes.
     position: usize,
+    is_strict: bool,
 }
 
 impl Reader<'_> {
+    fn new(text: &str, is_strict: bool) -> Reader<'_> {
+        Reader {
+            text,
+            position: 0,
+            is_strict,
+        }
+    }
+
+    /// Reads the whole text as one value.
+    fn read(&mut self) -> Result<Value, String> {
+        let reader = self;
+        let mut open: Vec<Open> = Vec::new();
+        loop {
+            // At the start of a value.
+            reader.skip_space();
+            let mut value = match reader.peek() {
+                Some('[') => {
+                    reader.position += 1;
+                    reader.skip_space();
+                    if !reader.eat(']') {
+                        open.push(Open::Array(Vec::new()));
+                        continue;
+                    }
+                    Value::array(Vec::new())
+                }
+                Some('{') => {
+                    reader.position += 1;
+                    reader.skip_space();
+                    if !reader.eat('}') {
+                        open.push(Open::Object(BTreeMap::new(), reader.key()?));
+                        continue;
+                    }
+                    Value::map(BTreeMap::new())
+                }
+                _ => reader.simple()?,
+            };
+            // After a value: it can be the last one of any number of containers.
+            loop {
+                reader.skip_space();
+                value = match open.pop() {
+                    None if reader.peek().is_none() => return Ok(value),
+                    None => return reader.fail("expected the end of the text"),
+                    Some(Open::Array(mut items)) => {
+                        items.push(value);
+                        if reader.eat(',') {
+                            open.push(Open::Array(items));
+                            break;
+                        }
+                        if !reader.eat(']') {
+                            return reader.fail("expected ',' or ']'");
+                        }
+                        Value::array(items)
+                    }
+                    Some(Open::Object(mut entries, key)) => {
+                        entries.insert(Key::String(key), value);
+                        if reader.eat(',') {
+                            reader.skip_space();
+                            let start = reader.position;
+                            let key = reader.key()?;
+                            if reader.is_strict && entries.contains_key(&Key::String(key.clone())) {
+                                reader.position = start;
+                                return reader.fail(&format!("'{key}' appears a second time"));
+                            }
+                            open.push(Open::Object(entries, key));
+                            break;
+                        }
+                        if !reader.eat('}') {
+                            return reader.fail("expected ',' or '}'");
+                        }
+                        Value::map(entries)
+                    }
+                };
+            }
+        }
+    }
+
     fn rest(&self) -> &str {
         &self.text[self.position..]
     }
@@ -281,7 +382,9 @@ impl Reader<'_> {
             && !text.contains(".e")
             && !text.contains(".E")
             && !text.ends_with('.');
+        let too_long = self.is_strict && significant_digits(text) > 34;
         match Number::from_text(text) {
+            Some(_) if is_json && too_long => self.fail("a number with more than 34 digits"),
             Some(number) if is_json => {
                 self.position += text.len();
                 number.map(Value::Number).map_err(|e| e.to_string())
@@ -353,4 +456,11 @@ impl Reader<'_> {
         self.position += 4;
         Some(unit)
     }
+}
+
+/// Counts the digits of a number, without zeros at either end.
+fn significant_digits(text: &str) -> usize {
+    let mantissa = text.split(['e', 'E']).next().unwrap_or(text);
+    let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
+    digits.trim_matches('0').len()
 }

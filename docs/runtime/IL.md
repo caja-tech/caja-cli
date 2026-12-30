@@ -384,11 +384,12 @@ The last row compiles to `is` and `check`, and the others to `cast.to`.
 
 ```
 .type struct reflection.Field { name: String, kind: String }
-.type struct reflection.Shape { name: String, fields: [reflection.Field], schema: String }
-.type struct reflection.FunctionShape { name: String, parameters: [reflection.Field], result: String, schema: String }
+.type struct reflection.Shape { name: String, fields: [reflection.Field], schema: String, read: fn(String) -> reflection.Reading }
+.type struct reflection.FunctionShape { name: String, parameters: [reflection.Field], result: String, schema: String, call: fn(String) -> reflection.Reading }
+.type struct reflection.Reading { value: Any, problem: String? }
 ```
 
-The compiler knows everything in them, so a shape compiles to `const`, `array` and `struct` instructions. `schema` is a JSON Schema (2020-12) of the JSON that `http.toJSON` writes for a value of the type, or of an object with the arguments of the function. A parameter with a default value isn't required.
+The compiler knows everything in them, so a shape compiles to `const`, `array`, `struct` and `closure` instructions. `schema` is a JSON Schema (2020-12) of the JSON that `http.toJSON` writes for a value of the type, or of an object with the arguments of the function. A parameter with a default value isn't required.
 
 | Type | Schema |
 |---|---|
@@ -407,6 +408,33 @@ The compiler knows everything in them, so a shape compiles to `const`, `array` a
 | Function, router, client | `{"not":{}}`, which no JSON fits |
 
 Structs are written in place, except for one that can hold another of its own type. That is in `$defs`, and every use refers to it.
+
+`read` turns JSON into a value of the type, and `call` reads the arguments of the function from an object and calls it. A `Reading` has the value, or the problem: what is wrong and where, such as `lines[2].price: expected a Number, got a String`. A function can also return `nil` without a problem.
+
+The compiler writes a function for each type that has to be read, such as `@reflection.reader.shop_Order`. It takes a value of type `Any` and returns a `Reading`. Nothing in it is special: a constraint is a `call` of its predicate, and a type that contains itself is a function that calls itself.
+
+Reading is strict:
+
+- An object has exactly the fields of the struct. One with the type `T?` must be there too, and can be `null`. Only a parameter with a default value can be missing.
+- A repeated key is a problem, and so is a number with more than 34 digits.
+- A date or an instant must exist, and be written as `http.toJSON` does. A map with numbers as keys must have those as Caja writes them, so `1.0` isn't a key.
+- A constraint is checked after everything inside of the value, so its predicate only gets values that fit the base type.
+- Exactly one struct of a union must fit.
+- `Any` takes everything, as `http.parseJSON` reads it.
+- A function, a `Script`, a router and a client can't be read.
+
+These functions use the built-ins of `json`, which a Caja program can't call:
+
+| Built-in | Result |
+|---|---|
+| `json.problem(text)` | What is wrong with the text, or `nil` |
+| `json.parse(text)` | The value in it. Traps if there is a problem |
+| `json.fields(value, owner, required, optional)` | Why the value isn't an object with these fields, or `nil` |
+| `json.choice(value, name, choices)` | Why the value isn't one of these strings, or `nil` |
+| `json.expected(wanted, value)` | `expected a Number, got a String` |
+| `json.show(value)` | The value for a message; `an object` or `an array` for those |
+| `json.tidy(problem)` | The problem without a `.` or `: ` in front, which is there while it isn't known what contains the value |
+| `json.toDate`, `json.toInstant`, `json.toDuration`, `json.toNumber` | The value, or `nil`. The last one is for keys |
 
 ### Dates and times
 

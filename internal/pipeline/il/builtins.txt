@@ -57,6 +57,20 @@ http.parseJSON(String) -> map[String]Any
 http.toJSON(T) -> String
 http.tryParseJSON(String) -> (map[String]Any)?
 
+; Only the functions that the compiler writes for reading JSON call these. Those
+; that say what is wrong with a value give nil if nothing is.
+json.choice(Any, String, [String]) -> String?
+json.expected(String, Any) -> String
+json.fields(Any, String, [String], [String]) -> String?
+json.parse(String) -> Any
+json.problem(String) -> String?
+json.show(Any) -> String
+json.tidy(String) -> String
+json.toDate(String) -> Date?
+json.toDuration(Number) -> Duration?
+json.toInstant(String) -> Instant?
+json.toNumber(String) -> Number?
+
 log.error(String, Any) -> Nothing needs log
 log.export(Any) -> Nothing needs log
 log.info(String, Any) -> Nothing needs log

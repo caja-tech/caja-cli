@@ -491,9 +491,10 @@ func (g *generator) response(name string, arguments []string, target func(Type) 
 var builtinFields = map[Named][]string{
 	"http.Request":             {"method", "path", "pathParams", "query", "queryAll", "headers", "headersAll", "body", "ip"},
 	"http.Response":            {"status", "headers", "body"},
-	"reflection.Shape":         {"name", "fields", "schema"},
-	"reflection.FunctionShape": {"name", "parameters", "result", "schema"},
+	"reflection.Shape":         {"name", "fields", "schema", "read"},
+	"reflection.FunctionShape": {"name", "parameters", "result", "schema", "call"},
 	"reflection.Field":         {"name", "kind"},
+	"reflection.Reading":       {"value", "problem"},
 }
 
 // builtinStruct returns a struct of a built-in module, and declares it the

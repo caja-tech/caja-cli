@@ -1,0 +1,13 @@
+[INFO] all Reading { value: 30 nil, problem: nil }
+[INFO] defaults Reading { value: 18 none, problem: nil }
+[INFO] wrong Reading { value: nil, problem: item.price: -3 isn't a valid Positive }
+[INFO] wrong default Reading { value: nil, problem: times: expected a Number, got a String }
+[INFO] unknown Reading { value: nil, problem: pay has no 'time' }
+[INFO] missing Reading { value: nil, problem: item is missing }
+[INFO] no object Reading { value: nil, problem: expected an object for pay, got a Number }
+[INFO] inner [18, 60]
+[INFO] nil [Reading { value: 1, problem: nil }, Reading { value: nil, problem: nil }]
+[INFO] said hi
+[INFO] nothing Reading { value: nil, problem: nil }
+[INFO] generic value: 0 isn't a valid Positive
+[INFO] rules [true, false]

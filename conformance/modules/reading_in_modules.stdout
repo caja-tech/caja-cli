@@ -1,0 +1,4 @@
+[INFO] by module Reading { value: 3, problem: nil }
+[INFO] by name Reading { value: 3, problem: nil }
+[INFO] constraint Reading { value: nil, problem: item.price: 0 isn't a valid Positive }
+[INFO] inside Reading { value: Local { item: Item { name: tea, price: 3 } }, problem: nil }

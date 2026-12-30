@@ -137,6 +137,34 @@ pub fn native(name: &str) -> Option<NativeFunction> {
         "date.weekday" => native!(|Value::Date(date)| number(date.weekday())),
         "date.year" => native!(|Value::Date(date)| number(date.parts().0)),
         "http.parseJSON" => native!(|Text(body)| json::parse(body)),
+        "json.choice" => native!(|value, Text(name), Array(choices)| {
+            Ok(or_nil(json::check_choice(value, name, &choices.items)))
+        }),
+        "json.expected" => native!(|Text(wanted), given| Ok(text(json::expected(wanted, given)))),
+        "json.fields" => native!(|value, Text(owner), Array(required), Array(optional)| {
+            let problem = json::check_fields(value, owner, &required.items, &optional.items);
+            Ok(or_nil(problem))
+        }),
+        "json.parse" => native!(|Text(source)| json::parse_strictly(source)),
+        "json.problem" => native!(|Text(source)| Ok(or_nil(json::parse_strictly(source).err()))),
+        "json.show" => native!(|value| Ok(text(json::show(value)))),
+        "json.tidy" => native!(|Text(problem)| {
+            let tidy = problem.strip_prefix(": ").or(problem.strip_prefix('.'));
+            Ok(text(tidy.unwrap_or(problem).to_string()))
+        }),
+        "json.toDate" => {
+            native!(|Text(source)| { Ok(Date::parse(source).map_or(Value::Nil, Value::Date)) })
+        }
+        "json.toDuration" => native!(|Value::Number(nanoseconds)| {
+            let duration = whole(*nanoseconds).ok().and_then(Duration::new);
+            Ok(duration.map_or(Value::Nil, Value::Duration))
+        }),
+        "json.toInstant" => native!(|Text(source)| {
+            Ok(Instant::from_rfc3339(source).map_or(Value::Nil, Value::Instant))
+        }),
+        "json.toNumber" => native!(|Text(source)| {
+            Ok(json::number_key(source).map_or(Value::Nil, Value::Number))
+        }),
         "http.toJSON" => native!(|value| json::write(value).map(text)),
         "http.tryParseJSON" => native!(|Text(body)| Ok(json::parse(body).unwrap_or(Value::Nil))),
         "map.containsKey" => {
@@ -269,6 +297,10 @@ pub fn native(name: &str) -> Option<NativeFunction> {
 }
 
 type Result<T> = std::result::Result<T, String>;
+
+fn or_nil(value: Option<String>) -> Value {
+    value.map_or(Value::Nil, text)
+}
 
 fn text(value: String) -> Value {
     Value::String(value.into())

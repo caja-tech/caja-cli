@@ -1,0 +1,83 @@
+import "log"
+import "time"
+import "reflection"
+define Positive constraints Number with: fn(n: Number) -> Boolean { return n > 0 }
+define Even constraints Positive with: fn(n: Number) -> Boolean { return n % 2 == 0 }
+enum Color { Red = "red", Blue = "blue" }
+type Line struct {
+	item String
+	price Positive
+}
+type Order struct {
+	lines [Line]
+	paid Boolean
+	note String?
+}
+let order = (::Order).read("{\"paid\": true, \"note\": null, \"lines\": [{\"price\": 0.1, \"item\": \"tea\"}]}")
+log.info("problem", order.problem)
+let value = order.value
+if (value != nil) { log.info("sum", value.lines[0].price + 0.2) }
+
+let problem = fn(text: String) -> String? { return (::Order).read(text).problem }
+log.info("missing", problem("{\"lines\":[],\"paid\":true}"))
+log.info("missing inside", problem("{\"lines\":[{\"item\":\"tea\"}],\"paid\":true,\"note\":null}"))
+log.info("unknown", problem("{\"lines\":[],\"paid\":true,\"note\":null,\"tax\":1}"))
+log.info("repeated", problem("{\"paid\":true,\n\"paid\":true}"))
+log.info("null", problem("{\"lines\":[],\"paid\":null,\"note\":null}"))
+log.info("wrong type", problem("{\"lines\":[{\"item\":1,\"price\":1}],\"paid\":true,\"note\":null}"))
+log.info("not an array", problem("{\"lines\":{},\"paid\":true,\"note\":null}"))
+log.info("not an object", problem("[1]"))
+log.info("constraint", problem("{\"lines\":[{\"item\":\"\",\"price\":1},{\"item\":\"\",\"price\":0}],\"paid\":true,\"note\":null}"))
+log.info("no JSON", problem("{\"lines\":[}"))
+log.info("empty", problem(""))
+log.info("more", problem("{} {}"))
+
+# Any type can be read, not only a struct.
+log.info("number", (::Number).read(" -1.50e2 "))
+log.info("exact", (::Number).read("0.1234567890123456789012345678901234").value)
+log.info("too long", (::Number).read("0.12345678901234567890123456789012345").problem)
+log.info("zeros", (::Number).read("1000000000000000000000000000000000000000").value)
+log.info("inner constraint", (::Even).read("-2").problem)
+log.info("outer constraint", (::Even).read("3").problem)
+log.info("date", [(::Date).read("\"2024-02-29\"").problem, (::Date).read("\"2026-02-29\"").problem, (::Date).read("20260229").problem])
+log.info("instant", (::time.Instant).read("\"2026-12-28T13:40:00.25Z\"").value)
+log.info("instant", (::time.Instant).read("\"2026-12-28T24:00:00Z\"").problem)
+log.info("duration", [(::time.Duration).read("90000000000").value, (::time.Duration).read("-1").value])
+log.info("duration", (::time.Duration).read("0.5").problem)
+log.info("enum", [(::Color).read("\"red\"").value == Color.Red, (::Color).read("\"Red\"").value == nil])
+log.info("enum", (::Color).read("\"Red\"").problem)
+log.info("enum", (::Color).read("1").problem)
+
+type Stock struct {
+	left map[Color]Positive
+	days map[Number]Date
+}
+log.info("map", (::Stock).read("{\"left\":{\"red\":1},\"days\":{\"10\":\"2026-01-01\",\"9.5\":\"2026-01-02\"}}").value)
+log.info("map", (::Stock).read("{\"left\":{\"green\":1},\"days\":{}}").problem)
+log.info("map", (::Stock).read("{\"left\":{\"blue\":0},\"days\":{}}").problem)
+log.info("map", (::Stock).read("{\"left\":{},\"days\":{\"01\":\"2026-01-01\"}}").problem)
+
+type Cat struct { name String }
+type Dog struct {
+	name String
+	tricks [String]
+}
+type Wolf struct { name String }
+union Pet = Dog | Cat
+union Animal = Cat | Wolf
+log.info("union", (::Pet).read("{\"name\":\"Rex\",\"tricks\":[]}").value)
+log.info("union", (::Pet).read("{\"name\":\"Tom\"}").value)
+log.info("none", (::Pet).read("{\"tricks\":[]}").problem)
+log.info("several", (::Animal).read("{\"name\":\"Tom\"}").problem)
+log.info("no object", (::Pet).read("\"Tom\"").problem)
+
+type Box<T> struct { item T }
+log.info("generic", (::Box::<Positive>).read("{\"item\":7}").value)
+log.info("generic", (::Box::<Positive>).read("{\"item\":-7}").problem)
+type Tree struct { children [Tree] }
+log.info("recursive", (::Tree).read("{\"children\":[{\"children\":[]}]}").value)
+
+# A shape can be passed on, and only then says that it can't be read.
+type Button struct { press fn(Number) -> Number }
+let tryRead = fn<T>(shape: reflection.Shape<T>, text: String) -> String? { return shape.read(text).problem }
+log.info("no JSON", tryRead(::Button, "{\"press\":1}"))

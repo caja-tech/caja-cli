@@ -144,6 +144,10 @@ func TestRefusedShapes(t *testing.T) {
 		"a function's other result": {"let g = fn(s: reflection.FunctionShape<Boolean>) -> Number { return 1 }\nlet x = g(::f)", "type error: argument 1 expected reflection.FunctionShape<Boolean>, got reflection.FunctionShape<Number>"},
 		"the shape of another type": {"let g = fn(s: reflection.Shape<A>) -> Number { return 1 }\nlet x = g(::B)", "type error: argument 1 expected reflection.Shape<A>, got reflection.Shape<B>"},
 		"a value of another type":   {"let g = fn<T>(s: reflection.Shape<T>, value: T) -> T { return value }\nlet x = g(::A, B { n: 1 })", "type inference error: conflicting types for T: A and B"},
+		"reading a function":        {"type Button struct { press fn(Number) -> Number }\ntype Panel struct { buttons [Button] }\nlet x = (::Panel).read(\"\")", "type error: 'Panel' can't be read from JSON, because 'buttons[].press' is a function"},
+		"calling with a function":   {"let g = fn(n: Number, by: fn(Number) -> Number) -> Number { return by(n) }\nlet x = (::g).call(\"\")", "type error: 'g' can't be called with JSON, because 'by' is a function"},
+		"reading into another type": {"let x: B? = (::A).read(\"\").value", "type error: cannot assign A? to B?"},
+		"a reading that can be nil": {"let x = (::A).read(\"\").value\nlet y = x.n", "property access on nullable type requires safe navigation"},
 		"the same name in a module": {"let x = shop.show(A { n: 1 })", "type error: argument 1 expected A, got A"},
 		"a program's own Shape":     {"type Shape<T> struct { name String }\nlet g = fn(s: Shape<A>) -> Number { return 1 }\nlet x = g(::A)", "type error: argument 1 expected Shape<A>, got reflection.Shape<A>"},
 	} {

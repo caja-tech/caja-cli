@@ -264,6 +264,17 @@ func (f *variableFinder) visit(node ast.Node) {
 				}
 			}
 		}
+	case *ast.ShapeExpression:
+		// The shape of a function can call it, also with its default values.
+		if shaped, ok := f.analyzer.ShapedBy(n); ok && shaped.Function != nil && n.Module == nil {
+			f.read(n.Name)
+			for i, parameter := range shaped.Function.Parameters {
+				if shaped.Function.HasDefault(i) {
+					f.read(&ast.Identifier{Value: ast.DefaultName(n.Name.Value, parameter.Name)})
+				}
+			}
+		}
+		return
 	case *ast.NamedArgument:
 		f.visit(n.Value)
 		return

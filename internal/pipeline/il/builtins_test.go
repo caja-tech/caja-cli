@@ -28,6 +28,8 @@ var notInTable = map[string]string{
 
 // notInAnalyzer holds what programs can only use through other functions.
 var notInAnalyzer = []string{
+	"json.choice", "json.expected", "json.fields", "json.parse", "json.problem", "json.show", "json.tidy",
+	"json.toDate", "json.toDuration", "json.toInstant", "json.toNumber",
 	"http.route", "http.folder", "http.use", "http.handlers", "http.middleware", "http.serve", "http.send",
 	"http.limitRate", "http.limitConcurrency", "http.limitSharedRate", "http.admit", "http.refusal", "http.finish",
 }

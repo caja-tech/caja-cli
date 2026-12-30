@@ -1,0 +1,40 @@
+import "log"
+import "reflection"
+define Positive constraints Number with: fn(n: Number) -> Boolean { return n > 0 }
+type Item struct { price Positive }
+let pay = fn(item: Item, times: Number = item.price * 2, note: String? = "none") -> String {
+	return "${item.price * times} ${note}"
+}
+log.info("all", (::pay).call("{\"item\":{\"price\":3},\"times\":10,\"note\":null}"))
+log.info("defaults", (::pay).call("{\"item\":{\"price\":3}}"))
+log.info("wrong", (::pay).call("{\"item\":{\"price\":-3}}"))
+log.info("wrong default", (::pay).call("{\"item\":{\"price\":3},\"times\":\"10\"}"))
+log.info("unknown", (::pay).call("{\"item\":{\"price\":3},\"time\":10}"))
+log.info("missing", (::pay).call("{}"))
+log.info("no object", (::pay).call("3"))
+
+# A function that uses what is around it.
+let outer = fn(by: Number) -> Number? {
+	let inner = fn(n: Number, plus: Number = by) -> Number { return n * by + plus }
+	return (::inner).call("{\"n\":5}").value
+}
+log.info("inner", [outer(3), outer(10)])
+
+# The result can be nil without a problem.
+let find = fn(name: String) -> Number? {
+	if (name == "a") { return 1 }
+	return nil
+}
+log.info("nil", [(::find).call("{\"name\":\"a\"}"), (::find).call("{\"name\":\"b\"}")])
+let say = fn(text: String) { log.info("said", text) }
+log.info("nothing", (::say).call("{\"text\":\"hi\"}"))
+let same = fn<T>(value: T) -> T { return value }
+log.info("generic", (::same::<Positive>).call("{\"value\":0}").problem)
+
+# A rule is any function that gives a Boolean.
+let holds = fn(rule: reflection.FunctionShape<Boolean>, text: String) -> Boolean {
+	let result = rule.call(text).value
+	return result != nil and result == true
+}
+let isCheap = fn(item: Item) -> Boolean { return item.price < 5 }
+log.info("rules", [holds(::isCheap, "{\"item\":{\"price\":4}}"), holds(::isCheap, "{\"item\":{\"price\":6}}")])

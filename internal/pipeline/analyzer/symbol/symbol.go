@@ -165,6 +165,7 @@ func GetStandardModule(moduleName string) (map[string]Symbol, map[string]Symbol,
 			"Shape":         shapeSymbol,
 			"FunctionShape": functionShapeSymbol,
 			"Field":         fieldSymbol,
+			"Reading":       readingSymbol,
 		}, true
 	case "doc":
 		return map[string]Symbol{

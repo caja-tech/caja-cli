@@ -31,6 +31,7 @@ func (g *generator) shape(n *ast.ShapeExpression, target func(Type) string) stri
 			"parameters", g.shapeFields(parameters),
 			"result", g.text(function.ReturnType().String()),
 			"schema", g.text(g.schemaOf(func(s *schemas) string { return s.object("", parameters) })),
+			"call", g.callFunction(g.shapedFunction(n, parameters), g.temporary),
 		})
 	}
 	var fields []shapeField
@@ -41,6 +42,7 @@ func (g *generator) shape(n *ast.ShapeExpression, target func(Type) string) stri
 		"name", g.text(shaped.Name),
 		"fields", g.shapeFields(fields),
 		"schema", g.text(g.schemaOf(func(s *schemas) string { return s.of(shaped.Type) })),
+		"read", g.closure(g.readFunction(shaped.Type), nil, g.temporary),
 	})
 }
 
@@ -135,27 +137,24 @@ func (g *generator) structFields(def *symbol.StructDefSymbol) []shapeField {
 type schemas struct {
 	*generator
 	// names has the recursive types, which are written once and referred to.
-	names map[declaredType]string
+	names map[string]string
 	taken map[string]int
 	// waiting has those that aren't written yet.
 	waiting []*symbol.StructDefSymbol
 }
-
-// declaredType identifies a struct or a union, also with type arguments.
-type declaredType struct{ path, name string }
 
 // noValue is the schema of what JSON can't have, such as a function.
 const noValue = `{"not":{}}`
 
 // schemaOf writes a schema with the definitions it needs.
 func (g *generator) schemaOf(write func(*schemas) string) string {
-	s := &schemas{generator: g, names: map[declaredType]string{}, taken: map[string]int{}}
+	s := &schemas{generator: g, names: map[string]string{}, taken: map[string]int{}}
 	schema := write(s)
 	var definitions []string
 	for len(s.waiting) > 0 {
 		def := s.waiting[0]
 		s.waiting = s.waiting[1:]
-		name := s.names[identify(def)]
+		name := s.names[typeKey(def)]
 		definitions = append(definitions, quote(name)+":"+s.object(def.String(), s.structFields(def)))
 	}
 	if len(definitions) == 0 {
@@ -236,8 +235,17 @@ func (s *schemas) keys(key symbol.Symbol) string {
 }
 
 func (s *schemas) values(enum *symbol.EnumSymbol) string {
+	values := s.enumValues(enum)
+	for i, value := range values {
+		values[i] = quote(value)
+	}
+	return "[" + strings.Join(values, ",") + "]"
+}
+
+// enumValues returns the text of each member, in the order of the source.
+func (g *generator) enumValues(enum *symbol.EnumSymbol) []string {
 	names := slices.Sorted(maps.Keys(enum.Members))
-	if declared, ok := s.statementOf(enum.FilePath, enum.Name).(*ast.EnumStatement); ok {
+	if declared, ok := g.statementOf(enum.FilePath, enum.Name).(*ast.EnumStatement); ok {
 		names = nil
 		for _, member := range declared.Members {
 			names = append(names, member.Name.Value)
@@ -245,27 +253,36 @@ func (s *schemas) values(enum *symbol.EnumSymbol) string {
 	}
 	var values []string
 	for _, name := range names {
-		if value := quote(enum.Members[name]); !slices.Contains(values, value) {
+		if value := enum.Members[name]; !slices.Contains(values, value) {
 			values = append(values, value)
 		}
 	}
-	return "[" + strings.Join(values, ",") + "]"
+	return values
 }
 
 func (s *schemas) union(typ *symbol.UnionSymbol, title string) string {
 	var variants []string
-	declared, _ := s.statementOf(typ.FilePath, typ.Name).(*ast.UnionStatement)
-	for _, name := range declared.Variants {
-		// It can have the name of an alias.
-		variant, _ := s.units[typ.FilePath].analyzer.GetSymbol(name)
+	for _, variant := range s.variants(typ) {
 		variants = append(variants, s.of(variant))
 	}
 	return `{"title":` + quote(title) + `,"anyOf":[` + strings.Join(variants, ",") + "]}"
 }
 
+// variants returns the structs of a union, in the order of the source.
+func (g *generator) variants(union *symbol.UnionSymbol) []symbol.Symbol {
+	var variants []symbol.Symbol
+	declared, _ := g.statementOf(union.FilePath, union.Name).(*ast.UnionStatement)
+	for _, name := range declared.Variants {
+		// It can have the name of an alias.
+		variant, _ := g.units[union.FilePath].analyzer.GetSymbol(name)
+		variants = append(variants, variant)
+	}
+	return variants
+}
+
 // reference refers to the definition of a recursive struct.
 func (s *schemas) reference(def *symbol.StructDefSymbol) string {
-	key := identify(def)
+	key := typeKey(def)
 	if s.names[key] == "" {
 		s.names[key] = unique(s.taken, def.String())
 		s.waiting = append(s.waiting, def)
@@ -275,21 +292,17 @@ func (s *schemas) reference(def *symbol.StructDefSymbol) string {
 
 // isRecursive tells whether a struct can have another one of its type inside.
 func isRecursive(def *symbol.StructDefSymbol) bool {
-	seen := map[declaredType]bool{}
+	seen := map[string]bool{}
 	for _, field := range def.Fields {
-		if contains(field.Type, identify(def), seen) {
+		if contains(field.Type, typeKey(def), seen) {
 			return true
 		}
 	}
 	return false
 }
 
-func identify(def *symbol.StructDefSymbol) declaredType {
-	return declaredType{def.FilePath, def.String()}
-}
-
 // contains tells whether a value of a type is or has the wanted struct.
-func contains(typ symbol.Symbol, wanted declaredType, seen map[declaredType]bool) bool {
+func contains(typ symbol.Symbol, wanted string, seen map[string]bool) bool {
 	switch typ := baseType(typ).(type) {
 	case *symbol.NullableSymbol:
 		return contains(typ.Underlying, wanted, seen)
@@ -305,7 +318,7 @@ func contains(typ symbol.Symbol, wanted declaredType, seen map[declaredType]bool
 		}
 	case *symbol.StructDefSymbol, *symbol.StructInstanceSymbol:
 		def := symbol.StructDefinition(typ)
-		key := identify(def)
+		key := typeKey(def)
 		if key == wanted || seen[key] {
 			return key == wanted
 		}

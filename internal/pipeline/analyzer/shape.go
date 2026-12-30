@@ -2,6 +2,8 @@ package analyzer
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 
 	"caja-cli/internal/pipeline/analyzer/symbol"
 	"caja-cli/internal/pipeline/ast"
@@ -195,4 +197,75 @@ func (a *Analyzer) noteShapeOfType(n *ast.ShapeExpression, typ symbol.Symbol) {
 	if site.FilePath != "" {
 		a.nodeDefinitionFiles[n.Name] = site.FilePath
 	}
+}
+
+// checkReadable refuses (::Name).read for a type that JSON can't have. A shape
+// that comes from elsewhere says so when it reads something.
+func (a *Analyzer) checkReadable(n *ast.PropertyExpression) {
+	shape, ok := n.Object.(*ast.ShapeExpression)
+	if !ok {
+		return
+	}
+	shaped, ok := a.shapes[shape]
+	if !ok {
+		return
+	}
+	if shaped.Function == nil {
+		if where, what := findUnreadable(shaped.Type, "", map[*symbol.StructDefSymbol]bool{}); n.Property.Value == "read" && what != "" {
+			a.reportError(n.Property.Token, fmt.Sprintf("type error: '%s' can't be read from JSON, because %s", shaped.Name, unreadableText(where, what)))
+		}
+		return
+	}
+	for i, typ := range shaped.Type.(*symbol.FunctionSymbol).ParamTypes() {
+		if where, what := findUnreadable(typ, shaped.Function.Parameters[i].Name, map[*symbol.StructDefSymbol]bool{}); n.Property.Value == "call" && what != "" {
+			a.reportError(n.Property.Token, fmt.Sprintf("type error: '%s' can't be called with JSON, because %s", shaped.Name, unreadableText(where, what)))
+			return
+		}
+	}
+}
+
+func unreadableText(where, what string) string {
+	if where == "" {
+		return "it is " + what
+	}
+	return "'" + where + "' is " + what
+}
+
+// findUnreadable finds a part of a type that JSON can't have, and says where
+// it is. It does so in a fixed order, so that the message is always the same.
+func findUnreadable(typ symbol.Symbol, at string, seen map[*symbol.StructDefSymbol]bool) (where, what string) {
+	if what := symbol.Unreadable(typ); what != "" {
+		return at, what
+	}
+	switch typ := typ.(type) {
+	case *symbol.NullableSymbol:
+		return findUnreadable(typ.Underlying, at, seen)
+	case *symbol.ConstraintSymbol:
+		return findUnreadable(typ.BaseType, at, seen)
+	case *symbol.ArraySymbol:
+		return findUnreadable(typ.ElementSymbol(), at+"[]", seen)
+	case *symbol.MapSymbol:
+		return findUnreadable(typ.Value, at+"[]", seen)
+	case *symbol.UnionSymbol:
+		for _, name := range slices.Sorted(maps.Keys(typ.Variants)) {
+			if where, what := findUnreadable(typ.Variants[name], at, seen); what != "" {
+				return where, what
+			}
+		}
+	case *symbol.StructDefSymbol, *symbol.StructInstanceSymbol:
+		def := symbol.StructDefinition(typ)
+		if seen[def] {
+			return "", ""
+		}
+		seen[def] = true
+		if at != "" {
+			at += "."
+		}
+		for _, name := range slices.Sorted(maps.Keys(def.Fields)) {
+			if where, what := findUnreadable(def.Fields[name].Type, at+name, seen); what != "" {
+				return where, what
+			}
+		}
+	}
+	return "", ""
 }

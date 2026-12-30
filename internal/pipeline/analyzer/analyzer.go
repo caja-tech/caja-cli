@@ -3002,6 +3002,7 @@ func (a *Analyzer) analyzeIndexAssignmentStatement(n *ast.IndexAssignmentStateme
 // checks that the property exists, and handles nullable object safe navigation.
 func (a *Analyzer) analyzePropertyExpression(n *ast.PropertyExpression) symbol.Symbol {
 	leftSymbol := a.analyze(n.Object)
+	a.checkReadable(n)
 
 	if leftSymbol.Type() == environment.ANY_OBJ {
 		// Only short-circuit if it's the actual AnySymbol (BasicSymbol with ANY_OBJ), not StructDefSymbol which might return ANY_OBJ.
