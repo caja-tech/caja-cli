@@ -222,11 +222,86 @@ pub fn number_key(text: &str) -> Option<Number> {
     (number.to_string() == text).then_some(number)
 }
 
+/// Reads any value. A key that is repeated has its last value.
+pub fn parse_any(text: &str) -> Result<Value, String> {
+    Reader::new(text, false).read()
+}
+
+/// The keys of an object, each with its value as it's written, or `None` for
+/// anything else. The text has to be valid JSON.
+pub fn raw_fields(text: &str) -> Option<Vec<(String, &str)>> {
+    let mut reader = Reader::new(text, false);
+    let mut fields = Vec::new();
+    reader.raw_parts('{', '}', |reader| {
+        let key = reader.key().ok()?;
+        fields.push((key.to_string(), reader.raw_value()));
+        Some(())
+    })?;
+    Some(fields)
+}
+
+/// The items of an array as they're written, or `None` for anything else. The
+/// text has to be valid JSON.
+pub fn raw_items(text: &str) -> Option<Vec<&str>> {
+    let mut reader = Reader::new(text, false);
+    let mut items = Vec::new();
+    reader.raw_parts('[', ']', |reader| {
+        items.push(reader.raw_value());
+        Some(())
+    })?;
+    Some(items)
+}
+
 struct Reader<'a> {
     text: &'a str,
     /// In bytes.
     position: usize,
     is_strict: bool,
+}
+
+impl<'a> Reader<'a> {
+    /// Goes through what is between two brackets.
+    fn raw_parts(
+        &mut self,
+        open: char,
+        close: char,
+        mut read: impl FnMut(&mut Self) -> Option<()>,
+    ) -> Option<()> {
+        self.skip_space();
+        if !self.eat(open) {
+            return None;
+        }
+        self.skip_space();
+        while !self.eat(close) {
+            self.peek()?;
+            read(self)?;
+            self.skip_space();
+            self.eat(',');
+            self.skip_space();
+        }
+        Some(())
+    }
+
+    /// Passes over a valid value, and returns its text.
+    fn raw_value(&mut self) -> &'a str {
+        self.skip_space();
+        let start = self.position;
+        let (mut depth, mut is_text, mut is_escaped) = (0, false, false);
+        for c in self.text[start..].bytes() {
+            match c {
+                _ if is_escaped => is_escaped = false,
+                b'\\' if is_text => is_escaped = true,
+                b'"' => is_text = !is_text,
+                _ if is_text => {}
+                b'[' | b'{' => depth += 1,
+                b']' | b'}' if depth > 0 => depth -= 1,
+                b',' | b']' | b'}' if depth == 0 => break,
+                _ => {}
+            }
+            self.position += 1;
+        }
+        self.text[start..self.position].trim_end()
+    }
 }
 
 impl Reader<'_> {
@@ -463,4 +538,32 @@ fn significant_digits(text: &str) -> usize {
     let mantissa = text.split(['e', 'E']).next().unwrap_or(text);
     let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
     digits.trim_matches('0').len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_the_parts_as_they_are_written() {
+        let text =
+            r#" { "a" : [1, {"b": "]}\\\""}] , "c\u0064":"," ,"e":1.50 , "a":{}, "f": null } "#;
+        assert!(parse_any(text).is_ok());
+        let fields = raw_fields(text).unwrap();
+        let fields: Vec<_> = fields.iter().map(|(k, v)| (k.as_str(), *v)).collect();
+        let first = r#"[1, {"b": "]}\\\""}]"#;
+        let wanted = [
+            ("a", first),
+            ("cd", r#"",""#),
+            ("e", "1.50"),
+            ("a", "{}"),
+            ("f", "null"),
+        ];
+        assert_eq!(fields, wanted);
+        assert_eq!(raw_items(first).unwrap(), ["1", r#"{"b": "]}\\\""}"#]);
+        assert_eq!(raw_items(" [ ] ").unwrap(), [""; 0]);
+        assert_eq!(raw_fields("{}").unwrap(), []);
+        assert!(raw_items("{}").is_none() && raw_fields("[]").is_none());
+        assert!(raw_fields("5").is_none());
+    }
 }

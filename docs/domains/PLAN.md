@@ -2,7 +2,7 @@
 
 This plan builds what [DESIGN.md](DESIGN.md) describes: Caja programs that answer questions about their own rules, from the command line, over MCP and over HTTP.
 
-**Status:** phases 1 to 7 are implemented.
+**Status:** phases 1 to 8 are implemented.
 
 ## Rules
 
@@ -207,6 +207,17 @@ What came up while building it:
 **Done when** a test client goes through every tool in both versions, and Claude Code answers questions about the example without seeing its source.
 
 **`caja ask ... mcp`** loads the model again when a file changes, so an agent stays connected while somebody writes it. That needs no option. While the code is broken, every question gets the compile error as its answer: answering from the old rules would hide that the change isn't in effect. An executable never loads anything again.
+
+What came up while building it:
+
+- **Changes are found before each request,** not some time later. `caja` passes every message on, and first compares the files. So an agent that has just changed a rule never gets an answer from the old one.
+- **New tools:** after a change, a client with a handshake is told to read the list of tools again. For the current version, the list says that it can't be kept.
+- **Claude Code shows the agent the structured data,** and not the text. So both must be equally careful: `valid` is `null` if no rule could be checked.
+- **Tool names** only have letters, digits and `_`, since some clients refuse more. If two domains have an action with the same name, its domain is a part of it: `run_Sales_total`.
+- **All tools are marked as read-only,** which is true, as a program with effects is refused.
+- **Cancelling** a question works as well, also for one that is still waiting.
+- **One question at a time.** A slow one makes the others wait, at most until its time limit.
+- Claude Code answered seven questions about the example, without its source. One wasn't covered by the model, and it said so.
 
 ## Phase 9: HTTP
 

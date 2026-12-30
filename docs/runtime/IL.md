@@ -69,6 +69,8 @@ With arguments after the file, as in `caja-rt shop.cajail verify Order '{...}'`,
 
 A question must change nothing. `.refuse` has an effect (section 9), a file and a line: one for each line that the entry or the oracle can reach and that does more than use the clock or random numbers. If there is any, the runtime names them and doesn't start. While it answers, every other `sys` call traps as well.
 
+`mcp` instead of a question makes the runtime a server for agents, on standard input and output. It speaks [MCP](https://modelcontextprotocol.io) in the version 2026-07-28, and in the older ones that start with `initialize`. Each call of a tool is a question, for which the program runs from its beginning, and ends after 10 seconds, or `--timeout`. `caja-rt --reload shop.cajail mcp` reads the file again before a message if it has changed. A file that doesn't start with `.il` says why there is no program, and is the answer to everything.
+
 ### Names
 
 Symbols are qualified by module: `@pricing.discount`. The compiler gives each module a unique name, because two files may share a base name. Functions with no name of their own are numbered under their parent: `@pricing.discount.fn1`.

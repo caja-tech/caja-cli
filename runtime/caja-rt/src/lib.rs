@@ -3,6 +3,12 @@
 //! `verify::load` turns the text of a `.cajail` file into a checked program,
 //! and `interpreter::run` runs it.
 
+/// The release sets the version that caja has.
+pub const VERSION: &str = match option_env!("CAJA_VERSION") {
+    Some(version) => version,
+    None => "dev",
+};
+
 pub mod ask;
 pub mod builtins;
 pub mod bundle;
@@ -16,6 +22,7 @@ mod http_values;
 pub mod interpreter;
 pub mod items;
 pub mod json;
+pub mod mcp;
 pub mod number;
 mod parcel;
 pub mod program;

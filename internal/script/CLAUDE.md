@@ -13,7 +13,8 @@ A thin orchestration facade over the front-end pipeline: turns raw `.caja` sourc
 ## How it works
 
 - `ParseWithDir(input, baseDir, filePath string) (*ast.Program, *environment.Environment, *analyzer.Analyzer, error)` runs the lexer, then the parser, then the analyzer in sequence, short-circuiting with an error if either the parser or the analyzer reports errors.
+- `Parse` is the same with a writer for the errors. `caja ask ... mcp` needs it, as its standard output belongs to the protocol.
 
 ## Gotchas / invariants
 
-- `ParseWithDir` doesn't return raw diagnostics to the caller — the parser and analyzer print their own errors to stdout/stderr via `PrintErrors()` as a side effect *before* this function returns, and the caller only gets back a generic wrapped error. If you're changing error-reporting/formatting, the actual diagnostic text lives in the parser/analyzer, not here — this package just decides *whether* to short-circuit, not *what* gets printed.
+- `ParseWithDir` doesn't return raw diagnostics to the caller — the parser and analyzer print their own errors to stdout/stderr via `WriteErrors(w)` as a side effect *before* this function returns, and the caller only gets back a generic wrapped error. If you're changing error-reporting/formatting, the actual diagnostic text lives in the parser/analyzer, not here — this package just decides *whether* to short-circuit, not *what* gets printed.

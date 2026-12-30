@@ -7,7 +7,7 @@ use std::io::Write;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::builtins::{map_key, position};
 use crate::errands::{Errand, Helpers, Turn};
@@ -463,6 +463,9 @@ impl<'a> Machine<'a> {
             if let Some(failure) = self.given_up.take() {
                 return Err(failure);
             }
+            if let Some(reason) = self.sleep_until_end() {
+                return Err(self.describe_end(reason));
+            }
             let uses_network = self.uses_network();
             if uses_network && self.wait() {
                 continue;
@@ -485,6 +488,32 @@ impl<'a> Machine<'a> {
         }
         let message = "every task is waiting for another";
         Err(self.describe_failure(message.to_string()))
+    }
+
+    /// Sleeps until a task can go on, but not for longer than the program may
+    /// run. Returns why it has to end, if it has to.
+    fn sleep_until_end(&self) -> Option<String> {
+        const STEP: Duration = Duration::from_millis(10);
+        self.host.end.as_ref()?;
+        loop {
+            let reason = self.host.reason_to_end();
+            let left = self.others.time_to_wait(self.transfers);
+            match left.filter(|left| reason.is_none() && !left.is_zero()) {
+                Some(left) => std::thread::sleep(left.min(STEP)),
+                None => return reason,
+            }
+        }
+    }
+
+    /// The failure of a program that ends while none of its tasks runs.
+    fn describe_end(&mut self, message: String) -> Failure {
+        let Some(main) = self.others.take_main() else {
+            let calls = Calls::default();
+            return Failure { message, calls };
+        };
+        self.now = main;
+        self.now.frame.position += 1;
+        self.describe_failure(message)
     }
 
     /// Waits until a task can go on, or something arrives. True if something
@@ -758,6 +787,9 @@ impl<'a> Machine<'a> {
                     }
                     self.others.add(context);
                     return Ok(Stop::Parked);
+                }
+                if let Some(reason) = self.host.reason_to_end() {
+                    return Err(reason);
                 }
                 self.turn = TURN;
             }

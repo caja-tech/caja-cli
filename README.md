@@ -77,6 +77,14 @@ Not valid. It breaks 1 rule:
 
 `caja ask -f <file.caja> help` shows the other options. The exit code is 4 if the data breaks a rule, and 2 if the question can't be answered. An executable from `caja build` answers the same questions: `./accounting describe`.
 
+`caja ask -f <file.caja> mcp` lets an agent ask, over MCP on standard input and output. For Claude Code:
+
+```bash
+claude mcp add accounting -- caja ask -f /path/to/accounting.caja mcp
+```
+
+It notices when you change the script. An executable has `./accounting mcp`.
+
 ### 4. Build a Program
 Compile a script to a single executable. It needs neither Caja nor anything else on the machine it runs on.
 

@@ -5,6 +5,7 @@ use std::fs::{self, File};
 use std::hash::{BuildHasher, RandomState};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{self, SystemTime};
 
@@ -45,6 +46,43 @@ pub struct Host<'a> {
     pub(crate) tape: Option<&'a mut Tape>,
     /// What a server may use to answer its requests. `None` if only this one.
     pub(crate) threads: Option<Threads>,
+    /// What can end the program early, if anything.
+    pub(crate) end: Option<End>,
+}
+
+/// What ends a program that runs for too long, or that nobody wants any more.
+#[derive(Clone, Debug)]
+pub struct End {
+    started: time::Instant,
+    limit: time::Duration,
+    is_cancelled: Arc<AtomicBool>,
+}
+
+impl End {
+    /// The time starts now.
+    pub fn new(limit: time::Duration, is_cancelled: Arc<AtomicBool>) -> End {
+        End {
+            started: time::Instant::now(),
+            limit,
+            is_cancelled,
+        }
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.is_cancelled.load(Ordering::Relaxed)
+    }
+
+    /// Why the program has to end, if it has to.
+    pub(crate) fn reason(&self) -> Option<String> {
+        if self.is_cancelled() {
+            return Some("it was cancelled".to_string());
+        }
+        (self.started.elapsed() >= self.limit).then(|| {
+            let seconds = self.limit.as_secs_f64();
+            let plural = if seconds == 1.0 { "" } else { "s" };
+            format!("it took longer than the time limit of {seconds} second{plural}")
+        })
+    }
 }
 
 impl<'a> Host<'a> {
@@ -57,6 +95,7 @@ impl<'a> Host<'a> {
             random: None,
             tape: None,
             threads: None,
+            end: None,
         }
     }
 
@@ -64,6 +103,15 @@ impl<'a> Host<'a> {
     /// output, whatever this one's output is.
     pub fn with_threads(self, threads: Option<Threads>) -> Host<'a> {
         Host { threads, ..self }
+    }
+
+    pub fn with_end(self, end: Option<End>) -> Host<'a> {
+        Host { end, ..self }
+    }
+
+    /// Why the program has to end now, if it has to.
+    pub(crate) fn reason_to_end(&self) -> Option<String> {
+        self.end.as_ref()?.reason()
     }
 
     /// The host of another thread.

@@ -4,10 +4,12 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use caja_rt::VERSION;
 use caja_rt::ask;
 use caja_rt::bundle;
 use caja_rt::host::Host;
 use caja_rt::interpreter::{self, Limits};
+use caja_rt::mcp::{self, Source};
 use caja_rt::program::Program;
 use caja_rt::recording::{Recorder, Replayer, Tape};
 use caja_rt::syntax::IL_VERSION;
@@ -30,12 +32,6 @@ const EXPORT_VARIABLE: &str = "CAJA_EXPORT_PATH";
 const THREADS_VARIABLE: &str = "CAJA_THREADS";
 const MOST_THREADS: usize = 256;
 
-/// The release sets the version that caja has.
-const VERSION: &str = match option_env!("CAJA_VERSION") {
-    Some(version) => version,
-    None => "dev",
-};
-
 const USAGE: &str = "usage: caja-rt [options] <file.cajail> | --version
 options:
   --trace, --trace=json   write down what the program does
@@ -45,7 +41,9 @@ options:
   --trace-only=<name>     only what happens in this function
   --trace-limit=<count>   how many events at most
   --record=<path>         keep what the program learns from outside
-  --replay=<path>         run with what was recorded instead";
+  --replay=<path>         run with what was recorded instead
+  --reload                with 'mcp' after the file: read it again when it
+                          changes. If it holds no IL, its text says why";
 
 /// What the options ask for.
 #[derive(Default)]
@@ -57,6 +55,7 @@ struct Options {
     limit: Option<u64>,
     record: Option<PathBuf>,
     replay: Option<PathBuf>,
+    reload: bool,
 }
 
 impl Options {
@@ -84,6 +83,7 @@ impl Options {
             ("--trace-only", name) if !name.is_empty() => self.only = Some(name.into()),
             ("--record", path) if !path.is_empty() => self.record = Some(path.into()),
             ("--replay", path) if !path.is_empty() => self.replay = Some(path.into()),
+            ("--reload", "") => self.reload = true,
             ("--trace-limit", count) => match count.parse() {
                 Ok(limit) => self.limit = Some(limit),
                 Err(_) => return Err(format!("--trace-limit is no whole number: '{count}'")),
@@ -196,6 +196,17 @@ fn main() -> ExitCode {
     if first == "--version" {
         println!("caja-rt {VERSION} (IL {IL_VERSION})");
         return ExitCode::SUCCESS;
+    }
+    if options.reload {
+        let arguments: Vec<_> = arguments
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        let Some(("mcp", rest)) = arguments.split_first().map(|(a, rest)| (a.as_str(), rest))
+        else {
+            eprintln!("error: --reload is only for 'mcp'");
+            return ExitCode::from(EXIT_NOT_RUN);
+        };
+        return ExitCode::from(mcp::serve(Source::File(first.into()), rest));
     }
     match std::fs::read_to_string(&first) {
         Ok(text) => {

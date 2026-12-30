@@ -6,6 +6,7 @@ import (
 	"context"
 
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 	"time"
@@ -141,12 +142,12 @@ func (p *Parser) Parse() *ast.Program {
 	return program
 }
 
-// PrintErrors prints all encountered parser errors to standard output.
-func (p *Parser) PrintErrors() {
+// WriteErrors writes all encountered parser errors.
+func (p *Parser) WriteErrors(w io.Writer) {
 	if p.HasErrors() {
-		fmt.Println("Parser errors found:")
+		fmt.Fprintln(w, "Parser errors found:")
 		for _, msg := range p.Errors() {
-			fmt.Printf("\t- %s\n", msg)
+			fmt.Fprintf(w, "\t- %s\n", msg)
 		}
 	}
 }

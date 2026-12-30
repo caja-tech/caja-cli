@@ -141,6 +141,7 @@ func TestAskTheDesignExample(t *testing.T) {
 	// As JSON.
 	const label = `{"description":"Assets must equal liabilities plus net worth","domain":"Finance.Accounting","name":"balances"}`
 	o.expect(4, `{"valid":false,"broken":[`+label+`],"checked":[`+label+`],"unchecked":[]}`, "verify", "BalanceSheet", sheet, "--json")
+	o.expect(0, `{"valid":null,"broken":[],"checked":[],"unchecked":[{"description":"A payment must be for the whole invoice","domain":"Finance.Accounting","name":"paymentMatches"}]}`, "verify", "Invoice", `{"total": 5}`, "--json")
 	o.expect(0, `{"result":4}`, "run", "--json", "netWorthOf", `{"sheet": `+sheet+`}`)
 	o.expect(0, `{"samples":[{"seed":3,"value":{"assets":4757,"liabilities":1199,"netWorth":3559},"broken":[`+label+`]}]}`, "generate", "BalanceSheet", "--invalid", "--json")
 	o.expect(2, `{"error":"there is no generator for Invoice"}`, "generate", "Invoice", "--json")

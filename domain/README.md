@@ -38,6 +38,19 @@ An executable from `caja build -f travel.caja` answers the same: `./travel descr
 
 This package isn't on npm yet, so link this folder into `node_modules/@caja/domain` by hand.
 
+## For agents
+
+`./travel mcp` answers agents over [MCP](https://modelcontextprotocol.io), on standard input and output. For Claude Code:
+
+```bash
+claude mcp add travel -- /path/to/travel mcp
+```
+
+The tools are `describe`, `verify`, `generate`, and one for each action, such as `run_pricePerDay`. An agent doesn't see the source. `@description` is what it has to understand your domain by, so describe what a name alone doesn't say.
+
+- **While you write a model,** use `caja ask -f travel.caja mcp` instead. It always answers from the current code. If that has errors, every question gets them as its answer.
+- **A question may take 10 seconds.** `--timeout 60` after `mcp` changes that.
+
 ## The four sections
 
 | Section | Holds | What for |
@@ -53,14 +66,14 @@ All are ordinary types and functions, and can be used without the domain. A sect
 
 ## Questions
 
-- **`verify` with a concept** runs every rule that takes only this concept, in whichever domain the rule is. Rules that need more are listed as not checked. To check one, use the rule's name and an object with all of its parameters.
+- **`verify` with a concept** runs every rule that takes only this concept, in whichever domain the rule is. Rules that need more are listed as not checked. To check one, use the rule's name and an object with all of its parameters. If no rule could be checked, `valid` is `null` in the JSON.
 - **`generate`** gives valid samples. `--invalid` gives samples that break some rule, and `--breaks isReal` those that break this one. It tries one seed after the other, up to 1,000 for each sample. The rules decide which sample is valid, not the generator.
 - **Names** can be short, `Trip`, or full, `Travel.Trip`. A short name that stands for several things is refused.
 - **A program that does more than answer** is refused: one that logs, reads or writes files, or uses the network. The clock and random numbers are fine, and `describe` shows which rules and actions depend on them.
 
 | Exit code | Meaning |
 |---|---|
-| 0 | Answered, and the data is valid |
+| 0 | Answered, and the data breaks no rule |
 | 1 | The program failed, or no sample was found |
 | 2 | The question can't be answered: wrong usage, unreadable data, an unknown name |
 | 4 | The data breaks a rule |

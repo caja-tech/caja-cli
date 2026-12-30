@@ -4,17 +4,21 @@
 use std::ffi::OsString;
 use std::io::{self, Read, Write};
 
-use crate::host::Host;
+use crate::host::{End, Host};
 use crate::interpreter::{self, Limits};
 use crate::json;
+use crate::mcp::{self, Source};
 use crate::program::Program;
 use crate::trap::Trap;
 use crate::value::Value;
 
 /// The program failed, or it can't give what was asked for.
-const FAILED: u8 = 1;
+/// How many samples one question can ask for.
+pub(crate) const COUNTS: std::ops::RangeInclusive<u32> = 1..=1000;
+
+pub(crate) const FAILED: u8 = 1;
 /// Wrong usage, unreadable data, or an unknown name.
-const NOT_ASKED: u8 = 2;
+pub(crate) const NOT_ASKED: u8 = 2;
 
 const USAGE: &str = "\
 Ask this program about its domains:
@@ -22,6 +26,7 @@ Ask this program about its domains:
   verify <concept or rule> <data>   whether data follows the rules
   run <action> <data>               what an action gives
   generate <concept>                sample data
+  mcp                               answers agents over MCP, until its input ends
 
 <data> is JSON, or - to read it from standard input.
   --file <path>     read the data from a file instead
@@ -31,6 +36,8 @@ For generate:
   --seed <n>        where to start (1). The same seed gives the same sample
   --invalid         samples that break a rule
   --breaks <rule>   samples that break this rule
+For mcp:
+  --timeout <s>     how many seconds a question may take (10)
 
 The exit code is 0 for an answer, 1 for a failure, 2 for a question that can't
 be answered, and 4 for data that breaks a rule.";
@@ -86,8 +93,8 @@ pub struct Answer {
     pub data: String,
 }
 
-/// Runs a program and asks it something.
-pub fn answer(program: &Program, question: &Question) -> Result<Answer, Trap> {
+/// Runs a program and asks it something, until the end if there is one.
+pub fn answer(program: &Program, question: &Question, end: Option<End>) -> Result<Answer, Trap> {
     let trap = |message: &str| Trap {
         message: message.to_string(),
         calls: Vec::new(),
@@ -97,7 +104,7 @@ pub fn answer(program: &Program, question: &Question) -> Result<Answer, Trap> {
         return Err(trap(&problem));
     }
     let mut output = io::sink();
-    let host = Host::new(&mut output);
+    let host = Host::new(&mut output).with_end(end);
     let result = interpreter::ask(program, oracle, &question.json(), host, Limits::default())?;
     let Some(Value::Struct(result)) = result else {
         unreachable!("the verifier checks what the oracle returns");
@@ -117,10 +124,10 @@ pub fn answer(program: &Program, question: &Question) -> Result<Answer, Trap> {
     })
 }
 
-const NO_DOMAINS: &str = "this program has no domains, so it can't answer questions";
+pub(crate) const NO_DOMAINS: &str = "this program has no domains, so it can't answer questions";
 
 /// Why nobody can ask the program, if so.
-fn refusal(program: &Program) -> Option<String> {
+pub(crate) fn refusal(program: &Program) -> Option<String> {
     const SHOWN: usize = 5;
     if program.refusals.is_empty() {
         return None;
@@ -142,7 +149,7 @@ fn refusal(program: &Program) -> Option<String> {
 pub fn is_question(program: &Program, arguments: &[OsString]) -> bool {
     let is_command = |a: &OsString| {
         a.to_str()
-            .is_some_and(|a| ["describe", "verify", "run", "generate"].contains(&a))
+            .is_some_and(|a| ["describe", "verify", "run", "generate", "mcp"].contains(&a))
     };
     match arguments.first() {
         Some(first) => program.oracle.is_some() || is_command(first),
@@ -164,6 +171,9 @@ pub fn answer_command(program: &Program, arguments: Vec<String>) -> u8 {
         eprintln!("error: {problem}");
         return NOT_ASKED;
     }
+    if arguments[0] == "mcp" {
+        return mcp::serve(Source::Program(program), &arguments[1..]);
+    }
     let read = read_command(arguments, &mut io::stdin());
     let (question, wants_json) = match read {
         Ok(read) => read,
@@ -172,7 +182,7 @@ pub fn answer_command(program: &Program, arguments: Vec<String>) -> u8 {
             return NOT_ASKED;
         }
     };
-    let answer = match answer(program, &question) {
+    let answer = match answer(program, &question, None) {
         Ok(answer) => answer,
         Err(trap) => {
             eprintln!("{trap}");
@@ -237,7 +247,7 @@ fn read_command(arguments: Vec<String>, input: &mut dyn Read) -> Result<(Questio
                 let count = value()?;
                 let number = count.parse().ok();
                 question.count = number
-                    .filter(|count| (1..=1000).contains(count))
+                    .filter(|count| COUNTS.contains(count))
                     .ok_or_else(|| format!("--count goes from 1 to 1000, not '{count}'"))?;
             }
             ("--seed", "generate") => {

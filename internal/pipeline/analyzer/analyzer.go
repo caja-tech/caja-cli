@@ -14,6 +14,7 @@ import (
 	"slices"
 
 	"fmt"
+	"io"
 	"sort"
 	"strconv"
 	"strings"
@@ -182,12 +183,12 @@ func (a *Analyzer) Run(node ast.Node) {
 	a.analyze(node)
 }
 
-// PrintErrors prints all encountered semantic errors to standard output.
-func (a *Analyzer) PrintErrors() {
+// WriteErrors writes all encountered semantic errors.
+func (a *Analyzer) WriteErrors(w io.Writer) {
 	if a.HasErrors() {
-		fmt.Println("Semantic errors found:")
+		fmt.Fprintln(w, "Semantic errors found:")
 		for _, err := range firstToFix(a.diagnosticErrors) {
-			fmt.Printf("\t- %s\n", err)
+			fmt.Fprintf(w, "\t- %s\n", err)
 		}
 	}
 }

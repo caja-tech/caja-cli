@@ -9,6 +9,7 @@ import (
 	"caja-cli/internal/script"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -28,6 +29,12 @@ func generateIL(filePath string) ([]byte, error) {
 
 // compile compiles a .caja script to IL.
 func compile(filePath string) (*il.Module, error) {
+	return compileWith(filePath, os.Stdout)
+}
+
+// compileWith is compile for a caller that wants the errors in the source
+// somewhere else than on standard output.
+func compileWith(filePath string, report io.Writer) (*il.Module, error) {
 	if ext := filepath.Ext(filePath); ext != file.EXTENSION {
 		return nil, fmt.Errorf("invalid file type: expected a %s file, but got '%s'", file.EXTENSION, ext)
 	}
@@ -35,7 +42,7 @@ func compile(filePath string) (*il.Module, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to read file '%s': %w", filePath, err)
 	}
-	program, _, analyzed, err := script.ParseWithDir(string(source), filepath.Dir(filePath), filePath)
+	program, _, analyzed, err := script.Parse(string(source), filepath.Dir(filePath), filePath, report)
 	if err != nil {
 		return nil, err
 	}

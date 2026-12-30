@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
+	"os"
 	"slices"
 
 	"caja-cli/internal/ilruntime"
@@ -23,6 +25,7 @@ func NewAskCmd() (*cobra.Command, error) {
   caja ask -f shop.caja verify Order '{"total": 5}'
   caja ask -f shop.caja run totalOf '{"order": {"total": 5}}'
   caja ask -f shop.caja generate Order --count 3
+  caja ask -f shop.caja mcp
 
 'caja ask -f shop.caja help' shows all of their options. An executable from
 'caja build' answers the same questions: ./shop describe`,
@@ -36,6 +39,9 @@ func NewAskCmd() (*cobra.Command, error) {
 			if filePath == "" {
 				_ = cmd.Help()
 				return fmt.Errorf("the --file flag is required to ask a script (or run this from a directory containing %s)", project.ManifestFile)
+			}
+			if args[0] == "mcp" {
+				return askMCP(filePath, args)
 			}
 			options := ilruntime.Options{Args: args}
 			if isWatching, _ := cmd.Flags().GetBool("watch"); isWatching {
@@ -60,7 +66,11 @@ func NewAskCmd() (*cobra.Command, error) {
 
 // compileOracle compiles a script that has domains.
 func compileOracle(filePath string) ([]byte, error) {
-	module, err := compile(filePath)
+	return compileOracleWith(filePath, os.Stdout)
+}
+
+func compileOracleWith(filePath string, report io.Writer) ([]byte, error) {
+	module, err := compileWith(filePath, report)
 	if err != nil {
 		return nil, err
 	}

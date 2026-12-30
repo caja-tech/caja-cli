@@ -2,7 +2,7 @@
 
 A Caja program holds business rules. This design lets people and agents ask a program about them: what is a valid balance sheet, is this one valid, and can you give me an example?
 
-**Status:** implemented, except for MCP and HTTP. It says what we want and why. [PLAN.md](PLAN.md) has the phases, and what turned out differently.
+**Status:** implemented, except for HTTP. It says what we want and why. [PLAN.md](PLAN.md) has the phases, and what turned out differently.
 
 ## The goal
 
@@ -241,7 +241,7 @@ So these commands **refuse a program that can log, start a server or use the net
 ### MCP tools
 
 - `describe`, `verify` and `generate` are one tool each.
-- Every action is a tool of its own, such as `netWorthOf`, so agents see its description and parameters directly.
+- Every action is a tool of its own, such as `run_netWorthOf`, so agents see its description and parameters directly.
 
 ### Verify
 

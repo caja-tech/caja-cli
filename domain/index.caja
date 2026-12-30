@@ -502,7 +502,8 @@ private const verdict = fn(checked: [Label], broken: [Label], unchecked: [Label]
 		code: if (isValid) { 0 } else { 4 },
 		text: first + rest,
 		data: object([
-			pair("valid", http.toJSON(isValid)),
+			# Without a rule, nobody can say.
+			pair("valid", if (isValid and count == 0) { "null" } else { http.toJSON(isValid) }),
 			pair("broken", http.toJSON(broken)),
 			pair("checked", http.toJSON(checked)),
 			pair("unchecked", http.toJSON(unchecked)),
