@@ -322,6 +322,7 @@ A built-in is `native` or `sys`, and never both. The split is what makes a progr
 | `fs.write` | `doc.write` |
 | `http` | Everything a router, a client or a limiter does |
 | `redis` | `http.limitSharedRate` |
+| `mcp` | `mcp.listen` |
 
 The verifier rejects a `sys` call whose effect isn't listed in `.needs`. `.needs` can list more than the program uses.
 
@@ -536,6 +537,24 @@ The compiler refuses an annotation if its function can reach a `sys` instruction
 - Any other letter, any digit outside brackets, an unclosed bracket, or a pattern with no part is an **invalid pattern** and traps. The message shows the letter style, so an old `2006-01-02` pattern fails clearly instead of printing the same text for every date.
 - `time.parse` still gives `nil` when the pattern is valid but the text doesn't match it, or isn't a real date. Parts the pattern doesn't have are those of year 0, January 1, midnight. A part that appears twice must have the same value both times.
 - Month names, weekday names, 12-hour clocks and time zones are not in version 1.
+
+### Tools for agents
+
+`mcp.listen(tools, instructions, timeoutSeconds)` answers agents over [MCP](https://modelcontextprotocol.io), on standard input and output. It parks its task until the input ends and every call has its answer, and then returns.
+
+```
+.type struct mcp.Answer { text: String, data: String?, isError: Boolean }
+.type struct mcp.Tool { name: String, description: String, schema: String, isReadOnly: Boolean, call: fn(String) -> mcp.Answer }
+```
+
+They are ordinary structs. A program with `.needs mcp` must declare both, with exactly these fields, since the runtime reads them. `mcp.tool(shape, description)` is a call to `@mcp.tool`, which the compiler adds. It makes the tool for a `reflection.FunctionShape`: a problem with the arguments becomes an answer with `isError`, a `String` is the text itself, and any other result is JSON. `data` is `{"result": ...}`, and `isReadOnly` says that the function has no effects.
+
+- **Tools:** a name has 1 to 64 ASCII letters, digits, `_` or `-`, and belongs to one tool. `schema` is a JSON Schema with `"type": "object"`. `mcp.listen` traps for anything else. The runtime doesn't check arguments against it: `call` gets them as they came, if they're an object.
+- **Calls:** each one is a task, on the threads and by the rules of **Threads** in the section on HTTP. It ends with everything it started when it takes longer than `timeoutSeconds`, from 0.001 to 86400, or when the agent cancels it.
+- A trap in a call goes to stderr, and is the answer of that call too. The same happens if `data` isn't a JSON object.
+- **Printing:** a program with `.needs mcp` writes everything from `log` to stderr, from its start on. A line on standard output that isn't a message would confuse the agent.
+- **Stopping:** the end of the input, Ctrl+C or `SIGTERM`. A signal doesn't wait for calls that still run.
+- Only one `mcp.listen` can run at a time. It traps in a recording and a replay, which don't have when a call was cancelled or took too long.
 
 ## 10. Tasks
 

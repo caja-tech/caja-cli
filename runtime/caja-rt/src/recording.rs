@@ -281,7 +281,8 @@ impl Recorder {
                 .plain("server", server)
                 .plain("unfinished", unfinished),
             // Only threads get it, and there are none while recording.
-            Event::Ended => return,
+            // A program that offers tools isn't recorded.
+            Event::Call { .. } | Event::Ended => return,
         };
         self.write(line);
     }

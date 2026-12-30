@@ -143,9 +143,9 @@ func (sis *StructInstanceSymbol) Equals(other Symbol) bool {
 // String returns the string representation of the struct definition type.
 func (sds *StructDefSymbol) String() string {
 	name := sds.Name
-	if sds.FilePath == ReflectionModule {
+	if HasOwnTypes(sds.FilePath) {
 		// A program can have a type called Shape too.
-		name = ReflectionModule + "." + name
+		name = sds.FilePath + "." + name
 	}
 	if len(sds.InstantiatedTypes) == 0 {
 		return name

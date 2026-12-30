@@ -25,7 +25,7 @@ pub fn signatures() -> HashMap<String, Vec<Signature>> {
     found
 }
 
-const SYSTEM_CALLS: [(&str, SystemCall); 25] = [
+const SYSTEM_CALLS: [(&str, SystemCall); 26] = [
     ("log.info", SystemCall::LogInfo),
     ("log.warn", SystemCall::LogWarn),
     ("log.error", SystemCall::LogError),
@@ -51,6 +51,7 @@ const SYSTEM_CALLS: [(&str, SystemCall); 25] = [
     ("http.admit", SystemCall::Admit),
     ("http.refusal", SystemCall::Refusal),
     ("http.finish", SystemCall::Finish),
+    ("mcp.listen", SystemCall::Offer),
 ];
 
 pub fn system_call(name: &str) -> Option<SystemCall> {

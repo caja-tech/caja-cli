@@ -14,7 +14,7 @@ Defines the symbol-table type hierarchy that `analyzer` builds while walking the
 
 - `symbol.Symbol` is the core interface every type-representation implements.
 - Concrete symbol types, one file each: `basic.go` (primitives), `array.go`, `map.go`, `struct.go`, `function.go`, `union.go`, `generic.go` / `constraint.go` (generics), `nullable.go` / `null.go` (optional types), `async.go` (async values), `builtin.go`, `module.go`.
-- `symbol.GetStandardModule` resolves the built-in/standard-library module symbols (as opposed to user-imported `.caja` modules, which go through `analyzer`'s import resolution).
+- `symbol.GetStandardModule` resolves the built-in/standard-library module symbols (as opposed to user-imported `.caja` modules, which go through `analyzer`'s import resolution). `builtinDefaults` in `mcp.go` has the parameters that a call of a built-in can leave out.
 
 ## Gotchas / invariants
 

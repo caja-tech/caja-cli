@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::mpsc::Sender;
 use std::thread::{Builder, JoinHandle};
 
-use crate::host::{Host, Shared};
+use crate::host::{Host, Shared, standard_output};
 use crate::http::{Event, Network};
 use crate::interpreter::{self, Limits};
 use crate::parcel::{Packer, Parcel, Place};
@@ -74,7 +74,10 @@ impl Order {
                     Op::LoadGlobal(_, global) if places[*global].is_none() => {
                         places[*global] = Some(packer.add(&globals[*global])?);
                     }
-                    Op::StoreGlobal(..) | Op::System(_, SystemCall::Serve, _) => return None,
+                    Op::StoreGlobal(..)
+                    | Op::System(_, SystemCall::Serve | SystemCall::Offer, _) => {
+                        return None;
+                    }
                     op => op
                         .function()
                         .into_iter()
@@ -156,7 +159,7 @@ impl Workers {
             let work = move || {
                 let _exit = ExitOnPanic;
                 let program = verify::load(&text).expect("it was loaded before");
-                let mut output = std::io::stdout();
+                let mut output = standard_output(&program);
                 let host = Host::with_shared(&mut output, shared);
                 interpreter::answer_requests(&program, host, limits, &order, network)
             };

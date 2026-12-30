@@ -47,6 +47,7 @@ something outside of the script, without running it:
   fs.write  writes files
   http      answers or sends requests
   redis     connects to Redis
+  mcp       offers tools to agents
 
 It only reports. To run a script that you don't trust, use a container or
 another sandbox.`,

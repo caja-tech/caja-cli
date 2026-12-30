@@ -118,13 +118,15 @@ var limiters = map[string]string{
 	"http.distributedRateLimiter": "http.limitSharedRate",
 }
 
-// httpHelper returns the function that does what one of the http module does,
+// helper returns the function that does what one of a built-in module does,
 // if that takes more than a call of a built-in.
-func (g *generator) httpHelper(name string) (*Function, bool) {
+func (g *generator) helper(name string) (*Function, bool) {
 	if helper, ok := g.helpers[name]; ok {
 		return helper, true
 	}
 	switch {
+	case name == "mcp.tool":
+		return g.toolFunction(name), true
 	case name == "http.listen":
 		return g.listenFunction(name), true
 	case isResponse(name):

@@ -49,7 +49,7 @@ func Generate(program *ast.Program, a *analyzer.Analyzer) (module *Module, err e
 		module: &Module{Entry: entryName},
 		units:  map[string]*unit{},
 		// The runtime knows the structs of this module by their names.
-		moduleNames:    map[string]int{"http": 1, symbol.ReflectionModule: 1},
+		moduleNames:    map[string]int{"http": 1, symbol.ReflectionModule: 1, symbol.MCPModule: 1},
 		needs:          map[string]bool{},
 		names:          map[string]int{},
 		globals:        map[string]*global{},
@@ -594,7 +594,7 @@ func (g *generator) named(name, path string, s symbol.Symbol) Type {
 			return typ
 		}
 	}
-	if path == symbol.ReflectionModule {
+	if symbol.HasOwnTypes(path) {
 		return g.builtinStruct(Named(path + "." + name))
 	}
 	if path == "" {

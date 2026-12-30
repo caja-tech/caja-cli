@@ -45,8 +45,8 @@ struct StructInfo<'a> {
     fields: &'a [syntax::Variable],
 }
 
-const EFFECTS: [&str; 7] = [
-    "log", "time", "rand", "fs.read", "fs.write", "http", "redis",
+const EFFECTS: [&str; 8] = [
+    "log", "time", "rand", "fs.read", "fs.write", "http", "redis", "mcp",
 ];
 
 /// Everything a function body can refer to.
@@ -138,6 +138,54 @@ impl<'a> Names<'a> {
         Ok(())
     }
 
+    /// Finds a struct that the runtime makes or reads itself. It must be what it
+    /// expects.
+    fn find_struct(&self, name: &str, wanted: &[(&str, Type)]) -> Result<Option<Rc<StructType>>> {
+        let Some(info) = self.structs.get(name) else {
+            return Ok(None);
+        };
+        let given = info.fields.iter().map(|f| (f.name.as_str(), &f.ty));
+        if !given.eq(wanted.iter().map(|(name, ty)| (*name, ty))) {
+            return error(1, format!("{name} doesn't have the fields it should"));
+        }
+        Ok(Some(info.ty.clone()))
+    }
+
+    /// Whether the program has tools for agents, which the runtime reads.
+    fn offers_tools(&self) -> Result<bool> {
+        if !self.needs.contains("mcp") {
+            return Ok(false);
+        }
+        let maybe_text = Type::Nullable(Rc::new(Type::String));
+        let answer = self.find_struct(
+            "mcp.Answer",
+            &[
+                ("text", Type::String),
+                ("data", maybe_text),
+                ("isError", Type::Boolean),
+            ],
+        )?;
+        let call = Type::Function(
+            [Type::String].into(),
+            Rc::new(Type::Named("mcp.Answer".into())),
+        );
+        let tool = self.find_struct(
+            "mcp.Tool",
+            &[
+                ("name", Type::String),
+                ("description", Type::String),
+                ("schema", Type::String),
+                ("isReadOnly", Type::Boolean),
+                ("call", call),
+            ],
+        )?;
+        if answer.is_none() || tool.is_none() {
+            let message = "'.needs mcp' needs the types mcp.Tool and mcp.Answer";
+            return error(1, message);
+        }
+        Ok(true)
+    }
+
     /// The structs that the runtime makes and reads itself. They must be what it
     /// expects.
     fn http_types(&self) -> Result<Option<HttpTypes>> {
@@ -146,17 +194,7 @@ impl<'a> Names<'a> {
             let list = Type::Array(Rc::new(Type::String));
             Type::Map(Rc::new(Type::String), Rc::new(list))
         };
-        let find = |name: &str, wanted: &[(&str, Type)]| {
-            let Some(info) = self.structs.get(name) else {
-                return Ok(None);
-            };
-            let given = info.fields.iter().map(|f| (f.name.as_str(), &f.ty));
-            if !given.eq(wanted.iter().map(|(name, ty)| (*name, ty))) {
-                return error(1, format!("{name} doesn't have the fields it should"));
-            }
-            Ok(Some(info.ty.clone()))
-        };
-        let request = find(
+        let request = self.find_struct(
             "http.Request",
             &[
                 ("method", Type::String),
@@ -170,7 +208,7 @@ impl<'a> Names<'a> {
                 ("ip", Type::String),
             ],
         )?;
-        let response = find(
+        let response = self.find_struct(
             "http.Response",
             &[
                 ("status", Type::Number),
@@ -412,6 +450,7 @@ fn verify(module: Module, is_traced: bool) -> Result<Program> {
     };
     names.add_types(&module)?;
     let http = names.http_types()?;
+    let offers_tools = names.offers_tools()?;
     names.all_known(&module.globals)?;
     for (index, global) in module.globals.iter().enumerate() {
         let entry = (index, global.ty.clone());
@@ -486,6 +525,7 @@ fn verify(module: Module, is_traced: bool) -> Result<Program> {
         globals: module.globals.iter().map(|g| g.name.clone()).collect(),
         files: module.files,
         http,
+        offers_tools,
     })
 }
 

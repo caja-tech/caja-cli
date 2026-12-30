@@ -14,7 +14,8 @@ use crate::ask::{self, Question};
 use crate::http::routes::Routes;
 use crate::http::server::{self, Answer, Desk, Guard};
 use crate::http::{Event, Network, Request, Response, header};
-use crate::mcp::{self, Server, Source, quote};
+use crate::mcp::quote;
+use crate::oracle::{self, Oracle, Source};
 use crate::workers::{ExitOnPanic, thread_count};
 use crate::{json, verify};
 
@@ -118,7 +119,7 @@ fn start(origin: Origin, options: Options, threads: usize) -> Result<usize, Stri
 impl Options {
     fn read(arguments: &[String], token: Option<String>) -> Result<Options, String> {
         let (mut host, mut port) = (IpAddr::V4(Ipv4Addr::LOCALHOST), DEFAULT_PORT);
-        let mut timeout = mcp::DEFAULT_TIMEOUT;
+        let mut timeout = oracle::DEFAULT_TIMEOUT;
         let mut needs_token = true;
         let mut arguments = arguments.iter();
         while let Some(argument) = arguments.next() {
@@ -149,7 +150,7 @@ impl Options {
                         format!("--host is an IP address of this machine, such as 0.0.0.0 for all of them, not '{value}'")
                     })?;
                 }
-                "--timeout" => timeout = mcp::parse_timeout(value()?)?,
+                "--timeout" => timeout = oracle::parse_timeout(value()?)?,
                 "--no-token" if !has_value => needs_token = false,
                 _ => {
                     let known = "--port, --host, --timeout and --no-token";
@@ -281,7 +282,7 @@ fn answer_requests(
         }
         Origin::File(path) => Source::File(path.clone()),
     };
-    let mut server = Server::new(source, timeout);
+    let mut server = Oracle::new(source, timeout);
     loop {
         network.wait(None);
         while let Some(event) = network.take() {
@@ -303,7 +304,7 @@ fn answer_requests(
     }
 }
 
-fn answer(server: &mut Server, kind: Kind, request: Request) -> Response {
+fn answer(server: &mut Oracle, kind: Kind, request: Request) -> Response {
     let name = request.path_parameters.into_iter().next();
     let name = name.map(|(_, name)| name);
     let body = Some(request.body).filter(|body| !body.trim().is_empty());
@@ -350,7 +351,7 @@ fn read_options(name: Option<String>, body: Option<&str>) -> Result<Question, St
     if json::raw_fields(body).is_none() {
         return Err("the options for generate are an object".to_string());
     }
-    mcp::read_question("generate", name, body)
+    oracle::read_question("generate", name, body)
 }
 
 fn error_json(problem: &str) -> String {

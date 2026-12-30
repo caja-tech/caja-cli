@@ -2,7 +2,7 @@
 
 This plan builds what [DESIGN.md](DESIGN.md) describes: Caja programs that answer questions about their own rules, from the command line, over MCP and over HTTP.
 
-**Status:** phases 1 to 11 are implemented. Phases 11 to 14 came later, and replace parts of phases 8 and 9.
+**Status:** phases 1 to 12 are implemented. Phases 11 to 14 came later, and replace parts of phases 8 and 9.
 
 ## Rules
 
@@ -302,6 +302,15 @@ A built-in module `mcp` offers functions as tools. It knows nothing about domain
 - `caja check` and `--trace` have to know it. Whether a server for MCP can be recorded and replayed is decided here.
 
 **Done when** a program without domains has a tool that Claude Code can call, and with `CAJA_THREADS=1`, a quick question is answered while slow ones run.
+
+What came up while building it:
+
+- **A tool is a struct,** `mcp.Tool`, so a program or a library can make one by hand. `mcp.tool(::f, "...")` makes the usual one. Phase 13 needs the first way, because `verify` and the others aren't functions with a shape of their own.
+- **`isReadOnly` is a field of a tool.** Clients call such tools at the same time, and may ask less often for permission. For `mcp.tool`, the compiler knows it from the effects.
+- **`mcp.listen` has optional parameters,** for what the tools are about and for a time limit of 30 seconds. So functions of built-in modules can have default values now. Phase 14 needs that for the address of `http.listen`.
+- **`log` writes to standard error from the start,** not only while the server runs. A line before `mcp.listen` would break the connection just the same.
+- **No recording.** It would need when each call was cancelled or ran out of time, compared with what the program did by then. `--trace` works.
+- **The protocol is apart from the questions.** `mcp.rs` has the messages, and `oracle.rs` what `caja ask ... mcp` and `serve` have in common.
 
 ## Phase 13: `exposeMCP`
 

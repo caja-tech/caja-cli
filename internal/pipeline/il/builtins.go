@@ -214,7 +214,7 @@ func (g *generator) builtin(module, function string, given []ast.Expression, tar
 			g.fail("invalid format '%s': it needs exactly one of %%s, %%v, %%d, %%f and %%t", format.Value)
 		}
 	}
-	helper, isHelper := g.httpHelper(name)
+	helper, isHelper := g.helper(name)
 	candidates, ok := signatures()[name]
 	if !ok && !isHelper {
 		g.unsupported(name)
@@ -222,6 +222,9 @@ func (g *generator) builtin(module, function string, given []ast.Expression, tar
 	container, _ := g.symbolOf(first(given))
 	arguments := make([]string, len(given))
 	for i, argument := range given {
+		if missing, ok := argument.(*ast.DefaultArgument); ok {
+			argument = g.analyzer.FunctionOf(missing.Function).Parameters[i].Default
+		}
 		arguments[i] = g.evaluateAs(argument, g.builtinParameter(module, function, i, container), "")
 		if arguments[i] == "" {
 			g.unsupported("using the result of a function that returns nothing")
@@ -311,7 +314,7 @@ func (g *generator) builtinValue(module, name string, target func(Type) string) 
 		return register
 	}
 	fullName := module + "." + name
-	if helper, ok := g.httpHelper(fullName); ok {
+	if helper, ok := g.helper(fullName); ok {
 		return g.closure(helper, nil, target)
 	}
 	functions, _, _ := symbol.GetStandardModule(module)
@@ -340,7 +343,9 @@ func (g *generator) builtinValue(module, name string, target func(Type) string) 
 			typ, _ := variables.substitute(parameter)
 			arguments[i] = g.parameter(fmt.Sprintf("a%d", i+1), typ)
 		}
-		g.emit("ret", Register(g.callBuiltin(fullName, s, arguments, g.temporary)))
+		if result := g.callBuiltin(fullName, s, arguments, g.temporary); result != "" {
+			g.emit("ret", Register(result))
+		}
 		g.leave()
 	}
 	return g.closure(function, nil, target)
@@ -495,6 +500,8 @@ var builtinFields = map[Named][]string{
 	"reflection.FunctionShape": {"name", "parameters", "result", "resultId", "effects", "schema", "call"},
 	"reflection.Field":         {"name", "kind", "id"},
 	"reflection.Reading":       {"value", "problem"},
+	"mcp.Tool":                 {"name", "description", "schema", "isReadOnly", "call"},
+	"mcp.Answer":               {"text", "data", "isError"},
 }
 
 // builtinStruct returns a struct of a built-in module, and declares it the

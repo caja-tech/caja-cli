@@ -150,3 +150,26 @@ fn random_numbers_are_spread_out() {
     let mut other = Host::new(&mut others);
     assert!((0..10).all(|_| !seen.contains(&other.random().to_string())));
 }
+
+/// The runtime reads the tools of a program, so their types must be right.
+#[test]
+fn types_of_tools() {
+    let load = |types: &str| {
+        let source = format!(
+            ".il 1\n.needs mcp\n.entry @main\n{types}.func @main() -> Nothing\n  ret\n.end\n"
+        );
+        caja_rt::verify::load(&source)
+            .map(|program| program.offers_tools)
+            .map_err(|error| error.to_string())
+    };
+    let answer = ".type struct mcp.Answer { text: String, data: String?, isError: Boolean }\n";
+    let tool = ".type struct mcp.Tool { name: String, description: String, schema: String, isReadOnly: Boolean, call: fn(String) -> mcp.Answer }\n";
+    assert_eq!(load(&format!("{answer}{tool}")), Ok(true));
+    let missing = "'.needs mcp' needs the types mcp.Tool and mcp.Answer";
+    for types in ["", answer] {
+        assert!(load(types).unwrap_err().ends_with(missing));
+    }
+    let other = tool.replace("schema: String, ", "");
+    let error = load(&format!("{answer}{other}")).unwrap_err();
+    assert!(error.ends_with("mcp.Tool doesn't have the fields it should"));
+}

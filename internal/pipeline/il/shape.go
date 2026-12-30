@@ -182,7 +182,7 @@ func (g *generator) structFields(def *symbol.StructDefSymbol) []shapeField {
 		return fields
 	}
 	var names []string
-	if module := def.FilePath; module == symbol.ReflectionModule {
+	if module := def.FilePath; symbol.HasOwnTypes(module) {
 		names = builtinFields[Named(module+"."+def.Name)]
 	} else {
 		names = builtinFields[Named("http."+def.Name)]

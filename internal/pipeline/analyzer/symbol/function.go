@@ -151,7 +151,7 @@ func (fs *FunctionSymbol) Signature(literal *ast.FunctionLiteral) string {
 		}
 	}
 	ret := "Nothing"
-	if fs.returnType != nil {
+	if fs.returnType != nil && fs.returnType.Type() != environment.NULL_OBJ {
 		ret = fs.returnType.String()
 	}
 	

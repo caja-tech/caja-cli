@@ -87,6 +87,20 @@ It notices when you change the script. An executable has `./accounting mcp`.
 
 `caja ask -f <file.caja> serve`, or `./accounting serve`, answers over HTTP on port 8080. The [package's README](domain/README.md) has the requests, and how to open it for others.
 
+A program without domains can offer its functions too, as tools:
+
+```caja
+import "mcp"
+
+const toCelsius = fn(fahrenheit: Number) -> Number { return (fahrenheit - 32) * 5 / 9 }
+
+mcp.listen([
+	mcp.tool(::toCelsius, "Converts a temperature from Fahrenheit"),
+])
+```
+
+The command for the agent is then `caja run -f <file.caja>`, or the executable. `log` writes to standard error in such a program.
+
 ### 4. Build a Program
 Compile a script to a single executable. It needs neither Caja nor anything else on the machine it runs on.
 

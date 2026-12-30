@@ -24,6 +24,8 @@ pub struct Program {
     pub structs: Vec<Rc<StructType>>,
     /// The structs of the `http` module, if the program needs it.
     pub http: Option<HttpTypes>,
+    /// Whether it may offer tools to agents. Standard output is theirs then.
+    pub offers_tools: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -125,6 +127,7 @@ pub enum SystemCall {
     Admit,
     Refusal,
     Finish,
+    Offer,
 }
 
 impl SystemCall {
@@ -137,8 +140,8 @@ impl SystemCall {
 
     /// Whether the task may have to wait for it.
     pub fn may_wait(self) -> bool {
-        use SystemCall::{Admit, Send, Serve, Sleep};
-        matches!(self, Sleep | Serve | Send | Admit)
+        use SystemCall::{Admit, Offer, Send, Serve, Sleep};
+        matches!(self, Sleep | Serve | Offer | Send | Admit)
     }
 }
 

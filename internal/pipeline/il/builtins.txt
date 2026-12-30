@@ -81,6 +81,9 @@ map.delete(map[K]V, K) -> map[K]V
 map.keys(map[K]V) -> [K]
 map.values(map[K]V) -> [V]
 
+; Offers functions to agents, on standard input and output.
+mcp.listen([mcp.Tool], String, Number) -> Nothing needs mcp
+
 math.abs(Number) -> Number
 math.ceil(Number) -> Number
 math.floor(Number) -> Number

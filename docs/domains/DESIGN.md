@@ -271,7 +271,7 @@ exposeHTTP(finance, port: 8080)
 
 **`caja ask` stays,** with `caja ask ... mcp`, for trying a model while writing it. It never starts what the program exposes.
 
-`exposeMCP` and `exposeHTTP` are functions of `@caja/domain`. The compiler doesn't know them. Below them is a built-in module `mcp`, which offers any functions as tools, also without domains.
+`exposeMCP` and `exposeHTTP` are functions of `@caja/domain`. The compiler doesn't know them. Below them is a built-in module `mcp`, which offers any functions as tools, also without domains. It exists already.
 
 ### MCP tools
 

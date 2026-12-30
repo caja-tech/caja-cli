@@ -43,14 +43,14 @@ pub struct Desk {
 struct Line {
     events: Sender<Event>,
     /// The requests that aren't answered yet.
-    open: AtomicUsize,
+    open: Arc<AtomicUsize>,
 }
 
 impl Desk {
     pub fn new(server: usize, interpreters: impl IntoIterator<Item = Sender<Event>>) -> Desk {
         let line = |events| Line {
             events,
-            open: AtomicUsize::new(0),
+            open: Arc::default(),
         };
         Desk {
             server,
@@ -62,24 +62,40 @@ impl Desk {
     /// Has a request answered by the one with the fewest. `None` if the program
     /// is about to end.
     fn ask(&self, route: usize, request: Request) -> Option<Response> {
+        let (reply, replies) = mpsc::channel();
+        let _pending = self.pass(|server, pending| {
+            let event = Event::Request {
+                server,
+                route,
+                request,
+                reply,
+            };
+            (event, pending)
+        })?;
+        replies.recv().ok()
+    }
+
+    /// Sends an event to the one with the fewest that aren't done. It isn't
+    /// done until what `make` gets is dropped.
+    pub fn pass<T>(&self, make: impl FnOnce(usize, Pending) -> (Event, T)) -> Option<T> {
         let first = self.next.fetch_add(1, Ordering::Relaxed) % self.lines.len();
         let (before, after) = self.lines.split_at(first);
         let line = after
             .iter()
             .chain(before)
             .min_by_key(|line| line.open.load(Ordering::Relaxed))?;
-        let (reply, replies) = mpsc::channel();
-        let event = Event::Request {
-            server: self.server,
-            route,
-            request,
-            reply,
-        };
         line.open.fetch_add(1, Ordering::Relaxed);
-        let sent = line.events.send(event).ok();
-        let response = sent.and_then(|()| replies.recv().ok());
-        line.open.fetch_sub(1, Ordering::Relaxed);
-        response
+        let (event, kept) = make(self.server, Pending(line.open.clone()));
+        line.events.send(event).ok().map(|()| kept)
+    }
+}
+
+/// Something that an interpreter still has to do.
+pub struct Pending(Arc<AtomicUsize>);
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
     }
 }
 

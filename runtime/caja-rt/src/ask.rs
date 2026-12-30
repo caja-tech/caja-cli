@@ -8,7 +8,7 @@ use crate::host::Host;
 use crate::interpreter::{self, Limits};
 use crate::jobs::End;
 use crate::json;
-use crate::mcp::{self, Source};
+use crate::oracle::{self, Source};
 use crate::program::Program;
 use crate::serve::{self, Origin};
 use crate::trap::Trap;
@@ -188,7 +188,7 @@ pub fn answer_command(program: &Program, text: &str, arguments: Vec<String>) -> 
         return NOT_ASKED;
     }
     if arguments[0] == "mcp" {
-        return mcp::serve(Source::Program(program, text.into()), &arguments[1..]);
+        return oracle::serve(Source::Program(program, text.into()), &arguments[1..]);
     }
     if arguments[0] == "serve" {
         return serve::run(Origin::Text(text.into()), &arguments[1..]);

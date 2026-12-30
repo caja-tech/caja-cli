@@ -10,8 +10,10 @@ use std::time;
 
 use crate::errands::{Away, Size};
 use crate::http::Response;
+use crate::http::server::Pending;
 use crate::interpreter::Frame;
-use crate::jobs::Job;
+use crate::jobs::{End, Job};
+use crate::mcp;
 use crate::program::Register;
 use crate::value::{Array, Closure, Task, TaskState, Value};
 
@@ -48,7 +50,22 @@ pub struct Context<'a> {
 pub struct Reply {
     /// Requests count from 1.
     pub number: u64,
-    pub sender: Sender<Response>,
+    pub to: Asker,
+}
+
+/// Who gets the response.
+#[derive(Clone)]
+pub enum Asker {
+    Client(Sender<Response>),
+    Agent(Rc<Agent>),
+}
+
+/// An agent that has called a tool.
+pub struct Agent {
+    pub reply: mcp::Reply,
+    /// When it has waited for long enough.
+    pub end: End,
+    pub _pending: Pending,
 }
 
 /// What a task's result is for.

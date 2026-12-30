@@ -1,0 +1,25 @@
+[INFO] Mirrors a point {"type":"object","properties":{"point":{"title":"Point","type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"}},"required":["x","y"],"additionalProperties":false},"times":{"type":"number"}},"required":["point"],"additionalProperties":false}
+[INFO] isReadOnly [true, true, false]
+[INFO] mirror {"x":8,"y":-3}
+[INFO]   data {"result":{"x":8,"y":-3}}
+[INFO]   isError false
+[INFO] mirror {"x":2,"y":-3}
+[INFO]   data {"result":{"x":2,"y":-3}}
+[INFO]   isError false
+[INFO] mirror error: point: y is missing
+[INFO]   data nil
+[INFO]   isError true
+[INFO] greet Hello,
+Ana
+[INFO]   data {"result":"Hello,\nAna"}
+[INFO]   isError false
+[INFO] greet error: expected an object for greet, got an array
+[INFO]   data nil
+[INFO]   isError true
+[INFO] print a
+[INFO] print null
+[INFO]   data {"result":null}
+[INFO]   isError false
+[INFO] invert 0.125
+[INFO]   data {"result":0.125}
+[INFO]   isError false

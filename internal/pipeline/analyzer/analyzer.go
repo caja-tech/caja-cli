@@ -1375,8 +1375,8 @@ func (a *Analyzer) analyzeImportStatement(n *ast.ImportStatement) symbol.Symbol 
 	modName := n.Name.Value
 
 	var modSymbol symbol.Symbol
-	if symbols, exportedTypes, ok := symbol.GetStandardModule(modPath); ok {
-		modSymbol = symbol.NewModuleSymbol(modName, symbols, exportedTypes, nil, nil, nil, modPath)
+	if module, ok := symbol.NewStandardModuleSymbol(modName, modPath); ok {
+		modSymbol = module
 	} else {
 		resolvedModPath, err := modules.Resolve(a.globalEnv.BaseDir, modPath)
 		if err != nil {
@@ -2523,8 +2523,8 @@ func (a *Analyzer) analyzeCallExpression(n *ast.CallExpression) symbol.Symbol {
 	// used to only be checked for BuiltinSymbol-backed modules (above);
 	// FunctionSymbol is otherwise indistinguishable from a user-declared
 	// function, so ModuleName is what identifies it as a standard-module call
-	// here.
-	if len(n.NamedArguments) > 0 && fnSymbol.ModuleName != "" {
+	// here. Those with default values are the exception.
+	if len(n.NamedArguments) > 0 && fnSymbol.ModuleName != "" && literal == nil {
 		a.reportError(n.Token, fmt.Sprintf("type error: named arguments are not supported for builtin module function '%s'", fnSymbol.ModuleName+"."+fnSymbol.Name))
 		return symbol.AnySymbol()
 	}
@@ -2687,7 +2687,8 @@ func (a *Analyzer) analyzeDefaults(literal *ast.FunctionLiteral) {
 }
 
 // FunctionOf returns the literal that a function is declared with, for a use
-// of its name. It is nil for anything else, and for built-ins.
+// of its name. It is nil for anything else. For a built-in with default values,
+// it only has the parameters.
 func (a *Analyzer) FunctionOf(name ast.Node) *ast.FunctionLiteral {
 	if property, ok := name.(*ast.PropertyExpression); ok {
 		name = property.Property

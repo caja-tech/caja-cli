@@ -7,9 +7,9 @@ use std::process::ExitCode;
 use caja_rt::VERSION;
 use caja_rt::ask;
 use caja_rt::bundle;
-use caja_rt::host::Host;
+use caja_rt::host::{Host, standard_output};
 use caja_rt::interpreter::{self, Limits};
-use caja_rt::mcp::{self, Source};
+use caja_rt::oracle::{self, Source};
 use caja_rt::program::Program;
 use caja_rt::recording::{Recorder, Replayer, Tape};
 use caja_rt::serve::{self, Origin};
@@ -189,7 +189,7 @@ fn main() -> ExitCode {
             .collect();
         let command = arguments.first().map(String::as_str);
         let code = match command {
-            Some("mcp") => mcp::serve(Source::File(first.into()), &arguments[1..]),
+            Some("mcp") => oracle::serve(Source::File(first.into()), &arguments[1..]),
             Some("serve") => serve::run(Origin::File(first.into()), &arguments[1..]),
             _ => {
                 eprintln!("error: --reload is only for 'mcp' and 'serve'");
@@ -238,7 +238,7 @@ fn start(name: &str, text: &str, options: &Options, arguments: Vec<OsString>) ->
         }
     };
     // Without a lock, since other threads may print too.
-    let mut output = std::io::stdout();
+    let mut output = standard_output(&program);
     let export = std::env::var_os(EXPORT_VARIABLE).filter(|path| !path.is_empty());
     let host = Host::new(&mut output)
         .with_export(export.map(PathBuf::from))

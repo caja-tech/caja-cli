@@ -9,7 +9,7 @@ pub mod limits;
 mod redis;
 pub mod routes;
 pub mod server;
-mod stop;
+pub mod stop;
 mod wire;
 
 use std::collections::VecDeque;
@@ -17,6 +17,8 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
 use limits::Decision;
+
+use crate::mcp;
 
 /// Names and values, in the order they were sent.
 pub type Headers = Vec<(String, String)>;
@@ -47,6 +49,14 @@ pub enum Event {
         route: usize,
         request: Request,
         reply: Sender<Response>,
+    },
+    /// The call of a tool, as `Request` for a server that agents use.
+    Call {
+        server: usize,
+        tool: usize,
+        call: mcp::Call,
+        limit: Duration,
+        pending: server::Pending,
     },
     /// The answer to the client's request with this number, or `None` if there
     /// was a problem on the way.

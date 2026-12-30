@@ -14,6 +14,7 @@ import (
 // to other instructions, or to functions around other built-ins.
 var notInTable = map[string]string{
 	"js.raw":                      "a constant",
+	"mcp.tool":                    "a function that makes an mcp.Tool",
 	"http.ok":                     "a struct",
 	"http.text":                   "a struct",
 	"http.json":                   "a struct",
@@ -41,7 +42,7 @@ func TestTableMatchesAnalyzer(t *testing.T) {
 	for name := range signatures() {
 		missing[name] = !slices.Contains(notInAnalyzer, name)
 	}
-	for _, module := range []string{"array", "cast", "date", "doc", "http", "js", "log", "map", "math", "string", "time"} {
+	for _, module := range []string{"array", "cast", "date", "doc", "http", "js", "log", "map", "math", "mcp", "string", "time"} {
 		members, _, ok := symbol.GetStandardModule(module)
 		if !ok {
 			t.Fatalf("there is no module %s", module)
@@ -112,10 +113,13 @@ func describe(t *testing.T, s symbol.Symbol) string {
 	case *symbol.MapSymbol:
 		return "map[" + describe(t, s.Key) + "]" + describe(t, s.Value)
 	case *symbol.StructDefSymbol:
-		return s.Name
+		return s.String()
 	case *symbol.BasicSymbol:
-		if s.Type() == environment.ANY_OBJ {
+		switch s.Type() {
+		case environment.ANY_OBJ:
 			return "Any"
+		case environment.NULL_OBJ:
+			return "Nothing"
 		}
 		return string(s.Type())
 	case *symbol.FunctionSymbol:

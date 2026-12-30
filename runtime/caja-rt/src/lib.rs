@@ -25,6 +25,7 @@ pub mod jobs;
 pub mod json;
 pub mod mcp;
 pub mod number;
+pub mod oracle;
 mod parcel;
 pub mod program;
 pub mod recording;

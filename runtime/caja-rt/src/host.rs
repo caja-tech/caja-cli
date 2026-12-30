@@ -10,6 +10,7 @@ use std::time::{self, SystemTime};
 
 use crate::json;
 use crate::number::Number;
+use crate::program::Program;
 use crate::recording::Tape;
 use crate::time::Instant;
 use crate::value::Value;
@@ -21,6 +22,15 @@ type Result<T> = std::result::Result<T, String>;
 
 /// The file that is open for `log.export`, if it is already.
 type ExportFile = Arc<Mutex<Option<File>>>;
+
+/// Where a program prints. If it offers tools to agents, every line of standard
+/// output has to be a message for them, so all others go to standard error.
+pub fn standard_output(program: &Program) -> Box<dyn Write> {
+    if program.offers_tools {
+        return Box::new(std::io::stderr());
+    }
+    Box::new(std::io::stdout())
+}
 
 /// What the hosts of a program's threads have together.
 #[derive(Clone)]
