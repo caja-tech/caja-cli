@@ -212,7 +212,7 @@ func TestServeProtection(t *testing.T) {
 	}
 	host := strings.TrimPrefix(local.url, "http://")
 	const invoice = `{"total":5}`
-	const fine = `{"valid":null,"broken":[],"checked":[],"unchecked":[{"description":"A payment must be for the whole invoice","domain":"Finance.Accounting","name":"paymentMatches"}]}`
+	const fine = `{"valid":null,"broken":[],"checked":[],"unchecked":[{"description":"A payment must be for the whole invoice","domain":"Finance.Accounting","name":"paymentMatches","needs":"payment: Payment, invoice: Invoice"}]}`
 	for _, headers := range [][]string{
 		nil, {"Origin", local.url}, {"Host", "LOCALHOST:1234"}, {"Host", "localhost"}, {"Host", "[::1]:80"}, {"Host", "[::1]"}, {"Host", "127.1.2.3"},
 	} {

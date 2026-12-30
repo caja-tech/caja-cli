@@ -88,7 +88,7 @@ All are ordinary types and functions, and can be used without the domain. A sect
 
 ## Questions
 
-- **`verify` with a concept** runs every rule that takes only this concept, in whichever domain the rule is. Rules that need more are listed as not checked. To check one, use the rule's name and an object with all of its parameters. If no rule could be checked, `valid` is `null` in the JSON.
+- **`verify` with a concept** runs every rule that takes only this concept, in whichever domain the rule is. Rules that need something else are listed as not checked: those that also take other data, and those about a part, such as the lines of an order. To check one, use the rule's name and an object with all of its parameters. If no rule could be checked, `valid` is `null` in the JSON.
 - **`generate`** gives valid samples. `--invalid` gives samples that break some rule, and `--breaks isReal` those that break this one. It tries one seed after the other, up to 1,000 for each sample. The rules decide which sample is valid, not the generator.
 - **Names** can be short, `Trip`, or full, `Travel.Trip`. A short name that stands for several things is refused.
 - **A program that does more than answer** is refused: one that logs, reads or writes files, or uses the network. The clock and random numbers are fine, and `describe` shows which rules and actions depend on them.
@@ -100,7 +100,6 @@ All are ordinary types and functions, and can be used without the domain. A sect
 | 2 | The question can't be answered: wrong usage, unreadable data, an unknown name |
 | 4 | The data breaks a rule |
 
-## What it doesn't find
+## Examples
 
-- `verify` with a concept doesn't check the parts inside of it. Rules about a `Line` don't run for an `Order` with lines, and aren't listed either.
-- The same goes for a rule that takes a union with the concept in it.
+Three complete models are in [examples](examples), each with questions and answers: [trips](examples/trips/trips.caja), [accounting](examples/accounting/accounting.caja) in several files, and [orders](examples/orders/orders.caja) with a union for their state.

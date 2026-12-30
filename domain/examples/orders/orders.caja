@@ -1,0 +1,176 @@
+import "array"
+import "date"
+import { description, domain, concepts, concept, rules, rule, actions, action, generators, generator } from "@caja/domain"
+
+enum Carrier {
+	Post = "post",
+	Courier = "courier"
+}
+
+enum Reason {
+	Customer = "customer",
+	OutOfStock = "out-of-stock",
+	NotPaid = "not-paid"
+}
+
+type Item struct {
+	product String
+	quantity Number
+	price Number
+}
+
+@description("The customer still changes the order")
+type Draft struct { startedOn Date }
+
+@description("The customer has confirmed the order, and has to pay")
+type Placed struct { placedOn Date }
+
+type Paid struct {
+	paidOn Date
+	amount Number
+}
+
+@description("On its way to the customer")
+type Shipped struct {
+	shippedOn Date
+	carrier Carrier
+}
+
+type Delivered struct { deliveredOn Date }
+
+type Cancelled struct {
+	cancelledOn Date
+	reason Reason
+}
+
+@description("How far an order is")
+union State = Draft | Placed | Paid | Shipped | Delivered | Cancelled
+
+@description("What a customer wants to buy")
+type Order struct {
+	number Number
+	items [Item]
+	state State
+}
+
+@description("What can happen to an order")
+enum Step {
+	Place = "place",
+	Pay = "pay",
+	Ship = "ship",
+	Deliver = "deliver",
+	Cancel = "cancel"
+}
+
+private const priceOf = fn(item: Item) -> Number { return item.quantity * item.price }
+
+private const sum = fn(numbers: [Number], total: Number = 0) -> Number {
+	if (array.len(numbers) == 0) { return total }
+	return sum(array.tail(numbers), total + numbers[0])
+}
+
+@description("The price of all items, without shipping")
+const itemsPrice = fn(order: Order) -> Number { return sum(order.items |>> priceOf) }
+
+@description("4.90, or nothing from 50 euros on")
+const shippingCost = fn(order: Order) -> Number { return if (itemsPrice(order) >= 50) { 0 } else { 4.90 } }
+
+@description("What the customer pays, with shipping")
+const total = fn(order: Order) -> Number { return itemsPrice(order) + shippingCost(order) }
+
+@description("Which steps are possible now. Nothing can be cancelled once it is on its way")
+const nextSteps = fn(order: Order) -> [Step] {
+	let state = order.state
+	if ((state is Draft) != nil) { return [Step.Place, Step.Cancel] }
+	if ((state is Placed) != nil) { return [Step.Pay, Step.Cancel] }
+	if ((state is Paid) != nil) { return [Step.Ship, Step.Cancel] }
+	if ((state is Shipped) != nil) { return [Step.Deliver] }
+	return []
+}
+
+private const has = fn(steps: [Step], wanted: Step) -> Boolean {
+	if (array.len(steps) == 0) { return false }
+	return steps[0] == wanted or has(array.tail(steps), wanted)
+}
+
+@description("Whether a step is possible now")
+const canDo = fn(order: Order, step: Step) -> Boolean {
+	return has(nextSteps(order), step)
+}
+
+@description("The last day on which the customer can send a delivered order back: 14 days after the delivery. Null for an order that isn't delivered")
+const returnUntil = fn(order: Order) -> Date? {
+	let delivered = order.state is Delivered
+	if (delivered == nil) { return nil }
+	return date.addDays(delivered.deliveredOn, 14)
+}
+
+private const isStarted = fn(order: Order) -> Boolean {
+	return (order.state is Draft) != nil or (order.state is Cancelled) != nil
+}
+
+@description("Only a draft or a cancelled order can be empty")
+const hasItems = fn(order: Order) -> Boolean { return isStarted(order) or array.len(order.items) > 0 }
+
+@description("A paid order was paid in full, with shipping")
+const isPaidInFull = fn(order: Order) -> Boolean {
+	let paid = order.state is Paid
+	if (paid == nil) { return true }
+	return paid.amount == total(order)
+}
+
+@description("A courier only comes for orders from 20 euros on")
+const isWorthACourier = fn(order: Order) -> Boolean {
+	let shipped = order.state is Shipped
+	if (shipped == nil) { return true }
+	return shipped.carrier != Carrier.Courier or itemsPrice(order) >= 20
+}
+
+@description("Between 1 and 100 of a product, for more than 0 euros")
+const isItemPossible = fn(item: Item) -> Boolean {
+	return item.quantity >= 1 and item.quantity <= 100 and item.price > 0
+}
+
+@description("Nothing was delivered on a day that is still to come")
+const isNotFuture = fn(state: State) -> Boolean {
+	let delivered = state is Delivered
+	if (delivered == nil) { return true }
+	return delivered.deliveredOn <= date.today()
+}
+
+const makeOrder = fn(seed: Number) -> Order {
+	let items = [Item { product: "Book", quantity: 1 + seed % 3, price: 5 + seed * 7 % 40 }]
+	let draft = Order { number: seed, items: items, state: Draft { startedOn: '2026-05-01' } }
+	let mistake = if (seed % 2 == 0) { 0 } else { 1 }
+	let kind = seed % 4
+	if (kind == 0) { return draft }
+	if (kind == 1) { return Order { number: seed, items: items, state: Shipped { shippedOn: '2026-05-04', carrier: Carrier.Courier } } }
+	return Order { number: seed, items: items, state: Paid { paidOn: '2026-05-02', amount: total(draft) + mistake } }
+}
+
+@description("Orders in a shop, from the first item to the delivery. All prices are in euros")
+const orders = domain("Orders") {
+	concepts {
+		concept(::Order)
+		concept(::Item)
+		concept(::State)
+		concept(::Shipped)
+		concept(::Delivered)
+	}
+	rules {
+		rule(::hasItems)
+		rule(::isPaidInFull)
+		rule(::isWorthACourier)
+		rule(::isItemPossible)
+		rule(::isNotFuture)
+	}
+	actions {
+		action(::itemsPrice)
+		action(::shippingCost)
+		action(::total)
+		action(::nextSteps)
+		action(::canDo)
+		action(::returnUntil)
+	}
+	generators { generator(::makeOrder) }
+}

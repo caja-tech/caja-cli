@@ -1,0 +1,4 @@
+# Imports the domains, so that the program has them.
+import "./company"
+import "./ledger"
+import "./invoices"

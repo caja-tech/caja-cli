@@ -1,0 +1,4 @@
+import { description, domain } from "@caja/domain"
+
+@description("The money of a small company. All amounts are in euros")
+const finance = domain("Finance")

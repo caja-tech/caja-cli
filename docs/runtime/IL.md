@@ -428,14 +428,14 @@ The last row compiles to `is` and `check`, and the others to `cast.to`.
 
 ```
 .type struct reflection.Field { name: String, kind: String, id: String, hidden annotations: (fn() -> [Any])? }
-.type struct reflection.Shape { name: String, id: String, fields: [reflection.Field], schema: String, read: fn(String) -> reflection.Reading, hidden annotations: (fn() -> [Any])? }
+.type struct reflection.Shape { name: String, id: String, parts: [String], fields: [reflection.Field], schema: String, read: fn(String) -> reflection.Reading, hidden annotations: (fn() -> [Any])? }
 .type struct reflection.FunctionShape { name: String, parameters: [reflection.Field], result: String, resultId: String, effects: [String], schema: String, call: fn(String) -> reflection.Reading, hidden annotations: (fn() -> [Any])? }
 .type struct reflection.Reading { value: Any, problem: String? }
 ```
 
 The compiler knows everything in them, so a shape compiles to `const`, `array`, `struct` and `closure` instructions. `schema` is a JSON Schema (2020-12) of the JSON that `http.toJSON` writes for a value of the type, or of an object with the arguments of the function. A parameter with a default value isn't required.
 
-`id` and `resultId` tell types with the same name apart. They are like `kind` and `result`, but with the module in front of each declared name: `[shop.Order]`. `(shop.Order)?` is one that can be `nil`.
+`id` and `resultId` tell types with the same name apart. They are like `kind` and `result`, but with the module in front of each declared name: `[shop.Order]`. `(shop.Order)?` is one that can be `nil`. `parts` has the same for every declared type that a value can have inside, at any depth.
 
 `effects` has the effects of the function (section 9), also through others that it calls. They are known only when all of the code is, so the shape calls a function such as `@shop.total.effects`, which returns them. For a function without effects there is just an empty array.
 

@@ -44,11 +44,54 @@ func (g *generator) shape(n *ast.ShapeExpression, target func(Type) string) stri
 	return g.shapeStruct("reflection.Shape", target, []string{
 		"name", g.text(shaped.Name),
 		"id", g.text(g.typeID(shaped.Type)),
+		"parts", g.texts(g.partsOf(shaped.Type)),
 		"fields", g.shapeFields(fields),
 		"schema", g.text(g.schemaOf(func(s *schemas) string { return s.of(shaped.Type) })),
 		"read", g.closure(g.readFunction(shaped.Type), nil, g.temporary),
 		annotationsField, g.annotations(g.declarationOf(n, shaped)),
 	})
+}
+
+// partsOf returns the identity of every declared type that a value of a type can
+// have inside, but not that of the type itself.
+func (g *generator) partsOf(typ symbol.Symbol) []string {
+	var parts []string
+	seen := map[string]bool{typeKey(typ): true}
+	var add func(typ symbol.Symbol)
+	// inside adds what is in a type that is there already.
+	inside := func(typ symbol.Symbol) {
+		switch typ := typ.(type) {
+		case *symbol.ConstraintSymbol:
+			add(typ.BaseType)
+		case *symbol.UnionSymbol:
+			for _, variant := range typ.Variants {
+				add(variant)
+			}
+		case *symbol.StructDefSymbol, *symbol.StructInstanceSymbol:
+			for _, field := range g.structFields(symbol.StructDefinition(typ)) {
+				add(field.typ)
+			}
+		}
+	}
+	add = func(typ symbol.Symbol) {
+		switch typ := typ.(type) {
+		case *symbol.NullableSymbol:
+			add(typ.Underlying)
+		case *symbol.ArraySymbol:
+			add(typ.ElementSymbol())
+		case *symbol.MapSymbol:
+			add(typ.Key)
+			add(typ.Value)
+		case *symbol.EnumSymbol, *symbol.ConstraintSymbol, *symbol.UnionSymbol, *symbol.StructDefSymbol, *symbol.StructInstanceSymbol:
+			if key := typeKey(typ); !seen[key] {
+				seen[key] = true
+				parts = append(parts, g.typeID(typ))
+				inside(typ)
+			}
+		}
+	}
+	inside(typ)
+	return parts
 }
 
 func (g *generator) shapeStruct(name Named, target func(Type) string, fields []string) string {

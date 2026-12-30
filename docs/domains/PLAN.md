@@ -2,7 +2,7 @@
 
 This plan builds what [DESIGN.md](DESIGN.md) describes: Caja programs that answer questions about their own rules, from the command line, over MCP and over HTTP.
 
-**Status:** phases 1 to 9 are implemented.
+**Status:** all 10 phases are implemented.
 
 ## Rules
 
@@ -262,6 +262,13 @@ Three complete models, and fixes for what they show. Writing real programs found
 For each, an agent gets only the MCP server and a list of questions with known answers.
 
 **Done when** the agent answers them correctly, or says that the model doesn't cover the question.
+
+What came up while building it:
+
+- **The models** are in [domain/examples](../../domain/examples), each with its questions and answers. Tests ask the same questions without an agent.
+- **The trial:** Claude Code with nothing but the MCP server answered all 32 questions correctly. Three of them aren't covered by a model, and it said so.
+- **Rules about parts were missing.** `verify` for an order said that it's valid, although a rule about its items was broken, and nothing mentioned that rule. It isn't checked now either, but listed as not checked. The same goes for rules about a union that the concept belongs to. For this, `Shape` has `parts`.
+- **What a rule needs** is now part of the list of rules that weren't checked, so that nobody has to look it up.
 
 ## Proposed answers to the open questions
 

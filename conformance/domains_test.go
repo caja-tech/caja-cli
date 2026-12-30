@@ -115,11 +115,11 @@ Finance.Accounting: Balance sheets, invoices and payments
   Actions
     netWorthOf(sheet: BalanceSheet) -> Number
   Generators
-    bsGenerator makes a BalanceSheet`
+    bsGenerator -> BalanceSheet`
 
 func TestAskTheDesignExample(t *testing.T) {
 	o := newOracle(t, map[string]string{"main.caja": designExample(t)})
-	const unchecked = "\n\nNot checked, because it needs more than this:\n  paymentMatches: A payment must be for the whole invoice"
+	const unchecked = "\n\nNot checked, because it needs something else:\n  paymentMatches(payment: Payment, invoice: Invoice): A payment must be for the whole invoice"
 	const broken = "Not valid. It breaks 1 rule:\n  "
 	const sheet = `{"assets": 5, "liabilities": 1, "netWorth": 1}`
 
@@ -141,7 +141,7 @@ func TestAskTheDesignExample(t *testing.T) {
 	// As JSON.
 	const label = `{"description":"Assets must equal liabilities plus net worth","domain":"Finance.Accounting","name":"balances"}`
 	o.expect(4, `{"valid":false,"broken":[`+label+`],"checked":[`+label+`],"unchecked":[]}`, "verify", "BalanceSheet", sheet, "--json")
-	o.expect(0, `{"valid":null,"broken":[],"checked":[],"unchecked":[{"description":"A payment must be for the whole invoice","domain":"Finance.Accounting","name":"paymentMatches"}]}`, "verify", "Invoice", `{"total": 5}`, "--json")
+	o.expect(0, `{"valid":null,"broken":[],"checked":[],"unchecked":[{"description":"A payment must be for the whole invoice","domain":"Finance.Accounting","name":"paymentMatches","needs":"payment: Payment, invoice: Invoice"}]}`, "verify", "Invoice", `{"total": 5}`, "--json")
 	o.expect(0, `{"result":4}`, "run", "--json", "netWorthOf", `{"sheet": `+sheet+`}`)
 	o.expect(0, `{"samples":[{"seed":3,"value":{"assets":4757,"liabilities":1199,"netWorth":3559},"broken":[`+label+`]}]}`, "generate", "BalanceSheet", "--invalid", "--json")
 	o.expect(2, `{"error":"there is no generator for Invoice"}`, "generate", "Invoice", "--json")
@@ -283,11 +283,13 @@ Own: Only here
       euros Number`, "describe")
 	const order = `{"price":{"euros":50}}`
 	o.expect(2, "error: 'Order' can mean different things. Use one of these: Sales.Order, Shipping.Order", "verify", "Order", order)
-	o.expect(0, "Valid. It follows 1 rule.", "verify", "Sales.Order", order)
-	o.expect(4, "Not valid. It breaks 1 rule:\n  isHeavy", "verify", "Shipping.Order", order)
+	// The price is a part of an order, so its rules matter too.
+	const aboutPrice = "because they need something else:\n  isCheap(price: Price)\n  anyCheap(prices: [Price])\n  maybe(price: Price?)"
+	o.expect(0, "Valid. It follows 1 rule.\n\nBut not checked, "+aboutPrice, "verify", "Sales.Order", order)
+	o.expect(4, "Not valid. It breaks 1 rule:\n  isHeavy\n\nNot checked, "+aboutPrice, "verify", "Shipping.Order", order)
 	// A rule counts for its type, whichever domain has the two.
 	for _, name := range []string{"Own.Price", "Money.Price"} {
-		o.expect(4, "Not valid. It breaks 1 rule:\n  isCheap\n\nNot checked, because it needs more than this:\n  anyCheap", "verify", name, `{"euros":50}`)
+		o.expect(4, "Not valid. It breaks 1 rule:\n  isCheap\n\nNot checked, because it needs something else:\n  anyCheap(prices: [Price])", "verify", name, `{"euros":50}`)
 	}
 }
 
@@ -410,7 +412,7 @@ const two = domain("One")
   One has two parts called good
   One has two generators for A
   One.makeA is a generator, so it has to take one Number, the seed
-  One.makeB makes a B, which isn't a concept of One`, "describe")
+  One.makeB makes B, which isn't a concept of One`, "describe")
 }
 
 // TestGenerateFindsNone checks the limit for seeds.

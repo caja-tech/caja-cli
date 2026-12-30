@@ -43,6 +43,8 @@ type Result struct {
 type Concept struct {
 	label Label
 	id String
+	# The types that it can have inside.
+	parts [String]
 	fields [reflection.Field]
 	schema String
 	# Says why some JSON isn't one, or gives nil.
@@ -101,6 +103,7 @@ const concept = fn<T>(shape: reflection.Shape<T>) -> Concept {
 	return Concept {
 		label: Label { name: shape.name, domain: "", description: textOf(reflection.annotation::<Description>(shape)) },
 		id: shape.id,
+		parts: shape.parts,
 		fields: shape.fields,
 		schema: shape.schema,
 		refuse: fn(json: String) -> String? { return shape.read(json).problem },
@@ -290,7 +293,7 @@ private const generatorMistakes = fn(item: Generator, domain: Domain) -> [String
 	let made = keep(domain.concepts, fn(other: Concept) -> Boolean { return other.id == item.resultId })
 	let takesSeed = array.len(item.parameters) == 1 and item.parameters[0].id == "Number"
 	let name = fullName(item.label)
-	let noConcept = if (array.len(made) == 0) { ["${name} makes a ${item.result}, which isn't a concept of ${domain.name}"] } else { [] }
+	let noConcept = if (array.len(made) == 0) { ["${name} makes ${item.result}, which isn't a concept of ${domain.name}"] } else { [] }
 	let noSeed = if (takesSeed) { [] } else { ["${name} is a generator, so it has to take one Number, the seed"] }
 	return array.join(noConcept, noSeed)
 }
@@ -385,7 +388,7 @@ private const actionText = fn(item: Action) -> String {
 	return "    " + withDescription(signature(item.label, item.parameters) + " -> ${item.result}" + changing(item.effects), item.label.description)
 }
 private const generatorText = fn(item: Generator) -> String {
-	return "    " + withDescription("${item.label.name} makes a ${item.result}", item.label.description)
+	return "    " + withDescription("${item.label.name} -> ${item.result}", item.label.description)
 }
 
 private const section = fn(title: String, items: [String]) -> [String] {
@@ -456,11 +459,20 @@ private const takesOnly = fn(rule: Rule, concept: Concept) -> Boolean {
 	return id == concept.id or id == "(${concept.id})?"
 }
 
-private const mentions = fn(rule: Rule, concept: Concept) -> Boolean {
+private const mentions = fn(rule: Rule, id: String) -> Boolean {
 	let found = keep(rule.parameters, fn(parameter: reflection.Field) -> Boolean {
-		return string.contains(namesIn(parameter.id), namesIn(concept.id))
+		return string.contains(namesIn(parameter.id), namesIn(id))
 	})
 	return array.len(found) > 0
+}
+
+# The types that a rule about a concept can be about: the concept, what is
+# inside of it, and the unions that it belongs to. Only structs have fields.
+private const typesOf = fn(model: Model, concept: Concept) -> [String] {
+	let unions = keep(model.concepts, fn(other: Concept) -> Boolean {
+		return array.len(other.fields) == 0 and contains(other.parts, concept.id)
+	})
+	return joinAll([[concept.id], concept.parts, unions |>> fn(other: Concept) -> String { return other.id }])
 }
 
 # The rules for one concept alone, and those that need more.
@@ -468,7 +480,26 @@ private const rulesFor = fn(model: Model, concept: Concept) -> [Rule] {
 	return keep(model.rules, fn(rule: Rule) -> Boolean { return takesOnly(rule, concept) })
 }
 private const otherRulesFor = fn(model: Model, concept: Concept) -> [Rule] {
-	return keep(model.rules, fn(rule: Rule) -> Boolean { return mentions(rule, concept) and !takesOnly(rule, concept) })
+	let types = typesOf(model, concept)
+	return keep(model.rules, fn(rule: Rule) -> Boolean {
+		let mentioned = keep(types, fn(id: String) -> Boolean { return mentions(rule, id) })
+		return array.len(mentioned) > 0 and !takesOnly(rule, concept)
+	})
+}
+
+# A rule that wasn't checked, with what it needs.
+private type Unchecked struct {
+	name String
+	domain String
+	description String?
+	needs String
+}
+private const uncheckedOf = fn(rule: Rule) -> Unchecked {
+	let label = rule.label
+	return Unchecked { name: label.name, domain: label.domain, description: label.description, needs: string.join(rule.parameters |>> parameterText, ", ") }
+}
+private const uncheckedLine = fn(item: Unchecked) -> String {
+	return "  " + withDescription("${item.name}(${item.needs})", item.description)
 }
 
 private type Verdict struct {
@@ -484,7 +515,7 @@ private const checkAll = fn(rules: [Rule], json: String, broken: [Label] = []) -
 	return checkAll(array.tail(rules), json, if (reading.value == true) { broken } else { array.push(broken, next.label) })
 }
 
-private const verdict = fn(checked: [Label], broken: [Label], unchecked: [Label], name: String) -> Answer {
+private const verdict = fn(checked: [Label], broken: [Label], unchecked: [Unchecked], name: String) -> Answer {
 	let isValid = array.len(broken) == 0
 	let count = array.len(checked)
 	let first = if (!isValid) {
@@ -495,8 +526,9 @@ private const verdict = fn(checked: [Label], broken: [Label], unchecked: [Label]
 		"Valid. It follows ${counted(count, "rule")}."
 	}
 	let needs = if (array.len(unchecked) == 1) { "it needs" } else { "they need" }
+	let what = if (isValid and count > 0) { "\n\nBut not checked" } else { "\n\nNot checked" }
 	let rest = if (array.len(unchecked) == 0) { "" } else {
-		lines(array.join(["\n\nNot checked, because ${needs} more than this:"], unchecked |>> labelLine))
+		lines(array.join(["${what}, because ${needs} something else:"], unchecked |>> uncheckedLine))
 	}
 	return Answer {
 		code: if (isValid) { 0 } else { 4 },
@@ -517,7 +549,7 @@ private const verifyConcept = fn(model: Model, concept: Concept, data: String) -
 	let checked = rulesFor(model, concept)
 	let result = checkAll(checked, data)
 	if (result.problem != nil) { return failure(1, "a rule can't be checked: ${result.problem}") }
-	return verdict(checked |>> ruleLabel, result.broken, otherRulesFor(model, concept) |>> ruleLabel, concept.label.name)
+	return verdict(checked |>> ruleLabel, result.broken, otherRulesFor(model, concept) |>> uncheckedOf, concept.label.name)
 }
 
 private const verifyRule = fn(rule: Rule, data: String) -> Answer {

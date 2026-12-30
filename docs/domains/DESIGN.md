@@ -122,6 +122,7 @@ type Field struct {
 type Shape<T> struct {
 	name String
 	id String
+	parts [String]              # the types inside of it, at any depth
 	fields [Field]
 	schema String               # a JSON Schema
 	read fn(String) -> Reading<T>  # from JSON

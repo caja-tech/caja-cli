@@ -24,6 +24,7 @@ func shapeFields(of Symbol) map[string]StructFieldSymbol {
 	return map[string]StructFieldSymbol{
 		"name":   {Type: textSymbol},
 		"id":     {Type: textSymbol},
+		"parts":  {Type: NewArraySymbol(textSymbol)},
 		"fields": {Type: NewArraySymbol(fieldSymbol)},
 		"schema": {Type: textSymbol},
 		"read":   {Type: readerOf("read", of)},

@@ -1,0 +1,127 @@
+import "array"
+import "date"
+import "math"
+import { finance } from "./company"
+import { Account, Entry, Line, sum } from "./ledger"
+import { description, subdomain, concepts, concept, rules, rule, actions, action, generators, generator } from "@caja/domain"
+
+@description("A part of the price that is a tax: 0.07 for 7 percent")
+define Rate constraints Number with: fn(rate: Number) -> Boolean { return rate >= 0 and rate <= 1 }
+
+type Item struct {
+	text String
+	quantity Number
+	@description("For one, without tax")
+	price Number
+}
+
+@description("A bill for a customer")
+type Invoice struct {
+	number String
+	customer String
+	issuedOn Date
+	@description("The last day to pay")
+	dueOn Date
+	items [Item]
+	tax Rate
+}
+
+@description("Money that a customer sent for an invoice")
+type Payment struct {
+	@description("The number of the invoice")
+	invoice String
+	day Date
+	amount Number
+}
+
+private const cents = fn(amount: Number) -> Number { return math.round(amount * 100) / 100 }
+private const priceOf = fn(item: Item) -> Number { return item.quantity * item.price }
+private const amountOf = fn(payment: Payment) -> Number { return payment.amount }
+
+@description("The sum of all items, without tax")
+const netTotal = fn(invoice: Invoice) -> Number { return cents(sum(invoice.items |>> priceOf)) }
+
+@description("What the customer has to pay, with tax, rounded to cents")
+const grossTotal = fn(invoice: Invoice) -> Number { return cents(netTotal(invoice) * (1 + invoice.tax)) }
+
+@description("What is still to pay after these payments")
+const openAmount = fn(invoice: Invoice, payments: [Payment]) -> Number {
+	return grossTotal(invoice) - sum(payments |>> amountOf)
+}
+
+@description("The fee for paying late: 1 percent of the total for each week that has begun after the due day, at most 10 percent")
+const lateFee = fn(invoice: Invoice, paidOn: Date) -> Number {
+	let days = date.diffDays(invoice.dueOn, paidOn)
+	if (days <= 0) { return 0 }
+	return cents(grossTotal(invoice) * math.min(math.ceil(days / 7), 10) / 100)
+}
+
+@description("How an invoice is booked in the ledger")
+const book = fn(invoice: Invoice) -> Entry {
+	let net = netTotal(invoice)
+	let gross = grossTotal(invoice)
+	let start = [
+		Line { account: Account.Receivables, debit: gross, credit: 0 },
+		Line { account: Account.Sales, debit: 0, credit: net },
+	]
+	let lines = if (gross == net) { start } else { array.push(start, Line { account: Account.Tax, debit: 0, credit: gross - net }) }
+	return Entry { day: invoice.issuedOn, text: "Invoice ${invoice.number}", lines: lines }
+}
+
+@description("A customer has at least 14 days to pay")
+const hasTimeToPay = fn(invoice: Invoice) -> Boolean { return date.diffDays(invoice.issuedOn, invoice.dueOn) >= 14 }
+
+@description("An invoice has at least one item")
+const hasLines = fn(invoice: Invoice) -> Boolean { return array.len(invoice.items) >= 1 }
+
+@description("There is at least one of an item, and its price isn't negative")
+const isSold = fn(item: Item) -> Boolean { return item.quantity >= 1 and item.price >= 0 }
+
+@description("A payment is more than 0")
+const isPositive = fn(payment: Payment) -> Boolean { return payment.amount > 0 }
+
+@description("A payment names the invoice that it is for")
+const isFor = fn(payment: Payment, invoice: Invoice) -> Boolean { return payment.invoice == invoice.number }
+
+@description("Customers don't pay more than the total")
+const isNotOverpaid = fn(invoice: Invoice, payments: [Payment]) -> Boolean { return openAmount(invoice, payments) >= 0 }
+
+const makeInvoice = fn(seed: Number) -> Invoice {
+	let rate: Rate? = [0, 0.07, 0.19][seed % 3]
+	if (rate == nil) { return makeInvoice(seed + 1) }
+	let issued = date.addDays('2026-01-01', seed * 11 % 300)
+	return Invoice {
+		number: "2026-${seed}",
+		customer: "Customer ${seed % 10}",
+		issuedOn: issued,
+		dueOn: date.addDays(issued, 10 + seed * 3 % 30),
+		items: [Item { text: "Work", quantity: 1 + seed % 5, price: 20 + seed * 7 % 80 }],
+		tax: rate,
+	}
+}
+
+@description("What customers owe, and what they have paid")
+const invoicing = subdomain("Invoicing", finance) {
+	concepts {
+		concept(::Invoice)
+		concept(::Item)
+		concept(::Payment)
+		concept(::Rate)
+	}
+	rules {
+		rule(::hasTimeToPay)
+		rule(::hasLines)
+		rule(::isSold)
+		rule(::isPositive)
+		rule(::isFor)
+		rule(::isNotOverpaid)
+	}
+	actions {
+		action(::netTotal)
+		action(::grossTotal)
+		action(::openAmount)
+		action(::lateFee)
+		action(::book)
+	}
+	generators { generator(::makeInvoice) }
+}
