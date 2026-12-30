@@ -17,6 +17,11 @@ func inferTypes(expected symbol.Symbol, actual symbol.Symbol, inferred map[strin
 		if existing, exists := inferred[gen.Name]; exists {
 			// If we already inferred this type, the new actual type must match it.
 			// e.g. fn(T, T) called with (Number, String) would fail here.
+			if _, isConstrained := existing.(*symbol.ConstraintSymbol); isConstrained && actual.Type() != environment.ANY_OBJ && actual.Equals(existing) {
+				// A Positive and a Number are both Numbers.
+				inferred[gen.Name] = actual
+				return nil
+			}
 			if !existing.Equals(actual) {
 				return fmt.Errorf("conflicting types for %s: %s and %s", gen.Name, existing.String(), actual.String())
 			}
@@ -51,6 +56,11 @@ func inferTypes(expected symbol.Symbol, actual symbol.Symbol, inferred map[strin
 				return fmt.Errorf("arity mismatch")
 			}
 			for i, pType := range expFn.ParamTypes() {
+				if gen, ok := pType.(*symbol.GenericSymbol); ok {
+					if existing, ok := inferred[gen.Name]; ok && actFn.ParamTypes()[i].Equals(existing) {
+						continue // it takes more than it has to
+					}
+				}
 				if err := inferTypes(pType, actFn.ParamTypes()[i], inferred); err != nil {
 					return err
 				}

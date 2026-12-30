@@ -3798,7 +3798,7 @@ let compute = fn() -> Number { return 5 }
 let p = async compute()
 let arr = [p, 2]
 `,
-			expectedErrors: []string{"type error: array elements must have the same type, expected Async, got Number"},
+			expectedErrors: []string{"type error: array elements must have the same type, expected async Number, got Number"},
 		},
 		{
 			name: "using an async value directly with a unary operator (without unwrap) is a semantic error",

@@ -1,0 +1,50 @@
+import "log"
+import "array"
+import "math"
+import "string"
+
+# A value that meets a constraint can go wherever one of its base type can.
+define Positive constraints Number with: fn(n: Number) -> Boolean { return n > 0 }
+define Name constraints String with: fn(s: String) -> Boolean { return string.len(s) > 1 }
+define Late constraints Date with: fn(d: Date) -> Boolean { return d > '2026-01-01' }
+define Yes constraints Boolean with: fn(b: Boolean) -> Boolean { return b }
+
+let numbers = fn(n: Positive, m: Positive) -> [Number] {
+	return [n + 1, m - n, -n, n * 2 ^ m, math.abs(n), if (n > m) { n } else { 0 }]
+}
+let compared = fn(n: Positive, m: Positive) -> [Boolean] { return [n < 5, n > m, n == 4, n != m] }
+let check = fn(n: Number, m: Number) -> Nothing {
+	let a: Positive? = n
+	let b: Positive? = m
+	if (a == nil or b == nil) {
+		log.info("refused", [a, b])
+	} else {
+		log.info("numbers", numbers(a, b))
+		log.info("compared", compared(a, b))
+		log.info("item", [10, 20, 30][b])
+		log.info("lists", [array.push([1], a), [a, 7], [7, a]])
+	}
+}
+check(4, 2)
+check(4, -2)
+check(0, 2)
+
+let others = fn(name: Name, day: Late, yes: Yes) -> String {
+	if (!yes) { return "" }
+	return name + "! ${string.len(name)} ${day > '2026-02-01'}"
+}
+let name: Name? = "Ana"
+let day: Late? = '2026-03-01'
+let yes: Yes? = true
+if (name != nil and day != nil and yes != nil) { log.info("others", others(name, day, yes)) }
+
+# The result has to pass again to become a Positive.
+let less = fn(n: Positive, by: Number) -> Positive? { return n - by }
+let start: Positive? = 5
+if (start != nil) { log.info("less", [less(start, 1), less(start, 9)]) }
+
+# A function that takes more, or returns less, than it has to.
+let use = fn(f: fn(Positive) -> Number, n: Positive) -> Number { return f(n) }
+let negative = fn(n: Number) -> Number { return -n }
+let same = fn(n: Positive) -> Positive { return n }
+if (start != nil) { log.info("functions", [use(negative, start), use(same, start)]) }

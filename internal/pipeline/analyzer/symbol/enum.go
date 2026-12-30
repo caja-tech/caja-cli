@@ -62,6 +62,10 @@ func (es *EnumSymbol) Equals(other Symbol) bool {
 		return true
 	}
 
+	if constraint, ok := other.(*ConstraintSymbol); ok {
+		return es.Equals(constraint.BaseType)
+	}
+
 	otherEnum, ok := other.(*EnumSymbol)
 	if !ok {
 		return false

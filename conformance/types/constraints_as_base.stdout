@@ -1,0 +1,9 @@
+[INFO] numbers [5, -2, -4, 16, 4, 4]
+[INFO] compared [true, true, true, true]
+[INFO] item 30
+[INFO] lists [[1, 4], [4, 7], [7, 4]]
+[INFO] refused [4, nil]
+[INFO] refused [nil, 2]
+[INFO] others Ana! 3 true
+[INFO] less [4, nil]
+[INFO] functions [-5, 5]

@@ -37,6 +37,10 @@ func (u *UnionSymbol) Equals(other Symbol) bool {
 		return true
 	}
 
+	if constraint, ok := other.(*ConstraintSymbol); ok {
+		return u.Equals(constraint.BaseType)
+	}
+
 	if otherUnion, ok := other.(*UnionSymbol); ok {
 		return u.Name == otherUnion.Name
 	}

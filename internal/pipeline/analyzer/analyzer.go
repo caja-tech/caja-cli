@@ -642,8 +642,10 @@ func (a *Analyzer) analyzeArrayLiteral(n *ast.ArrayLiteral) symbol.Symbol {
 	}
 	firstElSymbol := elements[0]
 	for _, elSymbol := range elements[1:] {
-		if !firstElSymbol.Equals(elSymbol) {
-			a.reportError(n.Token, fmt.Sprintf("type error: array elements must have the same type, expected %s, got %s", firstElSymbol.Type(), elSymbol.Type()))
+		if isBaseOf(elSymbol, firstElSymbol) {
+			firstElSymbol = elSymbol
+		} else if !firstElSymbol.Equals(elSymbol) {
+			a.reportError(n.Token, fmt.Sprintf("type error: array elements must have the same type, expected %s, got %s", firstElSymbol, elSymbol))
 		} else if symbol.IsVague(firstElSymbol) {
 			firstElSymbol = elSymbol // an empty literal came first
 		}
@@ -664,6 +666,12 @@ func holdsVariants(expected symbol.Symbol, items []symbol.Symbol) bool {
 	return isUnion && !slices.ContainsFunc(items, func(item symbol.Symbol) bool {
 		return item.Type() == environment.ANY_OBJ || !expected.Equals(item)
 	})
+}
+
+// isBaseOf reports whether one is what the constrained type other is based on.
+func isBaseOf(one, other symbol.Symbol) bool {
+	_, isConstrained := other.(*symbol.ConstraintSymbol)
+	return isConstrained && one.Type() != environment.ANY_OBJ && one.Equals(other) && !other.Equals(one)
 }
 
 // isMixed reports whether expected, the type that the place of a literal asks
@@ -751,10 +759,12 @@ func (a *Analyzer) analyzeMapLiteral(n *ast.MapLiteral) symbol.Symbol {
 			first = false
 		} else {
 			if !firstKeySymbol.Equals(keySym) {
-				a.reportError(n.Token, fmt.Sprintf("type error: map literal has mixed key types, expected %s, got %s", firstKeySymbol.Type(), keySym.Type()))
+				a.reportError(n.Token, fmt.Sprintf("type error: map literal has mixed key types, expected %s, got %s", firstKeySymbol, keySym))
 			}
-			if !firstValueSymbol.Equals(valSym) {
-				a.reportError(n.Token, fmt.Sprintf("type error: map literal has mixed value types, expected %s, got %s", firstValueSymbol.Type(), valSym.Type()))
+			if isBaseOf(valSym, firstValueSymbol) {
+				firstValueSymbol = valSym
+			} else if !firstValueSymbol.Equals(valSym) {
+				a.reportError(n.Token, fmt.Sprintf("type error: map literal has mixed value types, expected %s, got %s", firstValueSymbol, valSym))
 			} else if symbol.IsVague(firstValueSymbol) {
 				firstValueSymbol = valSym
 			}
@@ -2829,7 +2839,7 @@ func (a *Analyzer) itemType(n *ast.IndexExpression, leftSym, indexSym symbol.Sym
 	} else if leftSym.Type() == environment.MAP_OBJ {
 		if mapSym, ok := leftSym.(*symbol.MapSymbol); ok {
 			if !mapSym.Key.Equals(indexSym) && indexSym.Type() != environment.ANY_OBJ {
-				a.reportError(n.Token, fmt.Sprintf("type error: map index must be %s, got %s", mapSym.Key.Type(), indexSym.Type()))
+				a.reportError(n.Token, fmt.Sprintf("type error: map index must be %s, got %s", mapSym.Key, indexSym))
 			}
 			return mapSym.Value
 		}
@@ -2858,16 +2868,16 @@ func (a *Analyzer) analyzeIndexAssignmentStatement(n *ast.IndexAssignmentStateme
 		}
 		if arrSym, ok := leftSym.(*symbol.ArraySymbol); ok {
 			if !arrSym.ElementSymbol().Equals(valSym) && valSym.Type() != environment.ANY_OBJ {
-				a.reportError(n.Token, fmt.Sprintf("type error: cannot assign %s to array of %s", valSym.Type(), arrSym.ElementSymbol().Type()))
+				a.reportError(n.Token, fmt.Sprintf("type error: cannot assign %s to array of %s", valSym, arrSym.ElementSymbol()))
 			}
 		}
 	} else if leftSym.Type() == environment.MAP_OBJ {
 		if mapSym, ok := leftSym.(*symbol.MapSymbol); ok {
 			if !mapSym.Key.Equals(idxSym) && idxSym.Type() != environment.ANY_OBJ {
-				a.reportError(n.Token, fmt.Sprintf("type error: map index must be %s, got %s", mapSym.Key.Type(), idxSym.Type()))
+				a.reportError(n.Token, fmt.Sprintf("type error: map index must be %s, got %s", mapSym.Key, idxSym))
 			}
 			if !mapSym.Value.Equals(valSym) && valSym.Type() != environment.ANY_OBJ {
-				a.reportError(n.Token, fmt.Sprintf("type error: cannot assign %s to map with value type %s", valSym.Type(), mapSym.Value.Type()))
+				a.reportError(n.Token, fmt.Sprintf("type error: cannot assign %s to map with value type %s", valSym, mapSym.Value))
 			}
 		}
 	} else if leftSym.Type() != environment.ANY_OBJ {
