@@ -60,6 +60,7 @@ func Generate(program *ast.Program, a *analyzer.Analyzer) (module *Module, err e
 		elements:       map[ast.Expression]symbol.Symbol{},
 		wrappers:       map[string]*Function{},
 		helpers:        map[string]*Function{},
+		annotated:      map[*ast.Annotation]*itemAnnotations{},
 		builtinStructs: map[Named]bool{},
 	}
 	// Generation is deeply recursive and stops at the first problem, so fail
@@ -126,7 +127,11 @@ type generator struct {
 	builtinStructs map[Named]bool
 	// helpers are the functions that httpHelper has made, by name.
 	helpers map[string]*Function
-	// unwritten writes the functions that read JSON, which come last.
+	// annotated holds the function for the annotations of each item, by the
+	// first of them.
+	annotated map[*ast.Annotation]*itemAnnotations
+	// unwritten writes the functions that read JSON or have annotations, which
+	// come last.
 	unwritten []func()
 	current   *body
 }
@@ -197,10 +202,12 @@ func (g *generator) program(program *ast.Program, a *analyzer.Analyzer) {
 	g.importAll(program)
 
 	g.statements(program.Statements)
-	g.writeReaders()
+	annotations := g.annotationsOf(files)
+	g.writeUnwritten()
 	g.leave()
 
 	g.dropUnusedGlobals(entry)
+	g.checkAnnotations(annotations)
 	for need := range g.needs {
 		g.module.Needs = append(g.module.Needs, need)
 	}
@@ -1722,6 +1729,9 @@ func (g *generator) structure(n *ast.StructLiteral, target func(Type) string) st
 		register := g.ensure(g.evaluateAs(n.Fields[field], wanted, ""), g.structs[typ][field])
 		registers = append(registers, field, register)
 	}
+	if hasAnnotations(typ) {
+		registers = append(registers, annotationsField, g.noAnnotations())
+	}
 	register := target(typ)
 	g.emit("struct", Register(register), Operand(typ)+" "+Pairs(registers))
 	return register
@@ -2022,6 +2032,9 @@ func (g *generator) call(n *ast.CallExpression, target func(Type) string) string
 	}
 	if module, name, ok := g.builtinName(n.Function); ok {
 		_, arguments := g.resolve(n)
+		if module == symbol.ReflectionModule {
+			return g.findAnnotation(n, arguments[0], target)
+		}
 		return g.builtin(module, name, arguments, target)
 	}
 	function, arguments := g.resolve(n)

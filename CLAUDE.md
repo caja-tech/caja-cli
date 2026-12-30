@@ -16,7 +16,7 @@ lexer → parser → ast (shared vocabulary) → analyzer → il → caja-rt (th
 - **[internal/pipeline/analyzer](internal/pipeline/analyzer/CLAUDE.md)** — semantic analysis: scopes, types, purity, move semantics, import resolution.
   - **[internal/pipeline/analyzer/symbol](internal/pipeline/analyzer/symbol/CLAUDE.md)** — the type/symbol hierarchy the analyzer produces and the IL generator reads.
 - **[internal/pipeline/il](internal/pipeline/il/generate.go)** — generates IL from the analyzed AST. [docs/runtime/IL.md](docs/runtime/IL.md) specifies the language, and `builtins.txt` is the one list of built-ins, which the runtime reads too.
-  `shape.go` makes the value of `::name`, with its JSON Schema, and `reader.go` the functions that read JSON for it. `effects.go` finds what a program touches outside of itself, for `caja check`.
+  `shape.go` makes the value of `::name`, with its JSON Schema, and `reader.go` the functions that read JSON for it. `annotation.go` makes the functions behind `@name(...)`, and checks that they are pure. `effects.go` finds what a program touches outside of itself, for `caja check`.
 - **[runtime](runtime)** — `caja-rt`, in Rust: reads, verifies and runs IL.
 
 Two cross-cutting support packages sit underneath/beside that chain:

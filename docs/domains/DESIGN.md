@@ -171,8 +171,9 @@ let found = reflection.annotation::<Description>(::balances)
 ```
 
 - **Where:** above types, fields, functions and top-level constants.
-- **Arguments** are fixed values, such as text, numbers and enum values, so an editor can show them without running the program.
-- **The function must be pure.**
+- **Arguments** are fixed values: text, numbers, booleans, dates, enum values, `nil`, and arrays of these. So an editor can show them without running the program.
+- **The function** must be pure, and return a struct without type parameters.
+- **It runs** only when code looks for an annotation of that item.
 - **No repeats:** at most one annotation of each type per item.
 - Unknown names and wrong arguments are compile errors, as in any call.
 
@@ -275,7 +276,7 @@ Reading is strict, because an oracle shouldn't guess what someone meant. A missi
 
 ## What we tried
 
-A version of the library runs on today's Caja, with names and shapes written by hand. It found the broken rules, refused an invoice as a balance sheet, ran an action, and found valid and invalid samples by trying one seed after another. `::`, annotations, default values and blocks without parentheses don't exist yet, so nothing that depends on them is tested.
+A version of the library runs on today's Caja, with names and shapes written by hand. It found the broken rules, refused an invoice as a balance sheet, ran an action, and found valid and invalid samples by trying one seed after another. `::`, annotations, default values and blocks without parentheses didn't exist at that time, so it says nothing about what depends on them.
 
 ## Still open
 

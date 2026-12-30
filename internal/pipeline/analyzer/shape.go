@@ -8,6 +8,7 @@ import (
 	"caja-cli/internal/pipeline/analyzer/symbol"
 	"caja-cli/internal/pipeline/ast"
 	"caja-cli/internal/pipeline/environment"
+	"caja-cli/internal/pipeline/lexer"
 )
 
 // Shaped is the type or function that a :: stands for.
@@ -17,6 +18,11 @@ type Shaped struct {
 	Type symbol.Symbol
 	// Function is the literal of the function, or nil for a type.
 	Function *ast.FunctionLiteral
+	// Module is the file that declares it, or empty for this one.
+	Module string
+	// Declaration is the name in the declaration of a function. There can be
+	// others with the same name inside of functions.
+	Declaration lexer.Token
 }
 
 // ShapedBy returns what a :: stands for.
@@ -93,7 +99,11 @@ func (a *Analyzer) analyzeShapeExpression(n *ast.ShapeExpression) symbol.Symbol 
 		types := a.resolveTypeArguments(n.Token, function, n.TypeArguments)
 		function = substituteTypes(function, types).(*symbol.FunctionSymbol)
 	}
-	a.shapes[n] = Shaped{Name: n.Name.Value, Type: function, Function: entry.Function}
+	shaped := Shaped{Name: n.Name.Value, Type: function, Function: entry.Function, Declaration: entry.DefinitionToken}
+	if entry.IsImport {
+		shaped.Module = entry.FilePath
+	}
+	a.shapes[n] = shaped
 	return symbol.FunctionShape(function.ReturnType())
 }
 
@@ -116,7 +126,10 @@ func (a *Analyzer) shapeOfType(n *ast.ShapeExpression, name string, typ symbol.S
 	if len(n.TypeArguments) != len(parameters) {
 		return a.wrongTypeArguments(n, name, parameters)
 	}
-	shaped := Shaped{Name: n.Name.Value, Type: typ}
+	shaped := Shaped{Name: n.Name.Value, Type: typ, Module: a.typeOrigins[n.Name.Value]}
+	if n.Module != nil {
+		shaped.Module = a.nodeSymbols[n.Module].(*symbol.ModuleSymbol).FilePath
+	}
 	if len(parameters) > 0 {
 		types := make(map[string]symbol.Symbol, len(parameters))
 		for i, argument := range n.TypeArguments {

@@ -152,6 +152,8 @@ pub enum TaskState {
 pub struct StructType {
     /// Without the module.
     pub name: String,
+    /// The names of the fields that the text form and JSON show. A value can
+    /// have hidden ones after them.
     pub fields: Vec<String>,
 }
 

@@ -516,6 +516,10 @@ func (g *generator) builtinStruct(typ Named) Named {
 		g.structs[typ][field] = g.typeFor(fields[field].Type)
 		declaration.Fields = append(declaration.Fields, Variable{Name: field, Type: g.structs[typ][field]})
 	}
+	if hasAnnotations(typ) {
+		g.structs[typ][annotationsField] = annotationsType
+		declaration.Hidden = &Variable{Name: annotationsField, Type: annotationsType}
+	}
 	g.module.Types = append(g.module.Types, declaration)
 	return typ
 }

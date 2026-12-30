@@ -150,8 +150,8 @@ func (g *generator) reader(typ symbol.Symbol) *Function {
 	return function
 }
 
-// writeReaders writes the readers, which can ask for others.
-func (g *generator) writeReaders() {
+// writeUnwritten writes the readers, which can ask for others.
+func (g *generator) writeUnwritten() {
 	for len(g.unwritten) > 0 {
 		write := g.unwritten[0]
 		g.unwritten = g.unwritten[1:]
@@ -356,6 +356,9 @@ func (g *generator) readStruct(json string, def *symbol.StructDefSymbol) string 
 	for _, field := range fields {
 		value := g.readField(object, field.name, ".", g.reader(field.typ))
 		values = append(values, field.name, g.ensure(value, g.structs[typ][field.name]))
+	}
+	if hasAnnotations(typ) {
+		values = append(values, annotationsField, g.noAnnotations())
 	}
 	register := g.newRegister("", typ)
 	g.emit("struct", Register(register), Operand(typ)+" "+Pairs(values))

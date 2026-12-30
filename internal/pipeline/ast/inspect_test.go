@@ -4,6 +4,7 @@ import (
 	goast "go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -59,6 +60,7 @@ var allNodes = []Node{
 	&AsyncExpression{},
 	&UnwrapExpression{},
 	&AwaitStatement{},
+	&Annotation{},
 	&TypeExpr{},
 	&TypeRef{},
 }
@@ -73,6 +75,7 @@ var nonNodeHelpers = map[string]string{
 	"StructField":               "field declarations have no token of their own; Children yields the field-name identifier",
 	"StructDefinition":          "a struct body is addressed through its owning TypeAliasStatement",
 	"FunctionSignature":         "a function type carries no token; Children reaches through to its parameter and return annotations",
+	"Annotated":                 "embedded in the declarations that can have annotations; Children yields those",
 	"DefaultArgument":           "the analyzer makes it for an argument that a call leaves out, so it isn't in the source",
 	"DiagnosticError":           "a positioned error message, not a syntax node",
 }
@@ -175,6 +178,11 @@ func plantSentinels(t *testing.T, target reflect.Value) map[string]Node {
 		}
 
 		switch field.Type.Kind() {
+		case reflect.Struct:
+			if field.Anonymous {
+				maps.Copy(planted, plantSentinels(t, target.Field(i)))
+			}
+
 		case reflect.Interface, reflect.Pointer:
 			node, ok := sentinelFor(field.Type)
 			if !ok {

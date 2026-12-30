@@ -2,7 +2,7 @@
 
 This plan builds what [DESIGN.md](DESIGN.md) describes: Caja programs that answer questions about their own rules, from the command line, over MCP and over HTTP.
 
-**Status:** phases 1 to 4 are implemented.
+**Status:** phases 1 to 5 are implemented.
 
 ## Rules
 
@@ -118,8 +118,16 @@ Main risk: nested constraints inside arrays, maps and unions are where mistakes 
 - The arguments are fixed values. The function must be pure, which the compiler checks with the same list of effects as `caja check`.
 - One annotation of each type per item.
 - `reflection.annotation::<Description>(shape)` returns it or `nil`. It accepts both kinds of shape, and a `Field`.
-- An annotation's function runs when a shape is made, so annotations that nobody reads cost nothing.
+- An annotation's function runs when the program asks for it, so annotations that nobody reads cost nothing.
 - Fields get their descriptions into the JSON Schema in phase 7, because `description` belongs to the domain library, not to the language.
+
+What came up while building it:
+
+- **When it runs.** The plan was to run an annotation when a shape is made. Now it runs when `reflection.annotation` looks for one, so an annotation that fails can't break a program that only uses the shape.
+- **It returns a struct** without type parameters, because the type is how it's found.
+- **It's a hidden field** of `Shape`, `FunctionShape` and `Field`, which the text form and JSON leave out. The IL has a new word for that, `hidden`.
+- **Pure or not** is only known after generating IL, since `caja check` works on that too. So `run`, `build` and `check` refuse such an annotation, but the editor doesn't show it yet. All other mistakes are shown there.
+- **Constants** can have annotations, but `::accounting` isn't a shape, so nothing can read them yet. Phase 7 does.
 
 **Done when** a user-made annotation works on every place it's allowed, a wrong one is a compile error, and a program with annotations gives the same result without them.
 

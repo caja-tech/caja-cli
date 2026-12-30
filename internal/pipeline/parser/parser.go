@@ -66,6 +66,7 @@ func New(t *lexer.Lexer) *Parser {
 	p.prefixParseFuncs[lexer.LBRACE] = p.parseMapLiteral
 
 	p.prefixParseFuncs[lexer.DOUBLE_COLON] = p.parseShapeExpression
+	p.prefixParseFuncs[lexer.AT] = p.parseMisplacedAnnotation
 
 	p.prefixParseFuncs[lexer.BANG] = p.parsePrefixExpression
 	p.prefixParseFuncs[lexer.MINUS] = p.parsePrefixExpression
@@ -567,6 +568,10 @@ func (p *Parser) parseFunctionParameters() []*ast.Parameter {
 
 	p.nextToken()
 	parseSingleParam := func() *ast.Parameter {
+		if p.currToken.Type == lexer.AT {
+			p.reportError(p.currToken, misplacedAnnotation)
+			return nil
+		}
 		if lexer.IsKeyword(p.currToken.Type) {
 			p.reportError(p.currToken, fmt.Sprintf("syntax error: cannot use keyword '%s' as a parameter name", p.currToken.Literal))
 			return nil
@@ -798,6 +803,75 @@ func (p *Parser) parseStructLiteral(left ast.Expression) ast.Expression {
 	return literal
 }
 
+const misplacedAnnotation = "syntax error: an annotation must be above a type, a field of a struct, a function or a constant"
+
+// parseMisplacedAnnotation refuses an annotation where a value should be.
+func (p *Parser) parseMisplacedAnnotation() ast.Expression {
+	p.reportError(p.currToken, misplacedAnnotation)
+	return nil
+}
+
+// parseAnnotatedStatement parses the annotations above a declaration, and the
+// declaration.
+func (p *Parser) parseAnnotatedStatement() ast.Statement {
+	annotations, ok := p.parseAnnotations()
+	if !ok {
+		return nil
+	}
+	if len(annotations) == 0 {
+		return p.parseStatement() // the problem is reported
+	}
+	switch p.currToken.Type {
+	case lexer.PRIVATE, lexer.LET, lexer.CONST, lexer.TYPE, lexer.DEFINE, lexer.UNION, lexer.ENUM:
+	default:
+		p.reportError(annotations[0].Token, misplacedAnnotation)
+		return nil
+	}
+	statement := p.parseStatement()
+	if statement == nil {
+		return nil
+	}
+	if statement, ok := statement.(interface{ Annotate([]*ast.Annotation) }); ok {
+		statement.Annotate(annotations)
+	}
+	return statement
+}
+
+// parseAnnotations parses each @name(...) or @module.name(...) from the current
+// token on, and moves to what comes after them.
+func (p *Parser) parseAnnotations() ([]*ast.Annotation, bool) {
+	var annotations []*ast.Annotation
+	for p.currToken.Type == lexer.AT {
+		annotation := &ast.Annotation{Token: p.currToken}
+		if p.peekToken.Type != lexer.IDENT {
+			p.reportError(p.peekToken, "syntax error: expected the name of a function after '@'")
+			return nil, false
+		}
+		p.nextToken()
+		var function ast.Expression = &ast.Identifier{Token: p.currToken, Value: p.currToken.Literal}
+		if p.peekToken.Type == lexer.DOT {
+			p.nextToken()
+			if function = p.parsePropertyExpression(function); function == nil {
+				return nil, false
+			}
+		}
+		if p.peekToken.Type != lexer.LPAREN {
+			p.reportError(annotation.Token, fmt.Sprintf("syntax error: an annotation needs parentheses, as in @%s()", strings.Trim(function.String(), "()")))
+			p.nextToken()
+			continue
+		}
+		p.nextToken()
+		before := len(p.diagnosticErrors)
+		annotation.Call = p.parseFunctionCallExpression(function).(*ast.CallExpression)
+		if len(p.diagnosticErrors) > before {
+			return nil, false
+		}
+		annotations = append(annotations, annotation)
+		p.nextToken()
+	}
+	return annotations, true
+}
+
 // parseStatement determines the kind of statement to parse by peeking at the
 // next token. If the next token is an ASSIGN_PRECEDENCE operator, an AssignStatement is
 // parsed; otherwise the current tokens are treated as an ExpressionStatement.
@@ -808,6 +882,10 @@ func (p *Parser) parseStatement() ast.Statement {
 			return nil
 		}
 		return stmt
+	}
+
+	if p.currToken.Type == lexer.AT {
+		return p.parseAnnotatedStatement()
 	}
 
 	isPrivate := false
@@ -1204,6 +1282,10 @@ func (p *Parser) parseEnumStatement() *ast.EnumStatement {
 	for p.peekToken.Type != lexer.RBRACE && p.peekToken.Type != lexer.EOF {
 		p.nextToken() // move to member name
 
+		if p.currToken.Type == lexer.AT {
+			p.reportError(p.currToken, misplacedAnnotation)
+			return nil
+		}
 		if p.currToken.Type != lexer.IDENT {
 			p.reportError(p.currToken, fmt.Sprintf("expected identifier as enum member, got %s", p.currToken.Type))
 			return nil
@@ -1307,7 +1389,16 @@ func (p *Parser) parseTypeAliasStatement() *ast.TypeAliasStatement {
 
 		// parse fields
 		for p.peekToken.Type != lexer.RBRACE && p.peekToken.Type != lexer.EOF {
-			p.nextToken() // move to first token of field (const or IDENT)
+			p.nextToken() // move to first token of field (annotation, const or IDENT)
+
+			annotations, ok := p.parseAnnotations()
+			if !ok {
+				return nil
+			}
+			if p.currToken.Type == lexer.RBRACE && len(annotations) > 0 {
+				p.reportError(annotations[0].Token, misplacedAnnotation)
+				return nil
+			}
 
 			isConstant := false
 			if p.currToken.Type == lexer.CONST {
@@ -1327,6 +1418,7 @@ func (p *Parser) parseTypeAliasStatement() *ast.TypeAliasStatement {
 				Name:       &ast.Identifier{Token: p.currToken, Value: p.currToken.Literal},
 				IsConstant: isConstant,
 			}
+			field.Annotate(annotations)
 
 			field.Type = p.parseTypeExpr()
 			if field.Type.Text() == "" {

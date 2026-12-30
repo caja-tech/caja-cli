@@ -33,6 +33,12 @@ func Children(n Node) []Node {
 		}
 	}
 
+	if annotated, ok := n.(interface{ annotations() []*Annotation }); ok {
+		for _, annotation := range annotated.annotations() {
+			add(annotation)
+		}
+	}
+
 	switch n := n.(type) {
 	// --- roots and blocks ---
 	case *Program:
@@ -54,6 +60,8 @@ func Children(n Node) []Node {
 		add(signatureTypes(n.Signature)...)
 		add(n.TargetType)
 		add(structFieldNodes(n.StructDefinition)...)
+	case *Annotation:
+		add(n.Call)
 	case *TypeConstraintStatement:
 		add(n.Name, n.BaseType, n.Predicate)
 	case *UnionStatement:
@@ -185,6 +193,9 @@ func structFieldNodes(def *StructDefinition) []Node {
 	}
 	out := make([]Node, 0, len(def.Fields)*2)
 	for i := range def.Fields {
+		for _, annotation := range def.Fields[i].Annotations {
+			out = append(out, annotation)
+		}
 		if def.Fields[i].Name != nil {
 			out = append(out, def.Fields[i].Name)
 		}

@@ -161,12 +161,14 @@ func GetStandardModule(moduleName string) (map[string]Symbol, map[string]Symbol,
 	case "http":
 		return getHTTPStandardModule(moduleName)
 	case ReflectionModule:
-		return map[string]Symbol{}, map[string]Symbol{
-			"Shape":         shapeSymbol,
-			"FunctionShape": functionShapeSymbol,
-			"Field":         fieldSymbol,
-			"Reading":       readingSymbol,
-		}, true
+		return map[string]Symbol{
+				"annotation": NewBuiltinSymbol(moduleName, 1, "annotation::<T>(of: Shape | FunctionShape | Field) -> T?", "of: Shape | FunctionShape | Field"),
+			}, map[string]Symbol{
+				"Shape":         shapeSymbol,
+				"FunctionShape": functionShapeSymbol,
+				"Field":         fieldSymbol,
+				"Reading":       readingSymbol,
+			}, true
 	case "doc":
 		return map[string]Symbol{
 			// write is the whole of the doc module for now: writes content

@@ -274,6 +274,26 @@ func (s *ShapeExpression) String() string {
 	return text
 }
 
+// Annotation is @name(arguments) above a declaration or a field: a call whose
+// result belongs to that item. It never changes what the item does.
+type Annotation struct {
+	Token lexer.Token // The '@' token
+	Call  *CallExpression
+}
+
+func (a *Annotation) TokenLiteral() string { return a.Token.Literal }
+func (a *Annotation) String() string       { return "@" + a.Call.String() }
+
+// Annotated is embedded in everything that can have annotations.
+type Annotated struct {
+	Annotations []*Annotation
+}
+
+// Annotate sets the annotations, in the order of the source.
+func (a *Annotated) Annotate(annotations []*Annotation) { a.Annotations = annotations }
+
+func (a *Annotated) annotations() []*Annotation { return a.Annotations }
+
 // DefaultArgument stands for an argument that a call leaves out. The analyzer
 // makes it, so it is never a part of the tree.
 type DefaultArgument struct {
@@ -374,6 +394,7 @@ func (sl *StructLiteral) String() string {
 // and initialization (e.g. "let rate = 100"). Token holds the "let" keyword token,
 // Name is the target identifier, and Value is the right-hand-side expression.
 type LetStatement struct {
+	Annotated
 	Token     lexer.Token
 	Name      *Identifier
 	Value     Expression
@@ -411,6 +432,7 @@ func (ls *LetStatement) String() string {
 // and initialization (e.g. "const rate = 100"). Token holds the "const" keyword token,
 // Name is the target identifier, and Value is the right-hand-side expression.
 type ConstStatement struct {
+	Annotated
 	Token     lexer.Token
 	Name      *Identifier
 	Value     Expression
@@ -586,6 +608,7 @@ func (fs *FunctionSignature) String() string {
 // StructField represents a single field definition within a struct type alias,
 // holding the field's name, expected type string, and constant modifier.
 type StructField struct {
+	Annotated
 	Name       *Identifier
 	Type       *TypeExpr
 	IsConstant bool
@@ -619,6 +642,7 @@ func (sd *StructDefinition) String() string {
 // TypeConstraintStatement represents a predicate subtyping definition.
 // e.g., define MajorCustomer from Customer with: fn(c: Customer) -> Boolean { ... }
 type TypeConstraintStatement struct {
+	Annotated
 	Token     lexer.Token // The 'define' token
 	Name      *Identifier // The new constrained type name
 	BaseType  *Identifier // The base type being constrained
@@ -641,6 +665,7 @@ func (ts *TypeConstraintStatement) String() string {
 // UnionStatement declares a closed union type as a named set of existing
 // struct type variants, e.g. `union Animal = Cat | Dog | Pig`.
 type UnionStatement struct {
+	Annotated
 	Token     lexer.Token // The 'union' token
 	Name      *Identifier
 	Variants  []*Identifier
@@ -684,6 +709,7 @@ func (em *EnumMember) String() string {
 // type does not narrow to the enum — see analyzer.go's analyzeEnumStatement
 // and symbol.EnumSymbol for the asymmetric Equals rule that enforces this.
 type EnumStatement struct {
+	Annotated
 	Token     lexer.Token // The 'enum' token
 	Name      *Identifier
 	Members   []EnumMember
@@ -707,6 +733,7 @@ func (es *EnumStatement) String() string {
 }
 
 type TypeAliasStatement struct {
+	Annotated
 	Token            lexer.Token
 	Name             *Identifier
 	TypeParameters   []string           // Used for generic aliases like type Map<K, V> ...

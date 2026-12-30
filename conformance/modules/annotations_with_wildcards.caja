@@ -1,0 +1,11 @@
+import "log"
+import "reflection"
+import * from "./lib/notes"
+import * from "./lib/rooms"
+@note("Mine")
+const mine = fn() -> Number { return 1 }
+const text = fn(found: Note?) -> String {
+	if (found == nil) { return "none" }
+	return found.text
+}
+log.info("wildcard", [text(reflection.annotation::<Note>(::Room)), text(reflection.annotation::<Note>(::Kind)), text(reflection.annotation::<Note>(::price)), text(reflection.annotation::<Note>(::mine))])

@@ -134,7 +134,8 @@ pub struct TypeDeclaration {
 
 #[derive(Debug)]
 pub enum Definition {
-    Struct(Vec<Variable>),
+    /// Only the first ones are shown: the others are hidden.
+    Struct(Vec<Variable>, usize),
     /// The names of its structs.
     Union(Vec<String>),
 }
@@ -836,13 +837,25 @@ fn read_directive(
             let kind = cursor.word("'struct' or 'union'")?;
             let name = cursor.word("a type name")?;
             let definition = match kind.as_str() {
-                "struct" => Definition::Struct(cursor.list(['{', '}'], |cursor| {
-                    let name = cursor.word("a field name")?;
-                    if name.contains('.') {
-                        return error(line, format!("invalid field name '{name}'"));
-                    }
-                    cursor.typed(name)
-                })?),
+                "struct" => {
+                    let (mut shown, mut has_hidden) = (0, false);
+                    let fields = cursor.list(['{', '}'], |cursor| {
+                        let mut name = cursor.word("a field name")?;
+                        if name == "hidden" && !cursor.at(&Token::Symbol(':')) {
+                            has_hidden = true;
+                            name = cursor.word("a field name")?;
+                        } else if has_hidden {
+                            return error(line, "a hidden field must come after the others");
+                        } else {
+                            shown += 1;
+                        }
+                        if name.contains('.') {
+                            return error(line, format!("invalid field name '{name}'"));
+                        }
+                        cursor.typed(name)
+                    })?;
+                    Definition::Struct(fields, shown)
+                }
                 "union" => {
                     cursor.symbol('=')?;
                     let mut variants = vec![cursor.word("a struct")?];

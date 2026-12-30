@@ -51,6 +51,8 @@ On Linux and Windows, the IL goes after the end of the runtime. On macOS it goes
 
 Symbols are qualified by module: `@pricing.discount`. The compiler gives each module a unique name, because two files may share a base name. Functions with no name of their own are numbered under their parent: `@pricing.discount.fn1`.
 
+A struct can end with hidden fields, as in `.type struct t.A { name: String, hidden notes: [Any] }`. They are fields like any other, but the text form and JSON leave them out. Two values are still only equal if their hidden fields are too.
+
 A register keeps its Caja variable name (`%total`). Temporaries are numbered (`%1`). When an inner block redeclares a name, the compiler adds a numeric suffix (`%total.2`). A field name never starts with a digit, so `%total.2.price` is the field `price` of `%total.2`.
 
 ## 3. Functions
@@ -383,9 +385,9 @@ The last row compiles to `is` and `check`, and the others to `cast.to`.
 `::Name` gives the shape of a type, and `::name` that of a function. Both are ordinary structs, which the compiler declares when a program uses them:
 
 ```
-.type struct reflection.Field { name: String, kind: String }
-.type struct reflection.Shape { name: String, fields: [reflection.Field], schema: String, read: fn(String) -> reflection.Reading }
-.type struct reflection.FunctionShape { name: String, parameters: [reflection.Field], result: String, schema: String, call: fn(String) -> reflection.Reading }
+.type struct reflection.Field { name: String, kind: String, hidden annotations: (fn() -> [Any])? }
+.type struct reflection.Shape { name: String, fields: [reflection.Field], schema: String, read: fn(String) -> reflection.Reading, hidden annotations: (fn() -> [Any])? }
+.type struct reflection.FunctionShape { name: String, parameters: [reflection.Field], result: String, schema: String, call: fn(String) -> reflection.Reading, hidden annotations: (fn() -> [Any])? }
 .type struct reflection.Reading { value: Any, problem: String? }
 ```
 
@@ -435,6 +437,10 @@ These functions use the built-ins of `json`, which a Caja program can't call:
 | `json.show(value)` | The value for a message; `an object` or `an array` for those |
 | `json.tidy(problem)` | The problem without a `.` or `: ` in front, which is there while it isn't known what contains the value |
 | `json.toDate`, `json.toInstant`, `json.toDuration`, `json.toNumber` | The value, or `nil`. The last one is for keys |
+
+`annotations` makes what the `@name(...)` above the item give, in that order. The compiler writes one function for each item, such as `@shop.Order.annotations` or `@shop.Order.total.annotations`, and it is `nil` for an item without any. `reflection.annotation::<Description>(shape)` compiles to a call of `@reflection.annotation.Description`, which runs that function and returns the first value of the wanted type. So an annotation runs each time that a program looks for one, and never otherwise.
+
+The compiler refuses an annotation if its function can reach a `sys` instruction, also when no shape has it. In that case, the function isn't in the IL.
 
 ### Dates and times
 

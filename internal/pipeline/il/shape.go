@@ -24,7 +24,7 @@ func (g *generator) shape(n *ast.ShapeExpression, target func(Type) string) stri
 		function := shaped.Type.(*symbol.FunctionSymbol)
 		parameters := make([]shapeField, len(shaped.Function.Parameters))
 		for i, parameter := range shaped.Function.Parameters {
-			parameters[i] = shapeField{parameter.Name, function.ParamTypes()[i], parameter.Default != nil}
+			parameters[i] = shapeField{name: parameter.Name, typ: function.ParamTypes()[i], isOptional: parameter.Default != nil}
 		}
 		return g.shapeStruct("reflection.FunctionShape", target, []string{
 			"name", g.text(shaped.Name),
@@ -32,6 +32,7 @@ func (g *generator) shape(n *ast.ShapeExpression, target func(Type) string) stri
 			"result", g.text(function.ReturnType().String()),
 			"schema", g.text(g.schemaOf(func(s *schemas) string { return s.object("", parameters) })),
 			"call", g.callFunction(g.shapedFunction(n, parameters), g.temporary),
+			annotationsField, g.annotations(g.declarationOf(n, shaped)),
 		})
 	}
 	var fields []shapeField
@@ -43,6 +44,7 @@ func (g *generator) shape(n *ast.ShapeExpression, target func(Type) string) stri
 		"fields", g.shapeFields(fields),
 		"schema", g.text(g.schemaOf(func(s *schemas) string { return s.of(shaped.Type) })),
 		"read", g.closure(g.readFunction(shaped.Type), nil, g.temporary),
+		annotationsField, g.annotations(g.declarationOf(n, shaped)),
 	})
 }
 
@@ -63,6 +65,8 @@ type shapeField struct {
 	name       string
 	typ        symbol.Symbol
 	isOptional bool
+	// annotated is where its annotations are, for a field in the source.
+	annotated annotatedItem
 }
 
 // shapeFields makes an array of reflection.Field.
@@ -72,6 +76,7 @@ func (g *generator) shapeFields(fields []shapeField) string {
 		registers[i] = g.shapeStruct("reflection.Field", g.temporary, []string{
 			"name", g.text(field.name),
 			"kind", g.text(field.typ.String()),
+			annotationsField, g.annotations(field.annotated),
 		})
 	}
 	register := g.newRegister("", Array{g.builtinStruct("reflection.Field")})
@@ -115,12 +120,20 @@ func (g *generator) statementOf(path, name string) ast.Statement {
 }
 
 func (g *generator) structFields(def *symbol.StructDefSymbol) []shapeField {
-	var names []string
 	if s, ok := g.statementOf(def.FilePath, def.Name).(*ast.TypeAliasStatement); ok && s.StructDefinition != nil {
-		for _, field := range s.StructDefinition.Fields {
-			names = append(names, field.Name.Value)
+		fields := make([]shapeField, len(s.StructDefinition.Fields))
+		for i, field := range s.StructDefinition.Fields {
+			name := field.Name.Value
+			fields[i] = shapeField{
+				name:      name,
+				typ:       def.Fields[name].Type,
+				annotated: annotatedItem{g.units[def.FilePath], def.Name + "." + name, field.Annotations},
+			}
 		}
-	} else if module := def.FilePath; module == symbol.ReflectionModule {
+		return fields
+	}
+	var names []string
+	if module := def.FilePath; module == symbol.ReflectionModule {
 		names = builtinFields[Named(module+"."+def.Name)]
 	} else {
 		names = builtinFields[Named("http."+def.Name)]

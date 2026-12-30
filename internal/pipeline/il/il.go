@@ -141,8 +141,10 @@ type Variable struct {
 
 // TypeDeclaration is a struct, or a union if it has variants.
 type TypeDeclaration struct {
-	Name     Named
-	Fields   []Variable
+	Name   Named
+	Fields []Variable
+	// Hidden is a field that the text form and JSON leave out, if any.
+	Hidden   *Variable
 	Variants []Named
 }
 
@@ -332,6 +334,9 @@ func (d TypeDeclaration) write(b *strings.Builder) {
 	fields := make([]string, len(d.Fields))
 	for i, field := range d.Fields {
 		fields[i] = fmt.Sprintf("%s: %s", field.Name, field.Type)
+	}
+	if d.Hidden != nil {
+		fields = append(fields, fmt.Sprintf("hidden %s: %s", d.Hidden.Name, d.Hidden.Type))
 	}
 	fmt.Fprintf(b, ".type struct %s { %s }\n", d.Name, strings.Join(fields, ", "))
 }

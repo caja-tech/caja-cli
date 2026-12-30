@@ -99,3 +99,10 @@ func Unreadable(typ Symbol) string {
 	}
 	return ""
 }
+
+// HasAnnotations tells whether a value of a type can say which annotations
+// something has.
+func HasAnnotations(typ Symbol) bool {
+	def := StructDefinition(typ)
+	return def != nil && def.FilePath == ReflectionModule && def.Name != "Reading"
+}

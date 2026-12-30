@@ -73,6 +73,9 @@ type Analyzer struct {
 	// check on ScopeEntry. Flat rather than a stack for the same reason
 	// wildcardTypes is.
 	importedTypes map[string]bool
+	// typeOrigins has the module that declares each type imported by name or
+	// wildcard.
+	typeOrigins map[string]string
 	// reportedAmbiguousTypes dedups the type-side ambiguity error: several
 	// statements resolve the same annotation more than once, and the analyzer
 	// tests assert an exact error count.
@@ -128,6 +131,7 @@ func New(globalEnv *environment.Environment) *Analyzer {
 		typeDeclarations:       make(map[string]typeDeclSite),
 		wildcardTypes:          make(map[string][]string),
 		importedTypes:          make(map[string]bool),
+		typeOrigins:            make(map[string]string),
 		reportedAmbiguousTypes: make(map[string]bool),
 		propertyCallSites:      make(map[*ast.PropertyExpression]bool),
 		ufcsMatches:            make(map[*ast.PropertyExpression]string),
@@ -542,6 +546,7 @@ func (a *Analyzer) analyzeProgram(n *ast.Program) symbol.Symbol {
 		} else {
 			seenNonImport = true
 		}
+		a.analyzeAnnotations(s)
 		a.analyze(s)
 	}
 	a.reportChangingCaptures()
@@ -1563,6 +1568,7 @@ func (a *Analyzer) bindNamedImport(named *ast.Identifier, modSym *symbol.ModuleS
 		a.declareType(named.Value, typeSym)
 		// Set after declareType, which clears the marker.
 		a.importedTypes[named.Value] = true
+		a.typeOrigins[named.Value] = modID
 		a.recordImportedNodeOrigin(named, modSym)
 	}
 }
@@ -1656,6 +1662,7 @@ func (a *Analyzer) bindWildcardImport(n *ast.ImportStatement, modSym *symbol.Mod
 		a.declareType(name, exportedTypes[name])
 		// declareType clears the marker, so it has to be set afterwards.
 		a.wildcardTypes[name] = []string{modName}
+		a.typeOrigins[name] = modID
 	}
 }
 
@@ -1770,6 +1777,7 @@ func (a *Analyzer) analyzeBlockStatement(n *ast.BlockStatement) symbol.Symbol {
 		if importStmt, isImport := s.(*ast.ImportStatement); isImport {
 			a.reportError(importStmt.Token, "semantic error: import statements are only allowed at the top-level of a file")
 		}
+		a.analyzeAnnotations(s)
 		lastSymbol = a.analyze(s)
 	}
 	a.popScope()

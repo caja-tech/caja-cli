@@ -17,9 +17,24 @@ type Use struct {
 // A function that nothing refers to can't run, so it isn't counted. What a
 // function of the compiler does belongs to the line that needs it.
 func (m *Module) Uses() []Use {
+	for _, function := range m.Functions {
+		if function.Name == m.Entry {
+			return m.usesOf(function)
+		}
+	}
+	return nil
+}
+
+// usesOf finds the effects of calling one function. If it reads a global that
+// can hold functions, those are any that the program's own statements name.
+func (m *Module) usesOf(start *Function) []Use {
 	functions := map[string]*Function{}
 	for _, function := range m.Functions {
 		functions["@"+function.Name] = function
+	}
+	holders := map[Operand]bool{}
+	for _, global := range m.Globals {
+		holders[Global(global.Name)] = m.canHoldFunction(global.Type, map[Named]bool{})
 	}
 	found := map[Use]bool{}
 	type visit struct {
@@ -42,6 +57,13 @@ func (m *Module) Uses() []Use {
 			case Location:
 				from = line
 			case Instruction:
+				if line.Name == "gload" && holders[line.Operands[1]] {
+					for _, stored := range functions["@"+m.Entry].references() {
+						if held, ok := functions[stored]; ok {
+							follow(held, from)
+						}
+					}
+				}
 				for _, operand := range line.Operands {
 					target := operand.target()
 					if called, ok := functions[target]; ok {
@@ -57,7 +79,7 @@ func (m *Module) Uses() []Use {
 			}
 		}
 	}
-	follow(functions["@"+m.Entry], Location{})
+	follow(start, Location{})
 
 	uses := make([]Use, 0, len(found))
 	for use := range found {
@@ -67,6 +89,49 @@ func (m *Module) Uses() []Use {
 		return cmp.Or(cmp.Compare(a.Effect, b.Effect), cmp.Compare(a.File, b.File), cmp.Compare(a.Line, b.Line))
 	})
 	return uses
+}
+
+// references returns what the instructions of a function name.
+func (f *Function) references() []string {
+	var names []string
+	for _, line := range f.Body {
+		if instruction, ok := line.(Instruction); ok {
+			for _, operand := range instruction.Operands {
+				names = append(names, operand.target())
+			}
+		}
+	}
+	return names
+}
+
+// canHoldFunction tells whether a value of a type can have a function inside.
+func (m *Module) canHoldFunction(typ Type, seen map[Named]bool) bool {
+	switch typ := typ.(type) {
+	case Callable:
+		return true
+	case Nullable:
+		return m.canHoldFunction(typ.Value, seen)
+	case Array:
+		return m.canHoldFunction(typ.Item, seen)
+	case Map:
+		return m.canHoldFunction(typ.Value, seen)
+	case Named:
+		if seen[typ] {
+			return false
+		}
+		seen[typ] = true
+		for _, declaration := range m.Types {
+			if declaration.Name != typ {
+				continue
+			}
+			return slices.ContainsFunc(declaration.Fields, func(field Variable) bool {
+				return m.canHoldFunction(field.Type, seen)
+			}) || slices.ContainsFunc(declaration.Variants, func(variant Named) bool {
+				return m.canHoldFunction(variant, seen)
+			})
+		}
+	}
+	return typ == Any
 }
 
 // Effects returns what a built-in needs.

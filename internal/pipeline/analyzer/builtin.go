@@ -42,6 +42,8 @@ func (a *Analyzer) analyzeBuiltinCall(moduleName string, functionName string, n 
 	}
 
 	switch fullName {
+	case "reflection.annotation":
+		return a.analyzeFindAnnotation(n), true
 	case "js.raw":
 		return a.analyzeJsRawFunction(n), true
 	case "date.year", "date.month", "date.day", "date.weekday":

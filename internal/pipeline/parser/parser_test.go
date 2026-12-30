@@ -1587,6 +1587,60 @@ func TestShapes(t *testing.T) {
 	}
 }
 
+func TestAnnotations(t *testing.T) {
+	p := New(lexer.New(`@a("x", n: -1)
+@shop.b()
+private type T struct {
+	@a("y")
+	const x Number
+	@a("z") y [Number]
+	z Number
+}
+@a("f") const f = fn() { }
+@a("g")
+
+# A comment can be between them.
+let g = fn() { }
+@a("u")
+union U = T | T
+@a("e")
+enum E { X = "x" }
+@a("d")
+define D constraints Number with: fn(n: Number) -> Boolean { return true }
+f()`))
+	program := p.Parse()
+	if p.HasErrors() {
+		t.Fatal(p.Errors())
+	}
+	texts := func(annotations []*ast.Annotation) string {
+		var texts []string
+		for _, annotation := range annotations {
+			texts = append(texts, annotation.String())
+		}
+		return strings.Join(texts, " ")
+	}
+	typ := program.Statements[0].(*ast.TypeAliasStatement)
+	fields := typ.StructDefinition.Fields
+	if !typ.IsPrivate || !fields[0].IsConstant {
+		t.Error("the annotations hide 'private' or 'const'")
+	}
+	for i, test := range []struct{ got, want string }{
+		{texts(typ.Annotations), `@a("x", n: (-1)) @(shop.b)()`},
+		{texts(fields[0].Annotations), `@a("y")`},
+		{texts(fields[1].Annotations), `@a("z")`},
+		{texts(fields[2].Annotations), ""},
+		{texts(program.Statements[1].(*ast.ConstStatement).Annotations), `@a("f")`},
+		{texts(program.Statements[2].(*ast.LetStatement).Annotations), `@a("g")`},
+		{texts(program.Statements[3].(*ast.UnionStatement).Annotations), `@a("u")`},
+		{texts(program.Statements[4].(*ast.EnumStatement).Annotations), `@a("e")`},
+		{texts(program.Statements[5].(*ast.TypeConstraintStatement).Annotations), `@a("d")`},
+	} {
+		if test.got != test.want {
+			t.Errorf("%d: got %s, want %s", i, test.got, test.want)
+		}
+	}
+}
+
 func TestDefaultValues(t *testing.T) {
 	p := New(lexer.New(`let f = fn<T>(a: T, b: Number = 1 + 2, c: [T] = [a]) -> T { return a }`))
 	program := p.Parse()

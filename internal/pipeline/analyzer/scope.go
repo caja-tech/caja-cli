@@ -138,6 +138,7 @@ func (a *Analyzer) declareType(name string, sym symbol.Symbol) {
 	// than an override and this delete is not reached that way. It matters
 	// only if that exemption is ever widened.
 	delete(a.importedTypes, name)
+	delete(a.typeOrigins, name)
 }
 
 // deleteType removes a type name from the current (innermost) type scope.

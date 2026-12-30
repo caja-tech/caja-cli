@@ -76,7 +76,7 @@ impl<'a> Names<'a> {
                 Definition::Union(variants) => {
                     self.unions.insert(name, variants);
                 }
-                Definition::Struct(fields) => {
+                Definition::Struct(fields, shown) => {
                     let mut seen = FastSet::default();
                     if let Some(field) = fields.iter().find(|f| !seen.insert(&f.name)) {
                         let message = format!("field '{}' is declared twice", field.name);
@@ -84,7 +84,7 @@ impl<'a> Names<'a> {
                     }
                     let ty = Rc::new(StructType {
                         name: name.rsplit('.').next().unwrap_or(name).to_string(),
-                        fields: fields.iter().map(|f| f.name.clone()).collect(),
+                        fields: fields[..*shown].iter().map(|f| f.name.clone()).collect(),
                     });
                     self.structs.insert(name, StructInfo { ty, fields });
                 }
@@ -92,7 +92,7 @@ impl<'a> Names<'a> {
         }
         for declaration in &module.types {
             match &declaration.definition {
-                Definition::Struct(fields) => {
+                Definition::Struct(fields, _) => {
                     self.all_known(fields)?;
                     only_values(fields)?;
                 }

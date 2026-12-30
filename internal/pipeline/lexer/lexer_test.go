@@ -941,22 +941,22 @@ func TestNewLinesOnlyInput(t *testing.T) {
 }
 
 // TestConsecutiveIllegalCharacters verifies that each unrecognized character in
-// a sequence ("@@") produces its own ILLEGAL token and a corresponding syntax
+// a sequence ("~~") produces its own ILLEGAL token and a corresponding syntax
 // error message with the correct column, followed by an EOF token.
 func TestConsecutiveIllegalCharacters(t *testing.T) {
-	input := "@@"
+	input := "~~"
 	tokens, errors := Lex(input)
 
 	if len(errors) != 2 {
 		t.Fatalf("expected 2 errors, got %d", len(errors))
 	}
 
-	expectedErr1 := "Syntax Error at line 1, column 1: unrecognized character '@'"
+	expectedErr1 := "Syntax Error at line 1, column 1: unrecognized character '~'"
 	if errors[0] != expectedErr1 {
 		t.Errorf("error 1: expected %q, got %q", expectedErr1, errors[0])
 	}
 
-	expectedErr2 := "Syntax Error at line 1, column 2: unrecognized character '@'"
+	expectedErr2 := "Syntax Error at line 1, column 2: unrecognized character '~'"
 	if errors[1] != expectedErr2 {
 		t.Errorf("error 2: expected %q, got %q", expectedErr2, errors[1])
 	}
@@ -976,17 +976,17 @@ func TestConsecutiveIllegalCharacters(t *testing.T) {
 }
 
 // TestInvalidCharacters ensures that multiple illegal characters scattered
-// throughout valid input ("10 @ 5 $") each generate a distinct syntax error
+// throughout valid input ("10 ~ 5 $") each generate a distinct syntax error
 // message referencing the correct line and column of the offending character.
 func TestInvalidCharacters(t *testing.T) {
-	input := `10 @ 5 $`
+	input := `10 ~ 5 $`
 	_, errors := Lex(input)
 
 	if len(errors) != 2 {
 		t.Fatalf("expected 2 lexer errors, got %d", len(errors))
 	}
 
-	expectedErr1 := "Syntax Error at line 1, column 4: unrecognized character '@'"
+	expectedErr1 := "Syntax Error at line 1, column 4: unrecognized character '~'"
 	if errors[0] != expectedErr1 {
 		t.Errorf("expected error %q, got %q", expectedErr1, errors[0])
 	}
@@ -1156,6 +1156,16 @@ func TestDoubleColonTokenization(t *testing.T) {
 	}
 
 	runTestsOnTokens(tknzr, tests, t)
+}
+
+func TestAtToken(t *testing.T) {
+	runTestsOnTokens(New("@tag()"), []testScenario{
+		{"At", Token{AT, "@", 1, 1}},
+		{"Name", Token{IDENT, "tag", 1, 2}},
+		{"Left paren", Token{LPAREN, "(", 1, 5}},
+		{"Right paren", Token{RPAREN, ")", 1, 6}},
+		{"End of file", Token{EOF, "", 1, 7}},
+	}, t)
 }
 
 func TestPipeToken(t *testing.T) {
