@@ -295,8 +295,8 @@ func (g *generator) callBuiltin(name string, s signature, arguments []string, ta
 		}
 		if slices.Contains(s.Effects, "http") {
 			// The runtime makes and reads both, so it wants to know them.
-			g.httpStruct("Request")
-			g.httpStruct("Response")
+			g.builtinStruct("http.Request")
+			g.builtinStruct("http.Response")
 		}
 	}
 	result, _ := variables.substitute(s.Result)
@@ -447,7 +447,7 @@ func (g *generator) responseArguments(name string, given []ast.Expression) []str
 // responseFunction makes a function that does what such a built-in does, for a
 // program that uses it as a value.
 func (g *generator) responseFunction(name string) *Function {
-	function := g.addHelper(name, g.httpStruct("Response"))
+	function := g.addHelper(name, g.builtinStruct("http.Response"))
 	var arguments []string
 	if responseStatus[name] == "" {
 		arguments = append(arguments, g.parameter("status", Number))
@@ -469,7 +469,7 @@ func (g *generator) response(name string, arguments []string, target func(Type) 
 		status = g.newRegister("", Number)
 		g.emit("const", Register(status), code)
 	}
-	typ := g.httpStruct("Response")
+	typ := g.builtinStruct("http.Response")
 	var headers []string
 	if name == "http.json" {
 		body = g.callBuiltin("http.toJSON", signatures()["http.toJSON"][0], []string{body}, g.temporary)
@@ -486,29 +486,32 @@ func (g *generator) response(name string, arguments []string, target func(Type) 
 	return register
 }
 
-// httpFields holds the fields of the structs that the http module declares, in
-// the order they are shown.
-var httpFields = map[string][]string{
-	"Request":  {"method", "path", "pathParams", "query", "queryAll", "headers", "headersAll", "body", "ip"},
-	"Response": {"status", "headers", "body"},
+// builtinFields holds the fields of the structs that built-in modules declare,
+// in the order they are shown.
+var builtinFields = map[Named][]string{
+	"http.Request":             {"method", "path", "pathParams", "query", "queryAll", "headers", "headersAll", "body", "ip"},
+	"http.Response":            {"status", "headers", "body"},
+	"reflection.Shape":         {"name", "fields", "schema"},
+	"reflection.FunctionShape": {"name", "parameters", "result", "schema"},
+	"reflection.Field":         {"name", "kind"},
 }
 
-// httpStruct returns a struct of the http module, and declares it the first
-// time.
-func (g *generator) httpStruct(name string) Named {
-	if typ, ok := g.httpStructs[name]; ok {
+// builtinStruct returns a struct of a built-in module, and declares it the
+// first time.
+func (g *generator) builtinStruct(typ Named) Named {
+	if g.builtinStructs[typ] {
 		return typ
 	}
-	typ := Named("http." + name)
-	g.httpStructs[name] = typ
+	g.builtinStructs[typ] = true
 	g.structs[typ] = map[string]Type{}
-	_, types, _ := symbol.GetStandardModule("http")
+	module, name, _ := strings.Cut(string(typ), ".")
+	_, types, _ := symbol.GetStandardModule(module)
 	fields := types[name].(*symbol.StructDefSymbol).Fields
-	if len(fields) != len(httpFields[name]) {
-		panic("httpFields doesn't list the fields of http." + name + ": " + fmt.Sprint(slices.Sorted(maps.Keys(fields))))
+	if len(fields) != len(builtinFields[typ]) {
+		panic("builtinFields doesn't list the fields of " + string(typ) + ": " + fmt.Sprint(slices.Sorted(maps.Keys(fields))))
 	}
 	declaration := TypeDeclaration{Name: typ}
-	for _, field := range httpFields[name] {
+	for _, field := range builtinFields[typ] {
 		g.structs[typ][field] = g.typeFor(fields[field].Type)
 		declaration.Fields = append(declaration.Fields, Variable{Name: field, Type: g.structs[typ][field]})
 	}

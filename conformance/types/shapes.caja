@@ -1,0 +1,48 @@
+import "log"
+import "reflection"
+type Line struct {
+	item String
+	price Number?
+}
+type Order struct {
+	lines [Line]
+	notes map[String]String
+	paid Boolean
+}
+# The names keep the order of the source, not of the alphabet.
+let order = ::Order
+log.info("name", order.name)
+log.info("fields", order.fields)
+let nameOf = fn<T>(shape: reflection.Shape<T>) -> String { return shape.name }
+log.info("generic", [nameOf(::Line), nameOf(::Order)])
+let names = fn(shapes: [reflection.Shape<Line>]) -> [String] {
+	return [shapes[0].name, shapes[1].name]
+}
+# Each line of a block can start with '::'.
+log.info("block", names {
+	::Line
+	::Line
+})
+let isPaid = fn(order: Order) -> Boolean { return order.paid }
+let isBig = fn(order: Order, limit: Number = 10, day: Date = '2026-01-01') -> Boolean { return true }
+let rule = fn(check: reflection.FunctionShape<Boolean>) -> String {
+	return "${check.name} ${check.parameters}"
+}
+let rules = fn(checks: [String]) -> [String] { return checks }
+log.info("rules", rules {
+	rule(::isPaid)
+	rule(::isBig)
+})
+let same = fn<T>(value: T) -> T { return value }
+log.info("with types", (::same::<[Line]>).result)
+let silent = fn() { log.info("never", "called") }
+log.info("without a result", (::silent).result)
+let outer = fn() -> String {
+	let inner = fn(n: Number) -> Number { return n }
+	return (::inner).name
+}
+log.info("inside", outer())
+# A program can have a type called Shape too.
+type Shape struct { sides Number }
+log.info("own", [Shape { sides: 3 }])
+log.info("own shape", (::Shape).name)

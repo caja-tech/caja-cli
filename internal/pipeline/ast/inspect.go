@@ -117,6 +117,8 @@ func Children(n Node) []Node {
 		add(n.Object, n.Property)
 	case *GenericIdentifier:
 		add(n.Identifier)
+	case *ShapeExpression:
+		add(n.Module, n.Name)
 
 	// --- pipes and concurrency ---
 	case *SafePipeExpression:

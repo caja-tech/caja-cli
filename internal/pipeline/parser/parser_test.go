@@ -4,6 +4,7 @@ import (
 	"caja-cli/internal/pipeline/ast"
 	"caja-cli/internal/pipeline/lexer"
 	"caja-cli/internal/text"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -1559,6 +1560,33 @@ func TestTrailingBlockCallParsing(t *testing.T) {
 // TestTrailingBlockCallErrors verifies that non-expression statements inside
 // a trailing block are rejected, and that the pre-existing struct-literal
 // error path for invalid left-hand sides is unaffected.
+func TestShapes(t *testing.T) {
+	for source, want := range map[string][]string{
+		"::Order":                      {"::Order"},
+		"::shop.Order":                 {"::shop.Order"},
+		"::Box::<Number>":              {"::Box::<Number>"},
+		"::shop.Box::<[Number], Date>": {"::shop.Box::<[Number], Date>"},
+		"(::Order).name":               {"(::Order.name)"},
+		"x\n::Order":                   {"x", "::Order"},
+		"f(1)\n::Order\n::pay":         {"f(1)", "::Order", "::pay"},
+		"f::<Number>(1)":               {"f::<Number>(1)"},
+	} {
+		p := New(lexer.New(source))
+		program := p.Parse()
+		if p.HasErrors() {
+			t.Errorf("%q: %v", source, p.Errors())
+			continue
+		}
+		var got []string
+		for _, statement := range program.Statements {
+			got = append(got, statement.(*ast.ExpressionStatement).Expression.String())
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%q is %q, want %q", source, got, want)
+		}
+	}
+}
+
 func TestDefaultValues(t *testing.T) {
 	p := New(lexer.New(`let f = fn<T>(a: T, b: Number = 1 + 2, c: [T] = [a]) -> T { return a }`))
 	program := p.Parse()

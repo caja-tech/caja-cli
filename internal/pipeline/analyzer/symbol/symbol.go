@@ -160,6 +160,12 @@ func GetStandardModule(moduleName string) (map[string]Symbol, map[string]Symbol,
 
 	case "http":
 		return getHTTPStandardModule(moduleName)
+	case ReflectionModule:
+		return map[string]Symbol{}, map[string]Symbol{
+			"Shape":         shapeSymbol,
+			"FunctionShape": functionShapeSymbol,
+			"Field":         fieldSymbol,
+		}, true
 	case "doc":
 		return map[string]Symbol{
 			// write is the whole of the doc module for now: writes content

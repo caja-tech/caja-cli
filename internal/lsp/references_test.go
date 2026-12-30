@@ -234,3 +234,42 @@ func TestRenameOnNonNameIsDeclined(t *testing.T) {
 		t.Errorf("renaming a number literal produced edits: %v", edit.Changes)
 	}
 }
+
+// TestShapesReferToTheirNames checks that ::name counts as a use of the type or
+// function, for finding, renaming and going to it.
+func TestShapesReferToTheirNames(t *testing.T) {
+	src := `type Money struct { cents Number }
+let pay = fn(m: Money) -> Boolean { return true }
+enum Size { Small = "s" }
+let shapes = fn() -> String {
+	return (::Money).name + (::pay).name + (::Size).name
+}
+`
+	for name, test := range map[string]struct{ declaredLine, declaredColumn, useColumn, uses int }{
+		"type":     {0, 5, 11, 3},
+		"function": {1, 4, 28, 2},
+		"enum":     {2, 5, 43, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, s, uri := openInline(t, "main.caja", src)
+			found, err := s.Definition(uri, 4, test.useColumn)
+			if err != nil || len(found) != 1 {
+				t.Fatalf("Definition: %v, %v", found, err)
+			}
+			if start := found[0].Range.Start; start.Line != test.declaredLine || start.Character != test.declaredColumn {
+				t.Errorf("the definition is at %d:%d, want %d:%d", start.Line, start.Character, test.declaredLine, test.declaredColumn)
+			}
+			locations, err := s.References(uri, 4, test.useColumn, true)
+			if err != nil || len(locations) < test.uses {
+				t.Errorf("got %d uses, want %d: %v", len(locations), test.uses, err)
+			}
+			edit, err := s.Rename(uri, 4, test.useColumn, "Renamed")
+			if err != nil {
+				t.Fatalf("Rename: %v", err)
+			}
+			if got := len(edit.Changes[uri]); got != len(locations) {
+				t.Errorf("rename changes %d places, want %d", got, len(locations))
+			}
+		})
+	}
+}

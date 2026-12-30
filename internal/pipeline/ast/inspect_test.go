@@ -41,6 +41,7 @@ var allNodes = []Node{
 	&ExpressionStatement{},
 	&Identifier{},
 	&GenericIdentifier{},
+	&ShapeExpression{},
 	&PrefixExpression{},
 	&InfixExpression{},
 	&IsExpression{},

@@ -52,6 +52,8 @@ type Analyzer struct {
 	memoBindingAllowed bool
 	topLevelAwaitAsync map[ast.Node]bool
 	resolvedCallArgs   map[*ast.CallExpression][]callArgSource
+	// shapes has what each :: stands for.
+	shapes map[*ast.ShapeExpression]Shaped
 	// nodeFunctions has the literal of the function that a name stands for, as
 	// in its ScopeEntry.
 	nodeFunctions map[ast.Node]*ast.FunctionLiteral
@@ -122,6 +124,7 @@ func New(globalEnv *environment.Environment) *Analyzer {
 		topLevelAwaitAsync:     make(map[ast.Node]bool),
 		resolvedCallArgs:       make(map[*ast.CallExpression][]callArgSource),
 		nodeFunctions:          make(map[ast.Node]*ast.FunctionLiteral),
+		shapes:                 make(map[*ast.ShapeExpression]Shaped),
 		typeDeclarations:       make(map[string]typeDeclSite),
 		wildcardTypes:          make(map[string][]string),
 		importedTypes:          make(map[string]bool),
@@ -472,6 +475,8 @@ func (a *Analyzer) analyzeNode(node ast.Node) symbol.Symbol {
 		return a.analyzeIsExpression(n)
 	case *ast.FunctionLiteral:
 		return a.analyzeFunctionLiteral(n)
+	case *ast.ShapeExpression:
+		return a.analyzeShapeExpression(n)
 	case *ast.SafePipeExpression:
 		return a.analyzeSafePipeExpression(n)
 	case *ast.StreamPipeExpression:

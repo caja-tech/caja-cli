@@ -18,6 +18,7 @@ Converts the `lexer`'s token stream into an `ast.Program` — the tree the rest 
 - Pipe operators (`PIPE`, `SAFE_PIPE`, `STREAM_PIPE`, `SAFE_STREAM_PIPE`) aren't a distinct AST node family — they're desugared at parse time into rewritten `CallExpression`s (e.g. a safe-pipe threads the left-hand value in as an argument to the right-hand call). If you're looking for pipe semantics, look at how these tokens are handled in the infix table, not in `ast.go`.
 - `name {` is a call with a trailing block if the name starts with a lowercase letter, and a struct literal otherwise (`parseBraceInfixExpression`). `name: ` right after the `{` still means a struct, so that a type written in lowercase gets a clear error.
 - The default value of a parameter is parsed into `Parameter.Default`. `PrepareDefaults` and `NameDefaults` in `ast` then make the function that computes it.
+- `::` before a name is a shape (`parseShapeExpression`), and `::<` after an expression gives type arguments. `isBeforeShape` looks one token further, so that a line can start with `::name`.
 - Panic-mode error recovery: `synchronize()` skips forward to the next `IDENT`/`NUMBER` token after a parse error, so one bad statement doesn't cascade into hundreds of spurious errors.
 
 ## Gotchas / invariants

@@ -27,6 +27,8 @@ All notable changes to the Caja Language and CLI will be documented in this file
 - **Checks for nil count**: after `if (coupon == nil) { return 0 }`, `coupon.percent` works, and so it does inside `if (coupon != nil) { ... }` and in `coupon != nil and coupon.percent > 0`. This is for variables and parameters. Copy a field into a variable first.
 - **`Number?`, `String?`, `Boolean?` and `Date?`** can be written, also as in `[Date?]` and `Box::<Number?>`.
 - **A constrained value works as its base type**: with `define Positive constraints Number ...`, a `Positive` can be added, compared and passed as a `Number`. The result is a `Number`, which has to pass the constraint again to become a `Positive?`.
+- **Shapes**: `::Order` gives what the compiler knows about a type, as a value: its name, its fields and a JSON Schema. `::total` does the same for a function, with its parameters and the name of its result. Their types are `Shape<T>`, `FunctionShape<R>` and `Field`, in the new built-in module `reflection`.
+- **Generic types of a module** can be written with their type arguments, as in `reflection.Shape<Order>`.
 - **Default values for parameters**: `const greet = fn(name: String, greeting: String = "Hello") -> String { ... }` can be called as `greet("Ana")`. A default can use constants, functions and the parameters before it, and is worked out at each call that needs it. Named arguments may skip parameters that have one, and a block always goes to the last parameter. They belong to a function declared with `let` or `const`: used as a value, it needs all of its arguments.
 - **Blocks without parentheses**: `rules { ... }` means `rules() { ... }`, for any function whose name starts with a lowercase letter.
 - **`http.tryParseJSON`** gives `nil` for text that isn't a JSON object, so that a server can answer with status 400. `http.parseJSON` still stops with an error.
@@ -64,6 +66,8 @@ All notable changes to the Caja Language and CLI will be documented in this file
   - WebAssembly output and the `browser` module are gone. Use `@caja/ui` with `@caja/js` for behavior in the page.
 
 ### Fixed
+- Importing a module and one of its functions separately made a method call such as `3.add(1)` ambiguous.
+- Two structs with the same name in different modules counted as the same type, and the program failed to start. Mixing them up is now a type error.
 - `import { domain } from "./domain"` failed because the module and its member have the same name, and `import * from "./domain"` left that member out. The name now means the member.
 - `http.ok`, `http.notFound` and the other functions that make a response can be used as values.
 - An `active` variable was rejected almost everywhere a plain value is expected: as an argument, in a pipe, in an assignment, as a struct field, and in `return`. A copy of one (`let y = x`) also counted as active.

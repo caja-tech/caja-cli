@@ -65,6 +65,8 @@ func New(t *lexer.Lexer) *Parser {
 	p.prefixParseFuncs[lexer.LBRACKET] = p.parseArrayLiteral
 	p.prefixParseFuncs[lexer.LBRACE] = p.parseMapLiteral
 
+	p.prefixParseFuncs[lexer.DOUBLE_COLON] = p.parseShapeExpression
+
 	p.prefixParseFuncs[lexer.BANG] = p.parsePrefixExpression
 	p.prefixParseFuncs[lexer.MINUS] = p.parsePrefixExpression
 	p.prefixParseFuncs[lexer.MOVE] = p.parsePrefixExpression
@@ -1452,6 +1454,21 @@ func (p *Parser) parseTypeExpr() *ast.TypeExpr {
 		ref := &ast.TypeRef{Token: leadToken, Name: typeName}
 		te.Refs = append(te.Refs, ref)
 
+		if p.peekToken.Type == lexer.DOT {
+			p.nextToken() // move to .
+			if p.expectPeek(lexer.IDENT) {
+				typeName += "." + p.currToken.Literal
+				// A qualified type is one reference, not two: the qualifier names the
+				// module and Token names the type, so go-to-definition works on either.
+				qualifier := leadToken
+				ref.Qualifier = &qualifier
+				ref.Token = p.currToken
+				ref.Name = typeName
+			} else {
+				return nil
+			}
+		}
+
 		if p.peekToken.Type == lexer.LT {
 			p.nextToken() // move to <
 			var typeArgs []string
@@ -1486,21 +1503,6 @@ func (p *Parser) parseTypeExpr() *ast.TypeExpr {
 			}
 			valueType := absorb(p.parseTypeExpr())
 			return finish("map[" + keyType + "]" + valueType)
-		}
-
-		if p.peekToken.Type == lexer.DOT {
-			p.nextToken() // move to .
-			if p.expectPeek(lexer.IDENT) {
-				typeName += "." + p.currToken.Literal
-				// A qualified type is one reference, not two: the qualifier names the
-				// module and Token names the type, so go-to-definition works on either.
-				qualifier := leadToken
-				ref.Qualifier = &qualifier
-				ref.Token = p.currToken
-				ref.Name = typeName
-			} else {
-				return nil
-			}
 		}
 
 		if p.eatNullable() {
@@ -1686,7 +1688,7 @@ func (p *Parser) parseExpression(precedence int) ast.Expression {
 	leftExpression := prefix()
 	for p.peekToken.Type != lexer.EOF && precedence < lexer.VerifyPrecedenceLevel(p.peekToken.Type) {
 		infix := p.infixParseFuncs[p.peekToken.Type]
-		if infix == nil {
+		if infix == nil || p.isBeforeShape() {
 			return leftExpression
 		}
 
@@ -2177,6 +2179,42 @@ func (p *Parser) parseFunctionCallExpression(function ast.Expression) ast.Expres
 	exp.Arguments, exp.NamedArguments = p.parseCallArgumentList(lexer.RPAREN)
 	exp.RParenToken = p.currToken
 	return exp
+}
+
+// isBeforeShape tells whether the next token starts a shape, such as ::Name on
+// the next line of a block. Before a '<', it gives type arguments instead.
+func (p *Parser) isBeforeShape() bool {
+	return p.peekToken.Type == lexer.DOUBLE_COLON && p.tknzr.Clone().NextToken().Type != lexer.LT
+}
+
+// parseShapeExpression parses ::Name, ::module.Name and ::Name::<Type>.
+func (p *Parser) parseShapeExpression() ast.Expression {
+	shape := &ast.ShapeExpression{Token: p.currToken}
+	switch p.peekToken.Type {
+	case lexer.IDENT:
+	case lexer.FN:
+		p.reportError(p.peekToken, "syntax error: a function without a name has no shape. Suggestion: declare it with 'const', and use that name after '::'")
+		return nil
+	default:
+		p.reportError(p.peekToken, "syntax error: expected the name of a type or function after '::'")
+		return nil
+	}
+	p.nextToken()
+	shape.Name = &ast.Identifier{Token: p.currToken, Value: p.currToken.Literal}
+	if p.peekToken.Type == lexer.DOT {
+		p.nextToken()
+		if !p.expectPeek(lexer.IDENT) {
+			return nil
+		}
+		shape.Module = shape.Name
+		shape.Name = &ast.Identifier{Token: p.currToken, Value: p.currToken.Literal}
+	}
+	if p.peekToken.Type == lexer.DOUBLE_COLON && !p.isBeforeShape() {
+		p.nextToken()
+		p.nextToken()
+		shape.TypeArguments = p.parseTypeArguments()
+	}
+	return shape
 }
 
 // parseTurbofishExpression parses a turbofish operator `::` followed by `<Type>`.

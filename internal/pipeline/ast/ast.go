@@ -251,6 +251,29 @@ func Defaults(value Expression) []*ConstStatement {
 // DefaultName is the name of the function that computes a default value.
 func DefaultName(function, parameter string) string { return function + "." + parameter }
 
+// ShapeExpression is ::Name or ::module.Name, the shape of a type or function.
+type ShapeExpression struct {
+	Token  lexer.Token // The '::' token
+	Module *Identifier // nil without one
+	Name   *Identifier
+	// TypeArguments are those in ::Box::<Number>.
+	TypeArguments []string
+}
+
+func (s *ShapeExpression) expressionNode()      {}
+func (s *ShapeExpression) TokenLiteral() string { return s.Token.Literal }
+func (s *ShapeExpression) String() string {
+	text := "::"
+	if s.Module != nil {
+		text += s.Module.Value + "."
+	}
+	text += s.Name.Value
+	if len(s.TypeArguments) > 0 {
+		text += "::<" + strings.Join(s.TypeArguments, ", ") + ">"
+	}
+	return text
+}
+
 // DefaultArgument stands for an argument that a call leaves out. The analyzer
 // makes it, so it is never a part of the tree.
 type DefaultArgument struct {

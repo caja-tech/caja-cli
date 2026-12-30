@@ -2,7 +2,7 @@
 
 This plan builds what [DESIGN.md](DESIGN.md) describes: Caja programs that answer questions about their own rules, from the command line, over MCP and over HTTP.
 
-**Status:** phases 1 and 2 are implemented.
+**Status:** phases 1 to 3 are implemented.
 
 ## Rules
 
@@ -74,6 +74,12 @@ The runtime hands no arguments to programs today, so the commands can't clash wi
 - **`schema`:** both shapes get a JSON Schema, as text. It describes nested structs, arrays, maps, enums and unions, which a list of fields can't. MCP needs exactly this for a tool's parameters.
 - **`result`:** a function's shape gets the name of its result type, so a generator knows which concept it makes.
 - Go to definition, find references and rename in the editor include `::name`.
+
+What came up while building it:
+
+- **Generic types and functions** need their type arguments: `::Box::<Number>`.
+- **A part of a shape** is read with parentheses, `(::balances).name`, because `::shop.Product` names something in a module.
+- **A type that JSON can't have**, such as a function in a struct, gets the schema `{"not":{}}`, which nothing fits. So every shape has a schema.
 
 **Done when** the shape of every kind of type has a hand-written schema in a conformance program, and each error has a test.
 

@@ -121,12 +121,15 @@ type Field struct {
 type Shape<T> struct {
 	name String
 	fields [Field]
+	schema String               # a JSON Schema
 	read fn(String) -> T?       # from JSON
 }
 
 type FunctionShape<R> struct {
 	name String
 	parameters [Field]
+	result String               # the name of the type it returns
+	schema String               # a JSON Schema of the arguments
 	call fn(String) -> R?       # with the arguments as a JSON object
 }
 ```

@@ -1,0 +1,8 @@
+import "log"
+import "./lib/catalog"
+import { Product, Color, total } from "./lib/catalog"
+log.info("type", [(::Product).name, (::catalog.Product).name])
+log.info("same", (::Product).schema == (::catalog.Product).schema)
+log.info("enum", (::catalog.Color).schema)
+log.info("enum by name", (::Color).name)
+log.info("function", [(::total).name, (::catalog.total).name, (::catalog.total).result])

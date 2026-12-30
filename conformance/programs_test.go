@@ -112,10 +112,44 @@ func TestRefusedPrograms(t *testing.T) {
 		"more arguments than parameters":    {"let f = fn(a: Number, b: Number = 1) -> Number { return a }\nlet x = f(1, 2, 3)", "arity error: expected 1 to 2 arguments, got 3"},
 		"a default of a copy":               {"let f = fn(a: Number = 1) -> Number { return a }\nlet g = f\nlet x = g()", "[Line 9, Column 10] arity error: expected 1 arguments, got 0"},
 		"a default in a parameter":          {"let f = fn(a: Number = 1) -> Number { return a }\nlet g = fn(h: fn(Number) -> Number) -> Number { return h() }\nlet x = g(f)", "[Line 8, Column 57] arity error: expected 1 arguments, got 0"},
+		"the shape of a parameter":          {"let f = fn(n: Number) -> Number {\n\tlet s = ::n\n\treturn n\n}", "[Line 8, Column 12] semantic error: 'n' is a parameter, and only a declared type or function has a shape"},
+		"the shape of a type parameter":     {"let f = fn<T>(n: T) -> T {\n\tlet s = ::T\n\treturn n\n}", "[Line 8, Column 12] semantic error: 'T' is a type parameter, so its shape isn't known here. Suggestion: take the shape as a parameter, of type reflection.Shape<T>"},
+		"the shape of a variable":           {"let s = ::yes", "[Line 7, Column 11] semantic error: 'yes' is a variable, and only a declared type or function has a shape"},
+		"the shape of a copy":               {"let f = fn(a: Number) -> Number { return a }\nlet g = f\nlet s = ::g", "[Line 9, Column 11] semantic error: 'g' is a variable that holds a function, which has no shape. Suggestion: use the name that the function was declared with"},
+		"the shape of a lambda":             {"let s = ::fn(a: Number) -> Number { return a }", "[Line 7, Column 11] syntax error: a function without a name has no shape. Suggestion: declare it with 'const', and use that name after '::'"},
+		"the shape of a value":              {"let s = ::5", "[Line 7, Column 11] syntax error: expected the name of a type or function after '::'"},
+		"the shape of nothing known":        {"let s = ::Missing", "[Line 7, Column 11] semantic error: 'Missing' isn't a declared type or function"},
+		"the shape of nothing":              {"let s = ::Nothing", "[Line 7, Column 11] semantic error: 'Nothing' has no shape, because it has no values"},
+		"a part of a shape":                 {"let f = fn(a: Number) -> Number { return a }\nlet s = ::f.name", "[Line 8, Column 13] semantic error: 'f' isn't a module. Suggestion: read a part of a shape with parentheses, as in (::f).name"},
+		"the shape of a generic function":   {"let f = fn<T>(n: T) -> T { return n }\nlet s = ::f", "[Line 8, Column 11] type error: 'f' needs 1 type argument(s), got 0. Suggestion: write them as in ::f::<Number>"},
+		"types that a shape doesn't take":   {"let s = ::A::<Number>", "[Line 7, Column 11] type error: 'A' takes no type arguments, got 1"},
 		"a variable of the module":          {"let f = fn() -> Boolean { return yes }", "semantic error: pure functions cannot capture global/module variable 'yes'. Suggestion: declare it with 'const', or pass it as a parameter"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := refusal(t, map[string]string{"main.caja": types + test.source}); !strings.Contains(got, test.want) {
+				t.Errorf("got\n%s\nwant\n%s", got, test.want)
+			}
+		})
+	}
+}
+
+// TestRefusedShapes checks what needs imports, which come first in a file.
+func TestRefusedShapes(t *testing.T) {
+	const start = "import \"reflection\"\nimport \"math\"\nimport \"./shop\"\ntype A struct { n Number }\ntype B struct { n Number }\nconst f = fn(a: A) -> Number { return a.n }\n"
+	for name, test := range map[string]struct{ source, want string }{
+		"a built-in function":       {"let s = ::math.abs", "[Line 7, Column 16] semantic error: 'math.abs' is built in, and only functions written in Caja have a shape"},
+		"a module":                  {"let s = ::shop", "semantic error: 'shop' is a module, which has no shape. Suggestion: name something in it, as in ::shop.name"},
+		"a private function":        {"let s = ::shop.secret", "semantic error: 'shop.secret' is private in its module"},
+		"something missing":         {"let s = ::shop.missing", "semantic error: 'shop.missing' isn't a declared type or function"},
+		"a function's other result": {"let g = fn(s: reflection.FunctionShape<Boolean>) -> Number { return 1 }\nlet x = g(::f)", "type error: argument 1 expected reflection.FunctionShape<Boolean>, got reflection.FunctionShape<Number>"},
+		"the shape of another type": {"let g = fn(s: reflection.Shape<A>) -> Number { return 1 }\nlet x = g(::B)", "type error: argument 1 expected reflection.Shape<A>, got reflection.Shape<B>"},
+		"a value of another type":   {"let g = fn<T>(s: reflection.Shape<T>, value: T) -> T { return value }\nlet x = g(::A, B { n: 1 })", "type inference error: conflicting types for T: A and B"},
+		"the same name in a module": {"let x = shop.show(A { n: 1 })", "type error: argument 1 expected A, got A"},
+		"a program's own Shape":     {"type Shape<T> struct { name String }\nlet g = fn(s: Shape<A>) -> Number { return 1 }\nlet x = g(::A)", "type error: argument 1 expected Shape<A>, got reflection.Shape<A>"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			files := map[string]string{"main.caja": start + test.source, "shop.caja": "type A struct { n Number }\nconst show = fn(a: A) -> Number { return a.n }\nprivate const secret = fn() -> Number { return 1 }\n"}
+			if got := refusal(t, files); !strings.Contains(got, test.want) {
 				t.Errorf("got\n%s\nwant\n%s", got, test.want)
 			}
 		})

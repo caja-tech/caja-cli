@@ -378,6 +378,36 @@ In every other case, and for `nil`, the result is the fallback. The same goes fo
 
 The last row compiles to `is` and `check`, and the others to `cast.to`.
 
+### Reflection
+
+`::Name` gives the shape of a type, and `::name` that of a function. Both are ordinary structs, which the compiler declares when a program uses them:
+
+```
+.type struct reflection.Field { name: String, kind: String }
+.type struct reflection.Shape { name: String, fields: [reflection.Field], schema: String }
+.type struct reflection.FunctionShape { name: String, parameters: [reflection.Field], result: String, schema: String }
+```
+
+The compiler knows everything in them, so a shape compiles to `const`, `array` and `struct` instructions. `schema` is a JSON Schema (2020-12) of the JSON that `http.toJSON` writes for a value of the type, or of an object with the arguments of the function. A parameter with a default value isn't required.
+
+| Type | Schema |
+|---|---|
+| Number, String, Boolean | `{"type":"number"}`, and likewise |
+| Date | `{"type":"string","format":"date"}` |
+| Instant | `{"type":"string","format":"date-time"}` |
+| Duration | `{"type":"integer","description":"nanoseconds"}` |
+| `T?` | `{"anyOf":[...,{"type":"null"}]}` |
+| Array | `{"type":"array","items":...}` |
+| Map | `{"type":"object","additionalProperties":...}`, with `propertyNames` for the values of an enum |
+| Struct | An object with its name as `title`, all fields in `required`, and no others allowed |
+| Enum | A string with its values |
+| Union | `anyOf` with its variants |
+| Constrained type | Its base type, with its own name as `title`. What the constraint checks is left out |
+| `Any` | `{}` |
+| Function, router, client | `{"not":{}}`, which no JSON fits |
+
+Structs are written in place, except for one that can hold another of its own type. That is in `$defs`, and every use refers to it.
+
 ### Dates and times
 
 - `date.new` accepts any whole month and day, and counts on from there: month 13 is January of the next year, and day 0 is the last day of the previous month.

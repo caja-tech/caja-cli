@@ -157,7 +157,7 @@ func (a *Analyzer) findTypeSymbolInTypesRaw(typeName string) (symbol.Symbol, boo
 				typeArgs = append(typeArgs, strings.TrimSpace(current))
 			}
 
-			if aliasSym, exists := a.lookupType(baseName); exists {
+			if aliasSym, exists := a.findTypeSymbolInTypesRaw(baseName); exists {
 				var typeParams []string
 				if fnSym, ok := aliasSym.(*symbol.FunctionSymbol); ok {
 					typeParams = fnSym.TypeParameters

@@ -49,18 +49,18 @@ func Generate(program *ast.Program, a *analyzer.Analyzer) (module *Module, err e
 		module: &Module{Entry: entryName},
 		units:  map[string]*unit{},
 		// The runtime knows the structs of this module by their names.
-		moduleNames: map[string]int{"http": 1},
-		needs:       map[string]bool{},
-		names:       map[string]int{},
-		globals:     map[string]*global{},
-		structs:     map[Named]map[string]Type{},
-		unions:      map[Named][]Named{},
-		predicates:  map[string]*Function{},
-		replaced:    map[ast.Expression]string{},
-		elements:    map[ast.Expression]symbol.Symbol{},
-		wrappers:    map[string]*Function{},
-		helpers:     map[string]*Function{},
-		httpStructs: map[string]Named{},
+		moduleNames:    map[string]int{"http": 1, symbol.ReflectionModule: 1},
+		needs:          map[string]bool{},
+		names:          map[string]int{},
+		globals:        map[string]*global{},
+		structs:        map[Named]map[string]Type{},
+		unions:         map[Named][]Named{},
+		predicates:     map[string]*Function{},
+		replaced:       map[ast.Expression]string{},
+		elements:       map[ast.Expression]symbol.Symbol{},
+		wrappers:       map[string]*Function{},
+		helpers:        map[string]*Function{},
+		builtinStructs: map[Named]bool{},
 	}
 	// Generation is deeply recursive and stops at the first problem, so fail
 	// unwinds with a panic. Anything else keeps panicking.
@@ -121,8 +121,9 @@ type generator struct {
 	// wrappers holds the functions that call a built-in, for its use as a
 	// value.
 	wrappers map[string]*Function
-	// httpStructs holds the structs of the http module that the program uses.
-	httpStructs map[string]Named
+	// builtinStructs holds the structs of built-in modules that the program
+	// uses.
+	builtinStructs map[Named]bool
 	// helpers are the functions that httpHelper has made, by name.
 	helpers map[string]*Function
 	current *body
@@ -578,9 +579,12 @@ func (g *generator) named(name, path string, s symbol.Symbol) Type {
 			return typ
 		}
 	}
+	if path == symbol.ReflectionModule {
+		return g.builtinStruct(Named(path + "." + name))
+	}
 	if path == "" {
-		if _, isHTTP := httpFields[name]; isHTTP {
-			return g.httpStruct(name)
+		if typ := Named("http." + name); builtinFields[typ] != nil {
+			return g.builtinStruct(typ)
 		}
 		if name == string(Router) || name == string(Client) {
 			return Basic(name)
@@ -1642,6 +1646,8 @@ func (g *generator) produce(expression ast.Expression, destination string) strin
 		return g.safePipe(n, target)
 	case *ast.DateLiteral:
 		return constant(Date, "date"+Text(n.Value))
+	case *ast.ShapeExpression:
+		return g.shape(n, target)
 	case *ast.FunctionLiteral:
 		function, captured := g.function("", n, false)
 		return g.closure(function, captured, target)

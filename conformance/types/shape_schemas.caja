@@ -1,0 +1,54 @@
+import "log"
+import "time"
+import "js"
+import "http"
+# One type of each kind, with the JSON that http.toJSON writes for it.
+type Basics struct {
+	number Number
+	text String
+	yes Boolean
+	day Date
+	moment time.Instant
+	wait time.Duration
+	script js.Script
+}
+log.info("basics", (::Basics).schema)
+type Lists struct {
+	many [[Number]]
+	prices map[String]Number
+	maybe String?
+}
+log.info("lists", (::Lists).schema)
+enum Size { Small = "s", Large = "l" }
+log.info("enum", (::Size).schema)
+type Stock struct { left map[Size]Number }
+log.info("enum as a key", (::Stock).schema)
+define Positive constraints Number with: fn(n: Number) -> Boolean { return n > 0 }
+define Rare constraints Size with: fn(s: Size) -> Boolean { return s == Size.Small }
+log.info("constraint", [(::Positive).schema, (::Rare).schema])
+type Cat struct { lives Number }
+type Dog struct { name String }
+union Pet = Dog | Cat
+log.info("union", (::Pet).schema)
+define Old constraints Cat with: fn(c: Cat) -> Boolean { return c.lives == 1 }
+log.info("constrained struct", (::Old).schema)
+type Amount Number
+log.info("alias", [(::Amount).name, (::Amount).schema])
+type Box<T> struct { item T }
+log.info("generic", (::Box::<Cat>).name)
+log.info("generic", (::Box::<Cat>).schema)
+type Tree struct { children [Tree] }
+log.info("recursive", (::Tree).schema)
+type Forest struct { first Tree }
+log.info("holds a recursive one", (::Forest).schema)
+define Bush constraints Tree with: fn(t: Tree) -> Boolean { return true }
+log.info("constrained recursive", (::Bush).schema)
+type Empty struct { }
+log.info("empty", (::Empty).schema)
+type Button struct { press fn(Number) -> Number }
+log.info("no JSON", (::Button).schema)
+log.info("built in", [(::Number).schema, (::http.Response).name])
+let pay = fn(amount: Positive, note: String? = nil) -> Boolean { return true }
+log.info("function", (::pay).schema)
+let now = fn() -> Number { return 1 }
+log.info("no parameters", (::now).schema)
