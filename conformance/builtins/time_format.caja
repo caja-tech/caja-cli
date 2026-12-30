@@ -1,0 +1,8 @@
+import "log"
+import "time"
+let t = time.unix(951827645, 7000000)
+log.info("instant", t)
+log.info("date", time.format(t, "DD/MM/YYYY"))
+log.info("time", time.format(t, "HH:mm:ss.SSS"))
+log.info("words", time.format(t, "[às] HH[h, dia] DD"))
+log.info("together", time.format(t, "YYYYMMDDHHmmss"))

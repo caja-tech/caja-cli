@@ -1,0 +1,7 @@
+[INFO] printed Point { x: 1, y: 2 }
+[INFO] struct [99, 1]
+[INFO] array [[99, 2, 3], [1, 2, 3]]
+[INFO] map [{x: 99}, {x: 1}]
+[INFO] array of arrays [[[99, 2], [3, 4]], [[1, 2], [3, 4]]]
+[INFO] struct in a struct [99, 1, 1]
+[INFO] array in two structs [[99, 2], [1, 2], [1, 2]]

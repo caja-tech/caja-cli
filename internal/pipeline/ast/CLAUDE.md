@@ -2,12 +2,12 @@
 
 ## Purpose
 
-Defines the AST node types — the shared vocabulary every other pipeline stage speaks. `parser` produces these nodes, `analyzer` walks and annotates them, `compiler` transpiles them to Go. Also carries a handful of static control-flow-analysis helpers (`guarantee.go`) that operate purely on tree shape, independent of semantic analysis.
+Defines the AST node types — the shared vocabulary every other pipeline stage speaks. `parser` produces these nodes, `analyzer` walks and annotates them, `il` generates IL from them. Also carries a handful of static control-flow-analysis helpers (`guarantee.go`) that operate purely on tree shape, independent of semantic analysis.
 
 ## Integration
 
 - **Imports:** `internal/pipeline/lexer` only (for `Token`, so every node can carry its source position/lexeme).
-- **Depended on by:** `parser`, `analyzer`, `compiler`, `internal/pipeline/modules`, `internal/script`, `internal/lsp`, `internal/encoder` — essentially every package above `lexer` in the pipeline. Changing a node's shape here has the widest blast radius of any package in the repo.
+- **Depended on by:** `parser`, `analyzer`, `il`, `internal/pipeline/modules`, `internal/script`, `internal/lsp`, `internal/encoder` — essentially every package above `lexer` in the pipeline. Changing a node's shape here has the widest blast radius of any package in the repo.
 
 ## How it works
 

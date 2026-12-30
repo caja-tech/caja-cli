@@ -1,0 +1,15 @@
+import "log"
+enum Size {
+	Small = "small",
+	Large = "large",
+}
+type Money Number
+let price = fn(size: Size) -> Money {
+	if (size == Size.Small) {
+		return 5
+	}
+	return 8.5
+}
+log.info("value", Size.Small)
+log.info("small", price(Size.Small))
+log.info("large", price(Size.Large))

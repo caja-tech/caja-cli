@@ -1,0 +1,19 @@
+import "log"
+type Point struct {
+	x Number
+	y Number
+}
+type Body struct {
+	place Point
+	speed Point
+}
+let step = fn(body: Body) -> Body {
+	let place = Point { x: body.place.x + body.speed.x, y: body.place.y + body.speed.y }
+	return Body { place: place, speed: body.speed }
+}
+let run = fn(n: Number, body: Body) -> Number {
+	if (n == 0) { return body.place.x + body.place.y }
+	return run(n - 1, step(body))
+}
+let start = Body { place: Point { x: 0, y: 0 }, speed: Point { x: 1, y: 2 } }
+log.info("structs", run(150000, start))

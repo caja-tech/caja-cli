@@ -1,0 +1,5 @@
+import "log"
+let one = 1
+let zero = 0
+log.info("before", one)
+log.info("result", one / zero)

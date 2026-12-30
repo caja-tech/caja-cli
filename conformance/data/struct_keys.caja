@@ -1,0 +1,12 @@
+import "log"
+type User struct {
+	id Number
+	key fn() -> String
+}
+let ana = User { id: 1, key: fn() -> String { return "a" } }
+let bob = User { id: 2, key: fn() -> String { return "b" } }
+let twin = User { id: 3, key: fn() -> String { return "b" } }
+let scores = {ana: 10, bob: 20}
+scores[bob] = 21
+log.info("ana", scores[ana])
+log.info("same key as bob", scores[twin])

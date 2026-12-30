@@ -2,7 +2,7 @@
 
 const os = require('os');
 const path = require('path');
-const { spawnSync } = require('child_process');
+const { spawn } = require('child_process');
 
 const platform = os.platform();
 const arch = os.arch();
@@ -26,12 +26,18 @@ try {
   process.exit(1);
 }
 
-// Spawn the binary, passing all arguments from the original command line
-const { status, error } = spawnSync(binPath, process.argv.slice(2), { stdio: 'inherit' });
+// Spawn the binary, passing all arguments from the original command line. It
+// decides what a signal does, so that a server can finish its requests: this
+// process only ends after it. Ctrl+C reaches both from the terminal.
+const child = spawn(binPath, process.argv.slice(2), { stdio: 'inherit' });
+process.on('SIGINT', () => {});
+process.on('SIGTERM', () => child.kill('SIGTERM'));
 
-if (error) {
+child.on('error', (error) => {
   console.error(`Failed to execute binary: ${error.message}`);
   process.exit(1);
-}
-
-process.exit(status);
+});
+child.on('exit', (status, signal) => {
+  // What a shell reports for a program that a signal ended.
+  process.exit(signal ? 128 + os.constants.signals[signal] : status);
+});

@@ -15,11 +15,46 @@ All notable changes to the Caja Language and CLI will be documented in this file
 - **`js` builtin module**: `js.raw(code)` parses a string literal as JavaScript at compile time and returns a `Script`. A `Script` can be used wherever a `String` is expected, but not the other way round.
 - **Enum types**: closed `enum` declarations, such as `enum Size { Small = "s" }`. A member can be used where a `String` is expected, but a plain `String` is not accepted as the enum.
 - **Zero-parameter trailing lambdas**: `call(args) => { ... }` passes a function with no parameters as the last argument.
+- **Caja runtime**: programs no longer go through Go. `caja` compiles a script to readable IL, and a runtime of its own, written in Rust, runs that. It comes with the npm package, so nothing has to be installed or downloaded, and scripts start at once.
+  - `caja build` makes a single executable that needs neither Caja nor Go. With `--os` and `--arch`, it downloads the runtime for that system once.
+  - `caja build --emit-il` also writes the IL (`.cajail`), and `caja start` runs such a file.
+  - Whoever builds `caja` from source has to build `runtime/` with Cargo too, and put `caja-rt` next to `caja` or name it in `CAJA_RT`.
+- **Trace mode**: `caja run --trace` shows every call, decision, new value and built-in of a run, with its line and the expression behind it. `--trace=json` is for programs, and `--trace-file`, `--trace-only` and `--trace-limit` say where it goes and how much of it there is. It also works with `caja start` and `caja listen`. A trace contains the values a program handles, including private ones.
+- **Explanations**: `caja run --explain` answers "why is this the result?". For each logged value, and for a failure, it shows only the calls, decisions and values that led to it. It has the same options as `--trace`.
+- **Record and replay**: `caja run --record <file>` keeps the time, random numbers and network answers that a script got. `--replay <file>` runs it again with those, without touching anything outside, and shows what is different. It also works with `caja start` and `caja listen`.
+- **Servers use every core**: `http.listen` answers requests on several threads, as many as the machine has cores or as `CAJA_THREADS` says. Limiters still count exactly.
+- **Tasks use every core**: `async` and `|>>` compute on several threads when what they run is pure and takes long enough. The output is the same with any number of threads.
+- **Checks for nil count**: after `if (coupon == nil) { return 0 }`, `coupon.percent` works, and so it does inside `if (coupon != nil) { ... }` and in `coupon != nil and coupon.percent > 0`. This is for variables and parameters. Copy a field into a variable first.
+- **`Number?`, `String?`, `Boolean?` and `Date?`** can be written, also as in `[Date?]` and `Box::<Number?>`.
+- **A constrained value works as its base type**: with `define Positive constraints Number ...`, a `Positive` can be added, compared and passed as a `Number`. The result is a `Number`, which has to pass the constraint again to become a `Positive?`.
+- **`http.tryParseJSON`** gives `nil` for text that isn't a JSON object, so that a server can answer with status 400. `http.parseJSON` still stops with an error.
+- **`if` as a value**: `let shipping = if (total >= 100) { 0 } else { 7.9 }`. The value is the last expression of the branch that runs. Both branches must have the same type, unless the place asks for a union.
+- **`else if`**.
+- **Dates can be compared** with `<`, `<=`, `>` and `>=`.
+- **Trailing commas** in arrays and calls, as in structs, maps and enums.
+- **Arrays and maps of a union**: `let pets: [Pet] = [Cat { ... }, Dog { ... }]`.
+- **Short lambdas know their types**: in `query.map(lines, line => line.total)`, `line` has the type of the items, and the function can return a struct.
+- **`caja check`**: shows which lines of a script and its modules print, read the clock, use random numbers or files, or talk to the network, without running it. It also says whether the result is the same each time. `--json` is for programs.
+- **Clean stop**: on Ctrl+C or `SIGTERM`, `caja` started through npm now waits for the program to finish.
 - **Code folding for `#region`/`#endregion`** in the language server and the VS Code extension.
 - **`caja init` installs npm dependencies** for any project type whose template has a `package.json`, and now creates nested template folders.
 
 ### Changed
 - **Breaking: imports are no longer re-exported.** A module exports only what it declares. To forward a name, declare it (`let registerRoutes = router.registerRoutes`, or `type MyPoint Point` for a type). An imported `enum` cannot be forwarded this way, so import it from the module that declares it.
+- **Breaking: programs run on the Caja runtime.** `run`, `build`, `serve` and `listen` use it. Caja no longer turns programs into Go, or downloads a Go toolchain, and `--emit-go` is gone. Results can differ. The most important differences:
+  - A `Number` is an exact decimal with 34 digits, so `0.1 + 0.2` is `0.3`.
+  - Mistakes that gave a wrong value now stop the program with an error: a missing map key, division by zero, a number that isn't whole where one is needed. `cast.to(data["age"], 0)` still gives the fallback for a missing key.
+  - `time.format` and `time.parse` use patterns such as `YYYY-MM-DD`.
+  - `date.today()` and all instants are in UTC.
+- **Breaking: `?` belongs to the type right before it.** `fn(Number) -> Person?` is a function that may return `nil`, and `map[String]Person?` a map whose values may be `nil`. Before, both meant that the function or the map itself may be `nil`, which is now `(fn(Number) -> Person)?` and `(map[String]Person)?`.
+- **Breaking: an array, map or function that may be `nil` has to be checked** before `list[0]` or `call()`. `order?.tags[0]` still works, and its type now says that it may be `nil`.
+- **Breaking: a function can only stand for another if it takes every argument the other takes.** One that takes a `Person` was accepted where a `fn(Person?)` was needed, and failed when it got `nil`. The other way around, which is safe, was refused.
+- **Breaking: every `return` is checked.** Only the last one of a function was, so an early `return nil` or a value of another type passed the compiler and failed later. A variable whose type can't be `nil` can't start as `nil` either.
+- **Going through a list takes linear time.** `array.tail`, `array.pop` and `array.slice` no longer copy a long list, so `@caja/query` goes through 80,000 items in 0.2 seconds instead of 107.
+- Errors in a module name its file, and no longer cause others in the file that imports it. `key not found` says which key, and `index out of range` which index.
+- `caja run` now accepts programs that use `doc.write`.
+- `caja build` no longer leaves an executable next to a web app, only `dist/`.
+- **Breaking: only `log` prints.** `caja run` no longer prints the value a script returns or ends with. Use `log.info` to see it.
 - **Breaking: a function can't use a variable around it that changes.** This was already an error for variables of the top level. It now also is for those of an enclosing function that are assigned again, written into, moved or `active`, and for functions that are replaced later. Pass the value as a parameter, or copy it into a `const` first.
 - **Breaking for anyone building from `develop`** (none of these were in a tagged release):
   - The `page` module is now `doc` (`doc.write`).
@@ -27,6 +62,9 @@ All notable changes to the Caja Language and CLI will be documented in this file
   - WebAssembly output and the `browser` module are gone. Use `@caja/ui` with `@caja/js` for behavior in the page.
 
 ### Fixed
+- `http.ok`, `http.notFound` and the other functions that make a response can be used as values.
+- An `active` variable was rejected almost everywhere a plain value is expected: as an argument, in a pipe, in an assignment, as a struct field, and in `return`. A copy of one (`let y = x`) also counted as active.
+- An expression whose value isn't used, such as `a + 1` on its own line, failed in `go build`.
 - A date literal, or a `date.parse` call, anywhere other than a top-level variable failed to build with `undefined: parseDate`.
 - `and`, `or` and `xor` passed type checking but failed in `go build`.
 - A recursive function that was not tail-recursive, or that passed itself as a value, failed to compile.

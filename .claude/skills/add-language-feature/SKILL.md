@@ -1,6 +1,6 @@
 ---
 name: add-language-feature
-description: Guide for adding a new syntax feature, operator, keyword, or builtin type to the Caja language end-to-end across lexer, parser, ast, analyzer, and compiler. Use when the user wants to add new syntax, a new operator, a new type-system rule, or extend the Caja grammar in caja-cli.
+description: Guide for adding a new syntax feature, operator, keyword, or builtin type to the Caja language end-to-end across lexer, parser, ast, analyzer, IL generator and runtime. Use when the user wants to add new syntax, a new operator, a new type-system rule, or extend the Caja grammar in caja-cli.
 ---
 
 Use this skill whenever the user wants to add a new syntax feature to Caja — a new operator, keyword, statement form, built-in type, or type-system rule. It gives the touch-order and the per-stage checklist; consult each package's own CLAUDE.md (linked below) for the actual mechanics and gotchas of that stage.
@@ -11,9 +11,9 @@ Use this skill whenever the user wants to add a new syntax feature to Caja — a
 2. `internal/pipeline/parser`
 3. `internal/pipeline/ast`
 4. `internal/pipeline/analyzer` (+ `internal/pipeline/analyzer/symbol` if introducing a new type)
-5. `internal/pipeline/compiler`
-
-Skip `internal/pipeline/environment` and `internal/pipeline/evaluator` — deprecated; don't add new feature support there.
+5. `docs/runtime/IL.md` — first, if the feature needs a new instruction, type or built-in
+6. `internal/pipeline/il`
+7. `runtime` — only if the IL changed
 
 ## Step-by-step
 
@@ -38,14 +38,16 @@ Skip `internal/pipeline/environment` and `internal/pipeline/evaluator` — depre
 ### 4. Analyzer
 - Add scope/type-checking logic — `scope.go` for lexical/purity/move-semantics interactions, `analyzer.go` for the main AST walk.
 - New value type? Add a corresponding symbol type under `analyzer/symbol/` (one file per kind, following the existing pattern), implementing `symbol.Symbol`.
-- If the new type wraps another type (nullable-like, async-like), make sure any code switching on it checks the wrapper as an interface *before* falling through to a generic `Type()` switch — the same trap `compiler.mapSymbolToGoType` already has to avoid for `NullableSymbol`/`AsyncSymbol`.
+- If the new type wraps another type (nullable-like, async-like), make sure any code switching on it checks the wrapper as an interface *before* falling through to a generic `Type()` switch — the same trap `typeFor` in `il/generate.go` already has to avoid for `NullableSymbol`/`AsyncSymbol`.
 - Consider whether the feature interacts with function purity or move-semantics tracking — most new expression/statement kinds do.
 - Add `analyzer_test.go` cases for both valid and invalid usage.
 
-### 5. Compiler
-- Extend `transpiler.go`'s AST walk to emit Go source for the new node.
-- If a new symbol type was added, extend `mapSymbolToGoType` — wrapper-interface check first, generic switch second.
-- Add a `compiler_test.go`/`transpiler_test.go` case, and consider a sample `.caja` fixture under `compiler/samples/` for significant features.
+### 5. IL and runtime
+- Extend `il/generate.go` for the new node. Prefer existing instructions: most syntax needs no change in the runtime.
+- If a new symbol type was added, extend `typeFor` — wrapper-interface check first, generic switch second.
+- A new built-in gets a line in `il/builtins.txt`, which the runtime reads too, and its code in `runtime/caja-rt/src`.
+- What can't be compiled yet must say so with `g.unsupported`, never emit wrong IL.
+- Add a program with its expected result to `conformance/`, written by hand from `IL.md` and not copied from the output.
 
 ### 6. Optional: LSP
 - `internal/lsp` re-implements its own parse+analyze path. Most new `ast`/`analyzer` types "just work" for hover/definition since they walk the same trees, but check `ast_util.go`'s position-lookup helpers if the new node has an unusual shape.
@@ -57,9 +59,9 @@ Skip `internal/pipeline/environment` and `internal/pipeline/evaluator` — depre
 ## Verification checklist
 
 - [ ] `go test ./...` passes
-- [ ] `go build ./...` succeeds
+- [ ] `cargo test` and `cargo clippy --all-targets` pass in `runtime/`, if it changed
 - [ ] `caja run -f <sample>.caja` executes a script using the new feature correctly
-- [ ] `caja build -f <sample>.caja --emit-go` — inspect the emitted Go source for correctness, not just that it compiles
+- [ ] `caja build -f <sample>.caja --emit-il` — inspect the IL for correctness, not just that it runs
 - [ ] A deliberately invalid usage produces a sensible parser/analyzer diagnostic, not a panic
 
 ## Reference
@@ -70,5 +72,5 @@ Each stage's package has its own CLAUDE.md with the concrete mechanics and known
 - `internal/pipeline/ast/CLAUDE.md`
 - `internal/pipeline/analyzer/CLAUDE.md`
 - `internal/pipeline/analyzer/symbol/CLAUDE.md`
-- `internal/pipeline/compiler/CLAUDE.md`
+- `docs/runtime/IL.md`
 - `internal/lsp/CLAUDE.md` (if touching IDE behavior)

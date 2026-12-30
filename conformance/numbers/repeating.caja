@@ -1,0 +1,5 @@
+import "log"
+let one = 1
+let two = 2
+log.info("third", one / 3)
+log.info("two thirds", two / 3)

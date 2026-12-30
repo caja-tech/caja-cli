@@ -1,0 +1,8 @@
+import "log"
+import "string"
+let build = fn(n: Number, text: String, size: Number) -> Number {
+	if (n == 0) { return size }
+	let line = "${n}: ${string.toUpper(text)}, ${n % 2 == 0}"
+	return build(n - 1, text, size + string.len(line))
+}
+log.info("strings", build(100000, "some words", 0))

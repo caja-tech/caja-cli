@@ -1,0 +1,59 @@
+import "log"
+import "array"
+type P struct {
+	n Number
+}
+let inc = fn(n: Number) -> Number { return n + 1 }
+let pair = fn<T>(a: T, b: T) -> [T] { return [a, b] }
+let call = fn(f: fn(Number) -> Number, n: Number) -> Number { return f(n) }
+
+let active x = 1
+x = 7
+log.info("argument", inc(x))
+log.info("piped", x |> inc())
+log.info("method", x.inc())
+log.info("generic", [pair(x, 2), pair(2, x)])
+let typed: Number = x
+let plain = 0
+plain = x
+let copy = x
+x = 8
+log.info("copies stay", [typed, plain, copy])
+copy = 3
+log.info("copy is a plain variable", [copy, x])
+
+let p = P { n: x }
+p.n = x + p.n
+let xs = [0]
+xs[0] = x
+let m = {"a": 1}
+m["a"] = x
+log.info("inside others", [p.n, xs[0], m["a"]])
+log.info("pushed", array.push([1], x))
+
+let active point = P { n: 1 }
+point = P { n: 5 }
+let active list = [1, 2]
+let active operation = inc
+log.info("used directly", [point.n, list.len(), operation(1), call(operation, 2)])
+log.info("stream", list |>> inc)
+let task = async inc(x)
+let result = unwrap task
+log.info("task", result)
+
+let last = fn(n: Number) -> Number {
+	let active k = n
+	k = k * 2
+	if (n > 10) { return n }
+	return k
+}
+log.info("returned", [last(4), last(11)])
+let kept = fn(n: Number) -> Number {
+	let active k = n
+	k = k * 2
+	const now = k
+	let read = fn() -> Number { return now }
+	k = 0
+	return read()
+}
+log.info("captured copy", kept(4))

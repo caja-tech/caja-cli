@@ -1,0 +1,7 @@
+import "log"
+let zero = 0
+let ratio = fn(a: Number, b: Number) -> Number {
+	return a +
+		a / b
+}
+log.info("ratio", ratio(1, zero))

@@ -2,12 +2,12 @@
 
 ## Purpose
 
-Turns raw `.caja` source text into a flat stream of tokens. It's the first stage of the pipeline (`lexer → parser → ast → analyzer → compiler`) and knows nothing about grammar or meaning — only about recognizing the smallest meaningful chunks of text (identifiers, numbers, strings, dates, operators, keywords, punctuation).
+Turns raw `.caja` source text into a flat stream of tokens. It's the first stage of the pipeline (`lexer → parser → ast → analyzer → il`) and knows nothing about grammar or meaning — only about recognizing the smallest meaningful chunks of text (identifiers, numbers, strings, dates, operators, keywords, punctuation).
 
 ## Integration
 
 - **Imports:** none from this repo — the lexer is a leaf package with no dependency on `ast`, `parser`, or anything downstream.
-- **Depended on by:** `internal/pipeline/parser` (consumes the token stream), `internal/pipeline/modules` (re-lexes each imported `.caja` file from scratch), and indirectly everything above them (`analyzer`, `compiler`, `internal/script`, `internal/lsp`).
+- **Depended on by:** `internal/pipeline/parser` (consumes the token stream), `internal/pipeline/modules` (re-lexes each imported `.caja` file from scratch), and indirectly everything above them (`analyzer`, `il`, `internal/script`, `internal/lsp`).
 
 ## How it works
 

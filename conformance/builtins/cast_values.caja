@@ -1,0 +1,10 @@
+import "log"
+import "cast"
+import "http"
+let data = http.parseJSON("{\"tags\": [\"a\", \"b\"], \"mixed\": [1, \"b\"], \"n\": 12345678901234567890}")
+log.info("array", cast.to(data["tags"], ["none"]))
+log.info("wrong items", cast.to(data["mixed"], ["none"]))
+log.info("wrong kind", cast.to(data["n"], ["none"]))
+log.info("digits", cast.to(data["n"], 0))
+log.info("array to text", cast.to(data["mixed"], ""))
+log.info("nil to text", cast.to(nil, "none"))

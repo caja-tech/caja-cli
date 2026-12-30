@@ -1,0 +1,140 @@
+# Prices an order: discounts for volume, for the customer and from a coupon,
+# then shipping and tax.
+import "math"
+import "cast"
+import "./lists"
+
+enum Tier {
+	Regular = "regular",
+	Silver = "silver",
+	Gold = "gold",
+}
+
+type Product struct {
+	sku String
+	name String
+	price Number
+	taxFree Boolean
+}
+
+type Line struct {
+	sku String
+	quantity Number
+}
+
+type Coupon struct {
+	code String
+	percent Number
+	minimum Number
+	expires Date
+}
+
+type Order struct {
+	tier Tier
+	state String
+	lines [Line]
+	coupon Coupon?
+	placed Date
+}
+
+type PricedLine struct {
+	product Product
+	quantity Number
+	discount Number
+	total Number
+}
+
+type Quote struct {
+	lines [PricedLine]
+	subtotal Number
+	tierDiscount Number
+	couponDiscount Number
+	shipping Number
+	tax Number
+	total Number
+}
+
+const FREE_SHIPPING_FROM = 100
+const SHIPPING = 7.9
+
+const catalog = {
+	"BOOK": Product { sku: "BOOK", name: "Caja in Action", price: 39.9, taxFree: true },
+	"MUG": Product { sku: "MUG", name: "Mug", price: 12.5, taxFree: false },
+	"LAMP": Product { sku: "LAMP", name: "Desk lamp", price: 54.99, taxFree: false },
+}
+
+const taxRates = {
+	"NY": 0.08875,
+	"CA": 0.0725,
+	"OR": 0,
+}
+
+# Money has two decimals. Halves go up.
+let cents = fn(amount: Number) -> Number {
+	return math.round(amount * 100) / 100
+}
+
+let volumeDiscount = fn(quantity: Number) -> Number {
+	if (quantity >= 100) {
+		return 0.15
+	} else if (quantity >= 50) {
+		return 0.1
+	} else if (quantity >= 10) {
+		return 0.05
+	}
+	return 0
+}
+
+let tierRate = fn(tier: Tier) -> Number {
+	if (tier == Tier.Gold) { return 0.1 }
+	if (tier == Tier.Silver) { return 0.05 }
+	return 0
+}
+
+let priceLine = fn(line: Line) -> PricedLine {
+	let product = catalog[line.sku]
+	let full = product.price * line.quantity
+	let discount = cents(full * volumeDiscount(line.quantity))
+	return PricedLine {
+		product: product,
+		quantity: line.quantity,
+		discount: discount,
+		total: full - discount,
+	}
+}
+
+let couponDiscount = fn(coupon: Coupon, amount: Number, placed: Date) -> Number {
+	if (placed > coupon.expires or amount < coupon.minimum) { return 0 }
+	return cents(amount * coupon.percent / 100)
+}
+
+let add = fn(a: Number, b: Number) -> Number { return a + b }
+
+let sumLines = fn(lines: [PricedLine]) -> Number {
+	return lines |> lists.each(line => line.total) |> lists.reduce(add, 0)
+}
+
+let quote = fn(order: Order) -> Quote {
+	let lines = order.lines |> lists.each(priceLine)
+	let subtotal = sumLines(lines)
+	let tierDiscount = cents(subtotal * tierRate(order.tier))
+	let afterTier = subtotal - tierDiscount
+	let coupon = cast.to(order.coupon ?> couponDiscount(afterTier, order.placed), 0)
+	let goods = afterTier - coupon
+	let shipping = if (goods >= FREE_SHIPPING_FROM) { 0 } else { SHIPPING }
+	# Discounts apply to all lines in proportion.
+	let taxable = lines
+		|> lists.filter(line => !line.product.taxFree)
+		|> sumLines()
+	let share = if (subtotal == 0) { 0 } else { goods / subtotal }
+	let tax = cents(taxable * share * taxRates[order.state])
+	return Quote {
+		lines: lines,
+		subtotal: subtotal,
+		tierDiscount: tierDiscount,
+		couponDiscount: coupon,
+		shipping: shipping,
+		tax: tax,
+		total: goods + shipping + tax,
+	}
+}

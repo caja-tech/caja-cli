@@ -1,3 +1,4 @@
+import "log"
 let name = "World"
 let count = 5
 
@@ -10,4 +11,4 @@ let score = fn(cond: Boolean) -> Number {
     return 0
 }
 
-return score(greeting == "Hello, World! count=5")
+log.info("result", score(greeting == "Hello, World! count=5"))

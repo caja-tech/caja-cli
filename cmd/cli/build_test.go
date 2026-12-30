@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"caja-cli/internal/ilruntime"
+	"caja-cli/internal/ilruntime/runtimetest"
 	"caja-cli/internal/project"
 	"fmt"
 	"io"
@@ -19,12 +21,9 @@ import (
 // (no --os/--arch given) produces the exact same naming as before these
 // flags existed — no suffix, regardless of what the host happens to be.
 func TestResolveOutputBin_HostBuildUnchanged(t *testing.T) {
-	outBin, resolvedOS, resolvedArch, crossCompiling, err := resolveOutputBin("/scripts/myprog.caja", "", "", "darwin", "arm64")
+	outBin, resolvedOS, resolvedArch, err := resolveOutputBin("/scripts/myprog.caja", "", "", "darwin", "arm64")
 	if err != nil {
 		t.Fatalf("resolveOutputBin failed: %v", err)
-	}
-	if crossCompiling {
-		t.Error("expected crossCompiling to be false when neither --os nor --arch is given")
 	}
 	if resolvedOS != "darwin" || resolvedArch != "arm64" {
 		t.Errorf("expected resolved os/arch to fall back to host (darwin/arm64), got %s/%s", resolvedOS, resolvedArch)
@@ -50,12 +49,9 @@ func TestResolveOutputBin_CrossCompileSuffix(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			outBin, _, _, crossCompiling, err := resolveOutputBin("/scripts/myprog.caja", tt.targetOS, tt.targetArch, "darwin", "arm64")
+			outBin, _, _, err := resolveOutputBin("/scripts/myprog.caja", tt.targetOS, tt.targetArch, "darwin", "arm64")
 			if err != nil {
 				t.Fatalf("resolveOutputBin failed: %v", err)
-			}
-			if !crossCompiling {
-				t.Error("expected crossCompiling to be true when either flag is given")
 			}
 			if outBin != tt.wantBin {
 				t.Errorf("expected %s, got %s", tt.wantBin, outBin)
@@ -65,10 +61,9 @@ func TestResolveOutputBin_CrossCompileSuffix(t *testing.T) {
 }
 
 // TestResolveOutputBin_WindowsGetsExeSuffix confirms a windows target always
-// ends in .exe, since caja can't rely on go build's implicit -o behavior for
-// an explicitly-named output path (see resolveOutputBin's comment).
+// ends in .exe.
 func TestResolveOutputBin_WindowsGetsExeSuffix(t *testing.T) {
-	outBin, _, _, _, err := resolveOutputBin("/scripts/myprog.caja", "windows", "amd64", "darwin", "arm64")
+	outBin, _, _, err := resolveOutputBin("/scripts/myprog.caja", "windows", "amd64", "darwin", "arm64")
 	if err != nil {
 		t.Fatalf("resolveOutputBin failed: %v", err)
 	}
@@ -82,6 +77,7 @@ func TestResolveOutputBin_WindowsGetsExeSuffix(t *testing.T) {
 // `caja build` should find main.caja on its own, compile it natively, run
 // the resulting binary once, and leave the generated dist/ output behind.
 func TestBuildCmd_WebAppAutoDiscovery(t *testing.T) {
+	t.Setenv(ilruntime.PathVariable, runtimetest.Build(t))
 	dir := t.TempDir()
 	source := "import doc\ndoc.write(\"dist/index.html\", \"hello from web-app\")\n"
 	if err := os.WriteFile(filepath.Join(dir, "main.caja"), []byte(source), 0644); err != nil {
@@ -157,14 +153,12 @@ func assertStaticPageAssets(t *testing.T, dir string) {
 
 // TestBuildCmd_HTTPAPIBuildsRunnableBinary is the end-to-end check for a
 // manifest-declared http-api project: build.go deliberately has no
-// http-api-specific branch (unlike web-app and web-app), relying on the
-// http builtin module compiling like any other native program — so this
-// confirms that's actually true by starting the built binary directly (not
-// via `go run`, unlike the compiler package's own http-module tests) and
-// hitting it over real HTTP, using the same CAJA_HTTP_PORT override
-// `caja listen` relies on (see caja_http_listen in builtins.go) to bind a
+// http-api-specific branch (unlike web-app), so this starts the built binary
+// and hits it over real HTTP, using the same CAJA_HTTP_PORT override
+// `caja listen` relies on to bind a
 // pre-reserved free port instead of the script's hardcoded 8080.
 func TestBuildCmd_HTTPAPIBuildsRunnableBinary(t *testing.T) {
+	t.Setenv(ilruntime.PathVariable, runtimetest.Build(t))
 	dir := t.TempDir()
 	source := "import \"http\" as http\nlet router = http.newRouter()\nrouter.get(\"/\", fn(req: http.Request) -> http.Response { return http.ok(\"hi from http-api\") })\nhttp.listen(router, 8080)\n"
 	if err := os.WriteFile(filepath.Join(dir, "main.caja"), []byte(source), 0644); err != nil {

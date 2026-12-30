@@ -1,0 +1,12 @@
+import "log"
+import "array"
+type Box struct {
+	items [Number]
+}
+let box = Box { items: [1] }
+let more = array.push(move box.items, 2)
+log.info("more", more)
+log.info("box", box.items)
+let kept = [5]
+let both = [kept, move kept]
+log.info("both", both)

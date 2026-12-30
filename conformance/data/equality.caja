@@ -1,0 +1,12 @@
+import "log"
+type Point struct {
+	x Number
+}
+let a = Point { x: 1 }
+let b = Point { x: 1 }
+let c = Point { x: 2 }
+log.info("same struct content", a == b)
+log.info("other struct content", a == c)
+let p = [1, 2]
+let q = [1, 2]
+log.info("same array content", p == q)

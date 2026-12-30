@@ -1,0 +1,12 @@
+import "log"
+type Point struct {
+	x Number
+}
+type Holder<T> struct {
+	value T
+}
+let first = Holder::<Point> { value: Point { x: 1 } }
+let second = first
+second.value.x = 9
+log.info("first", first.value.x)
+log.info("second", second.value.x)

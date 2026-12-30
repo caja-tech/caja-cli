@@ -1,0 +1,17 @@
+import "log"
+import "math"
+log.info("abs", math.abs(0))
+log.info("floor", math.floor(-0.5))
+log.info("ceil", math.ceil(1.0000001))
+log.info("floor of a whole number", math.floor(-7))
+log.info("round down", math.round(2.4))
+log.info("round up", math.round(-0.5))
+log.info("sqrt of zero", math.sqrt(0))
+log.info("sqrt of a fraction", math.sqrt(0.25))
+log.info("log of one", math.log(1, 10))
+log.info("log base 2", math.log(8, 2))
+log.info("negative log", math.log(0.5, 2))
+log.info("min", math.min(-1, -2))
+log.info("max", math.max(-1, -2))
+log.info("pow", math.pow(2, -2))
+log.info("pow zero", math.pow(0, 0))

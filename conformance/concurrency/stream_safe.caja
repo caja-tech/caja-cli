@@ -1,0 +1,12 @@
+import "log"
+type Sale struct { amount Number }
+define Big constraints Sale with: fn(s: Sale) -> Boolean { return s.amount > 150 }
+let a: Big? = nil
+let b: Big? = Sale { amount: 200 }
+let c: Big? = Sale { amount: 100 }
+let d: Big? = Sale { amount: 300 }
+let profit = fn(s: Big) -> Number { return s.amount / 2 }
+let same = fn<T>(value: T) -> T { return value }
+let sales = [a, b, c, d]
+log.info("kept", sales ?>> profit)
+log.info("generic", sales ?>> same |>> profit)

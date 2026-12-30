@@ -1,0 +1,16 @@
+[workspace]
+resolver = "3"
+members = ["caja-rt"]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.101"
+license-file = "../LICENSE"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+# Tests run a lot of IL. This keeps every check of a debug build.
+[profile.dev]
+opt-level = 1

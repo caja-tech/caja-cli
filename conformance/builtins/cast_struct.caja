@@ -1,0 +1,10 @@
+import "log"
+import "cast"
+type Pet struct {
+	name String
+	friend Pet?
+}
+let tom = Pet { name: "Tom", friend: nil }
+let ana = Pet { name: "Ana", friend: tom }
+log.info("friend", cast.to(ana.friend, ana).name)
+log.info("no friend", cast.to(tom.friend, ana).name)

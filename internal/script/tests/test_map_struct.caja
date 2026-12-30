@@ -1,3 +1,4 @@
+import "log"
 import map
 
 type CustomStruct struct {
@@ -12,4 +13,4 @@ let s: CustomStruct = CustomStruct{
 }
 
 d[s] = 100
-return d[s]
+log.info("result", d[s])

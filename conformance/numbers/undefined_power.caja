@@ -1,0 +1,4 @@
+import "log"
+let base = -8
+let half = 0.5
+log.info("power", base ^ half)

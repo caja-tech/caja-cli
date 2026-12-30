@@ -1,0 +1,10 @@
+import "log"
+import "array"
+let fill = fn(n: Number, xs: [Number]) -> [Number] {
+	if (n == 0) { return xs }
+	return fill(n - 1, array.push(xs, n))
+}
+let double = fn(n: Number) -> Number { return n * 2 }
+let next = fn(n: Number) -> Number { return n + 1 }
+let result = fill(40000, []) |>> double |>> next
+log.info("streams", array.len(result))

@@ -1,0 +1,47 @@
+import "log"
+import "http"
+import "time"
+
+let request = fn(ip: String) -> http.Request {
+	return http.Request{
+		method: "GET", path: "/", pathParams: {}, query: {}, queryAll: {},
+		headers: {}, headersAll: {}, body: "", ip: ip
+	}
+}
+let byIP = fn(req: http.Request) -> String { return req.ip }
+let hello = fn(req: http.Request) -> http.Response {
+	return http.Response{status: 201, headers: {"X-Custom": "yes"}, body: "hello"}
+}
+let show = fn(name: String, response: http.Response) -> Nothing {
+	log.info(name, "${response.status} ${response.body}")
+	log.info("headers", response.headers)
+}
+
+# So slow that no new request is allowed while this runs.
+let slow = http.rateLimiter(0.001, 2, byIP)(hello)
+show("first", slow(request("a")))
+show("second", slow(request("a")))
+show("third", slow(request("a")))
+show("another key", slow(request("b")))
+
+let wait = fn(req: http.Request) -> http.Response {
+	time.sleep(time.milliseconds(300))
+	return http.ok("waited")
+}
+let one = http.concurrencyLimiter(1, byIP)(wait)
+let running = async one(request("a"))
+time.sleep(time.milliseconds(100))
+show("while one runs", one(request("a")))
+show("another key", one(request("b")))
+await running
+let result = unwrap running
+show("the running one", result)
+show("after it", one(request("a")))
+
+# Without Redis, every request may go on.
+let shared = http.distributedRateLimiter(1, 60, byIP)(hello)
+show("shared", shared(request("a")))
+show("shared again", shared(request("a")))
+
+let make = http.rateLimiter
+make(0, 1, byIP)

@@ -1,0 +1,17 @@
+[INFO] signed text -0.5
+[INFO] plus 7
+[INFO] exponent 1500
+[INFO] empty text 7
+[INFO] spaces 7
+[INFO] boolean to number 7
+[INFO] boolean to text false
+[INFO] number to boolean true
+[INFO] other number to boolean false
+[INFO] letter to boolean true
+[INFO] word to boolean true
+[INFO] same type é
+[INFO] a value that could be nil 1s
+[INFO] nil 5s
+[INFO] date to text 2028-02-29
+[INFO] text to date 2028-02-29
+[INFO] no such day 2026-01-01

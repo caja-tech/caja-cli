@@ -16,6 +16,9 @@ dist/
 out/
 debug/
 
+# Rust build output
+/runtime/target/
+
 # Test binary and coverage
 *.test
 *.out

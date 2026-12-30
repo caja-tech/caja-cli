@@ -17,15 +17,12 @@ import (
 // compiler: the analyzer is the one stage every entry point runs — `caja
 // run`, `caja build`, and the LSP's per-keystroke re-analysis — so a
 // malformed script is reported identically by all three, positioned at the
-// call site, alongside every other semantic error. Putting it in the
-// transpiler would have made `caja run` and the editor blind to it.
+// call site, alongside every other semantic error. Putting it in
+// the IL generator would have made the editor blind to it.
 //
-// Why it cannot live in the generated program instead: `caja build` compiles
-// its output as a stdlib-only Go module (compiler.Compile does `go mod init
-// caja_build` with CGO_ENABLED=0 and no dependency resolution at all), so
-// emitted code has no way to import a parser. Validation therefore has to
-// happen while the caja binary itself is still running, which is also why
-// js.raw only accepts a string literal — see analyzeJsRawFunction.
+// Why it cannot live in the running program instead: the runtime has no
+// JavaScript parser, and a mistake should be known before anything runs. That
+// is also why js.raw only accepts a string literal — see analyzeJsRawFunction.
 
 // scriptEndTag is rejected outright in a script payload. Inside an HTML
 // raw-text element the parser ends the element at the first "</script"
@@ -79,8 +76,7 @@ func validateJavaScript(code string) string {
 // by interpolation or returned from a function could not be checked at all,
 // so accepting one would mean silently downgrading the guarantee this module
 // advertises for every other call site. The literal is read straight off the
-// AST, the same technique cast.to and string.format already use to make
-// codegen decisions from an argument's shape.
+// AST, the same technique string.format uses for its format.
 func (a *Analyzer) analyzeJsRawFunction(n *ast.CallExpression) symbol.Symbol {
 	scriptSymbol := symbol.NewBasicSymbol(environment.SCRIPT_OBJ)
 

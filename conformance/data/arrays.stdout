@@ -1,0 +1,6 @@
+[INFO] array [1, 2, 3]
+[INFO] index 2
+[INFO] write [9, 2, 3]
+[INFO] nested [[1, 2], [3]]
+[INFO] nested index 3
+[INFO] length 3

@@ -1,0 +1,17 @@
+import "http" as http
+
+# withClient references http.Client as a parameter type but never calls
+# http.newClient(...) itself, which must compile too.
+const withClient = fn(
+    client: http.Client,
+    handler: fn(http.Request, http.Client) -> http.Response
+) -> http.Handler {
+    return fn(req: http.Request) -> http.Response {
+        return handler(req, client)
+    }
+}
+
+let router = http.newRouter()
+router.get("/", fn(req: http.Request) -> http.Response {
+    return http.ok("ok")
+})

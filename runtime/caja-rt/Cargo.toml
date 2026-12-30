@@ -1,0 +1,20 @@
+[package]
+name = "caja-rt"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# Decimal arithmetic for results that don't fit the fast path in number.rs.
+dashu-float = { version = "0.6.4", default-features = false, features = ["std"] }
+dashu-int = { version = "0.6.5", default-features = false, features = ["std"] }
+# HTTPS for http.newClient, with the certificates that the machine trusts.
+rustls = { version = "0.23.49", default-features = false, features = ["std", "tls12", "aws_lc_rs"] }
+rustls-native-certs = "0.8.5"
+# Lets a server finish its requests before it stops.
+signal-hook = { version = "0.4.7", default-features = false }

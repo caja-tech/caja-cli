@@ -21,8 +21,6 @@ type Type string
 const (
 	// TypeWebApp builds a progressive web app: HTML, CSS and JavaScript
 	// generated at build time into OutputDir, installable and offline-capable.
-	// It was called "static-page" until the wasm target was removed; there is
-	// no compatibility alias, so an older manifest must be updated by hand.
 	TypeWebApp  Type = "web-app"
 	TypeHTTPAPI Type = "http-api"
 )

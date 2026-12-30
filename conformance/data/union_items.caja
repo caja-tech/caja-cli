@@ -1,0 +1,38 @@
+import "log"
+import "array"
+
+type Cat struct { name String }
+type Dog struct { name String }
+union Pet = Cat | Dog
+type Home struct {
+	pets [Pet]
+}
+
+# Trailing commas are allowed in arrays and calls too.
+let pets: [Pet] = [
+	Cat { name: "Tom" },
+	Dog { name: "Rex" },
+]
+log.info("variable", pets)
+
+const byName: map[String]Pet = {
+	"Rex": Dog { name: "Rex" },
+	"Tom": Cat { name: "Tom" },
+}
+log.info("map", byName)
+log.info("field", Home { pets: [Dog { name: "Rex" }, Cat { name: "Tom" }] })
+
+let both = fn(first: Boolean) -> [Pet] {
+	if (first) { return [Cat { name: "Tom" }, Dog { name: "Rex" }] }
+	return []
+}
+log.info("result", both(true))
+
+let count = fn(pets: [Pet], more: Number) -> Number { return array.len(pets) + more }
+log.info(
+	"argument",
+	count(
+		[Dog { name: "Rex" }, Cat { name: "Tom" }],
+		1,
+	),
+)

@@ -134,10 +134,9 @@ siteStylesheet() -> String
 footer) wrapped in a complete HTML document. `siteStylesheet` is the theme's entire CSS — base
 rules, chrome, the CSS-only interactive components, hover states and the responsive block.
 
-Neither writes a file. Writing stays in the consuming project's `main.caja`, which is what keeps a
-program that imports this library runnable with `caja run` (a library calling `doc.write` would
-make every consumer un-runnable, since cross-module transpilation emits every top-level statement
-of an import).
+Neither writes a file. Writing stays in the consuming project's `main.caja`, because
+importing a module runs its top level: a library calling `doc.write` would write files for every
+program that imports it.
 
 ## Building your own theme
 

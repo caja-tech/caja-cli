@@ -1,0 +1,13 @@
+import "log"
+type Address struct {
+	city String
+}
+type Customer struct {
+	name String
+	address Address
+}
+let c = Customer { name: "Ana", address: Address { city: "Recife" } }
+log.info("read", c.address.city)
+c.address.city = "Olinda"
+log.info("write", c.address.city)
+log.info("field", c.name)

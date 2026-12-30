@@ -1,0 +1,7 @@
+import "math"
+import "time"
+let never = fn() -> Number { return math.rand() }
+let neverEither = fn() -> Number { return never() + 1 }
+let isLate = fn(limit: Number) -> Boolean {
+	return time.toSeconds(time.since(time.now())) > limit
+}

@@ -1,0 +1,6 @@
+import "log"
+let half = fn(x: Number) -> Number { return x / 2 }
+let task = async half(8)
+let result = unwrap task
+let all = [2, 4] |>> half
+log.info("result", [result, all[1]])

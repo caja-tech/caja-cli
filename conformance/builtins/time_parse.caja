@@ -1,0 +1,17 @@
+import "log"
+import "time"
+let parse = fn(pattern: String, text: String) -> Nothing {
+	log.info(text, time.parse(pattern, text))
+}
+parse("YYYY-MM-DD HH:mm:ss.SSS", "2026-12-28 13:40:05.250")
+parse("DD/MM/YYYY", "29/02/2028")
+parse("DD/MM/YYYY", "29/02/2027")
+parse("DD/MM/YYYY", "1/2/2027")
+parse("HH:mm", "23:59")
+parse("HH:mm", "24:00")
+parse("[dia] DD", "dia 15")
+parse("YYYY", "2026 ")
+parse("YYYY", "")
+parse("DD DD", "03 03")
+parse("DD DD", "03 04")
+parse("YYYY", "२०२६")

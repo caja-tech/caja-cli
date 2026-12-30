@@ -1,0 +1,3 @@
+import "log"
+log.info("loaded", "tool")
+let scale = fn(n: Number) -> Number { return n * 10 }

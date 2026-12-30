@@ -1,0 +1,7 @@
+[INFO] ok {"body":"x","headers":{},"status":200}
+[INFO] bad {"body":"x","headers":{},"status":400}
+[INFO] missing {"body":"x","headers":{},"status":404}
+[INFO] error {"body":"x","headers":{},"status":500}
+[INFO] text {"body":"x","headers":{},"status":201}
+[INFO] json {"body":"\"x\"","headers":{"Content-Type":"application/json"},"status":201}
+[INFO] json {"body":"[1,2]","headers":{"Content-Type":"application/json"},"status":202}

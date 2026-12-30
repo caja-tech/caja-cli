@@ -1,0 +1,11 @@
+import "log"
+import "array"
+let xs = [1, 2, 3]
+log.info("push", array.push(xs, 4))
+log.info("pop", array.pop(xs))
+log.info("head", array.head(xs))
+log.info("tail", array.tail(xs))
+log.info("last", array.last(xs))
+log.info("slice", array.slice(xs, 0, 2))
+log.info("join", array.join(xs, [4]))
+log.info("unchanged", xs)

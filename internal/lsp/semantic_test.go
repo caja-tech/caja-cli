@@ -266,7 +266,7 @@ func TestSemanticTokensOnUnopenedDocument(t *testing.T) {
 // on a small hand-written file but wreck a real one: a single negative delta, or two
 // tokens claiming the same span, misplaces every colour after it.
 func TestSemanticTokensOverCorpus(t *testing.T) {
-	for _, f := range compilerSampleEntries(t) {
+	for _, f := range sampleEntries(t) {
 		t.Run(f.name, func(t *testing.T) {
 			h := NewCajaHandler()
 			s := servertest.New(t, h)

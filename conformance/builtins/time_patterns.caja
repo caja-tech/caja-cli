@@ -1,0 +1,6 @@
+import "log"
+import "time"
+let bad = time.parse("YYYY-MM-DD", "not-a-date")
+log.info("no match", bad == nil)
+let ok = time.parse("YYYY-MM-DD", "2026-12-28")
+log.info("match", ok != nil)

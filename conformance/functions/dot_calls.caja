@@ -1,0 +1,28 @@
+import "log"
+import "array"
+import "string"
+import "../modules/lib/shapes" as shapes
+let first = fn<T>(items: [T]) -> T { return items[0] }
+let add = fn(a: Number, b: Number) -> Number { return a + b }
+let items = [3, 4]
+log.info("generic", items.first().add(2))
+log.info("built-in", items.push(9).len())
+log.info("module", 4.double())
+log.info("struct", shapes.Square { side: 3 }.area())
+let base = [1]
+log.info("literal", "hi".toUpper())
+log.info("moved", (move base).push(2))
+log.info("inside a module", shapes.quadruple(2))
+
+# The number of arguments picks the field or the function.
+type Point struct {
+	x Number
+	y Number
+	scale fn(Number) -> Number
+}
+let scale = fn(p: Point, f: Number, o: Number) -> Number { return p.x * f + o }
+let number = fn(p: Point) -> Number { return p.x * 10 + p.y }
+let point: Point = Point { x: 3, y: 4, scale: fn(f: Number) -> Number { return f * 100 } }
+log.info("own struct", point.number())
+log.info("field", point.scale(2))
+log.info("function", point.scale(2, 5))

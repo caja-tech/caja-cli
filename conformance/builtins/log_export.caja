@@ -1,0 +1,11 @@
+import "log"
+type Person struct {
+	name String
+	age Number
+}
+log.export("text")
+log.export(3)
+log.export(true)
+log.export([1, 2.5])
+log.export({"b": 1, "a": 2})
+log.export(Person { name: "Ana", age: 20 })

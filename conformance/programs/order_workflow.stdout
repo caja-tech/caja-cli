@@ -1,0 +1,2 @@
+[INFO] end Result { order: Order { id: A1, status: delivered, total: 100, paid: 100, refunded: 30, delivered: 2026-03-01, history: [placed: 2 items, placed: paid 40, paid: paid 60, shipped: with DHL, delivered: on 2026-03-01, delivered: refunded 30] }, error: too late to cancel }
+[INFO] search Search { visited: 176, accepted: 23, broken: [] }

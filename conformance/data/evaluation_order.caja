@@ -1,0 +1,8 @@
+import "log"
+let show = fn(n: Number) -> Number {
+	log.info("evaluated", n)
+	return n
+}
+let list = [show(7), show(8)]
+list[show(0)] = show(9)
+log.info("results", list[0] + show(1) * show(2))

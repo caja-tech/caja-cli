@@ -1,0 +1,11 @@
+import "log"
+import "http"
+import "cast"
+let parsed = http.parseJSON("{\"address\": {\"city\": \"Lisbon\"}, \"tags\": [\"go\", [1, 2]]}")
+let address = parsed["address"]
+log.info("city", cast.to(address["city"], "unknown"))
+let tags = parsed["tags"]
+log.info("first", cast.to(tags[0], "none"))
+let inner = tags[1]
+log.info("inner", inner[1])
+log.info("wrong", address[0])

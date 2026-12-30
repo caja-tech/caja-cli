@@ -1,0 +1,13 @@
+import "log"
+import "string"
+import "math"
+import "array"
+let apply = fn(f: fn(String) -> String, text: String) -> String {
+	return f(text)
+}
+log.info("argument", apply(string.toUpper, "é"))
+let root = math.sqrt
+log.info("variable", root(9))
+let size = array.len
+log.info("generic", size(["a", "b"]))
+log.info("equal", string.trim == string.trim)

@@ -1,0 +1,10 @@
+[INFO] generic 5
+[INFO] built-in 3
+[INFO] module 8
+[INFO] struct 9
+[INFO] literal HI
+[INFO] moved [1, 2]
+[INFO] inside a module 8
+[INFO] own struct 34
+[INFO] field 200
+[INFO] function 11

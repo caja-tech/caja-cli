@@ -1,3 +1,4 @@
+import "log"
 import { Size } from "second_types"
 
 let classify = fn(s: Size) -> Number {
@@ -8,4 +9,4 @@ let classify = fn(s: Size) -> Number {
 }
 
 let s: Size = Size.Small
-return classify(s)
+log.info("result", classify(s))

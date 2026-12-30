@@ -1,0 +1,8 @@
+[INFO] map {ana: 20, bob: 30}
+[INFO] read 20
+[INFO] write {ana: 20, bob: 31, cid: 40}
+[INFO] has false
+[INFO] delete {ana: 20, cid: 40}
+[INFO] original {ana: 20, bob: 31, cid: 40}
+[INFO] keys [ana, bob, cid]
+[INFO] values [20, 31, 40]

@@ -44,3 +44,15 @@ func TestRunCmd_InvalidExtension(t *testing.T) {
 		t.Errorf("Unexpected error message: %v", err)
 	}
 }
+
+func TestRunCmd_RecordingFlags(t *testing.T) {
+	for _, args := range [][]string{{"--record", "a", "--replay", "b"}, {"--replay", "a", "--export", "b.csv"}} {
+		cmd, _ := NewRunCmd()
+		cmd.SetOut(new(bytes.Buffer))
+		cmd.SetErr(new(bytes.Buffer))
+		cmd.SetArgs(append(args, "--file", "test.caja"))
+		if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "none of the others can be") {
+			t.Errorf("%v: got %v", args, err)
+		}
+	}
+}

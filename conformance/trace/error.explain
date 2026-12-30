@@ -1,0 +1,5 @@
+error.caja:3     log.info("two", 5)  because
+  error.caja:3     call error.share(total = 10, people = 2)
+  error.caja:2       return 5  # total / people
+error.caja:2       error: division by zero  because
+  error.caja:4     call error.share(total = 10, people = 0)

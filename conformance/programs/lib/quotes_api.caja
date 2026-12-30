@@ -1,0 +1,64 @@
+# An HTTP API for the prices.
+import "http"
+import "cast"
+import "map"
+import "array"
+import "date"
+import "string"
+import "./lists"
+import "./pricing"
+
+let requireKey = fn(key: String) -> http.Middleware {
+	return fn(next: http.Handler) -> http.Handler {
+		return fn(req: http.Request) -> http.Response {
+			if (!map.containsKey(req.headers, "X-Api-Key")) { return http.json(401, { "error": "missing X-Api-Key" }) }
+			if (req.headers["X-Api-Key"] != key) { return http.json(401, { "error": "wrong X-Api-Key" }) }
+			return next(req)
+		}
+	}
+}
+
+let router = http.newRouter()
+router.use(requireKey("secret"))
+
+router.get("/health", fn(req: http.Request) -> http.Response { return http.json(200, { "ok": true }) })
+
+router.get("/products", fn(req: http.Request) -> http.Response {
+	return http.json(200, map.values(pricing.catalog))
+})
+
+router.get("/products/:sku", fn(req: http.Request) -> http.Response {
+	let sku = string.toUpper(req.pathParams["sku"])
+	if (!map.containsKey(pricing.catalog, sku)) { return http.json(404, { "error": "no product ${sku}" }) }
+	return http.json(200, pricing.catalog[sku])
+})
+
+let problems = fn(line: pricing.Line) -> [String] {
+	if (!map.containsKey(pricing.catalog, line.sku)) { return ["no product '${line.sku}'"] }
+	if (line.quantity <= 0) { return ["quantity of ${line.sku} must be more than 0"] }
+	return []
+}
+
+router.post("/quotes", fn(req: http.Request) -> http.Response {
+	let body = http.tryParseJSON(req.body)
+	if (body == nil) { return http.json(400, { "error": "the body must be a JSON object" }) }
+	let state = cast.to(body["state"], "")
+	if (!map.containsKey(pricing.taxRates, state)) { return http.json(422, { "errors": ["no tax rate for '${state}'"] }) }
+	let lines = lists.each(cast.to(body["lines"], []), line => pricing.Line {
+		sku: cast.to(line["sku"], ""),
+		quantity: cast.to(line["quantity"], 0),
+	})
+	let wrong = lists.reduce(lines, fn(line: pricing.Line, sum: [String]) -> [String] {
+		return array.join(sum, problems(line))
+	}, [])
+	if (array.len(wrong) > 0) { return http.json(422, { "errors": wrong }) }
+	return http.json(200, pricing.quote(pricing.Order {
+		tier: pricing.Tier.Regular,
+		state: state,
+		lines: lines,
+		coupon: nil,
+		placed: date.today(),
+	}))
+})
+
+http.listen(router, 8123)

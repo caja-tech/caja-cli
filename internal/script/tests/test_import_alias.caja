@@ -1,2 +1,3 @@
+import "log"
 import "utils/math" as mymath
-return mymath.add(10, 5)
+log.info("result", mymath.add(10, 5))

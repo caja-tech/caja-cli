@@ -1,0 +1,16 @@
+import "log"
+import "http"
+let show = fn(name: String, r: http.Response) -> Nothing {
+	log.info(name, r.status)
+	log.info("body", r.body)
+	log.info("headers", r.headers)
+}
+show("ok", http.ok("é"))
+show("text", http.text(201, ""))
+show("notFound", http.notFound("a"))
+show("badRequest", http.badRequest("b"))
+show("serverError", http.serverError("c"))
+show("json", http.json(200, {"a": [1, 2]}))
+let handler = fn(req: http.Request) -> http.Response {
+	return http.ok(req.path)
+}

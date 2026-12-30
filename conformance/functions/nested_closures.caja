@@ -1,0 +1,35 @@
+import "log"
+type P struct {
+	n Number
+	xs [Number]
+}
+let compute = fn(a: Number) -> Number {
+	let total = 1000
+	let b = 10
+	let p = P { n: 20, xs: [1, 300] }
+	let outer = fn(x: Number) -> Number {
+		if (x == 0) {
+			return 1
+		}
+		let k = x + b
+		let inner = fn(y: Number) -> Number {
+			if (y == 0) {
+				return k + a + total + p.n + p.xs[1]
+			}
+			return inner(y - 1) + outer(x - 1)
+		}
+		return inner(1)
+	}
+	return outer(2)
+}
+log.info("both use what is around them", compute(5))
+let deep = fn(k: Number) -> Number {
+	let loop = fn(n: Number, sum: Number) -> Number {
+		if (n == 0) {
+			return sum
+		}
+		return loop(n - 1, sum + k)
+	}
+	return loop(100000, 0)
+}
+log.info("tail calls keep what they captured", deep(3))

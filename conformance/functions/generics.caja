@@ -1,0 +1,13 @@
+import "log"
+type Box<T> struct {
+	value T
+}
+let unbox = fn<T>(box: Box<T>) -> T {
+	return box.value
+}
+let first = fn<T>(items: [T]) -> T {
+	return items[0]
+}
+log.info("number", unbox(Box::<Number> { value: 42 }) + 1)
+log.info("string", unbox(Box::<String> { value: "x" }))
+log.info("explicit", first::<Number>([3, 4]))

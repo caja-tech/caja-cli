@@ -1,0 +1,5 @@
+import "log"
+import "./lib/shapes" as shapes
+import { double } from "./lib/shapes"
+log.info("qualified", shapes.area(shapes.Square { side: 3 }))
+log.info("named", double(21))

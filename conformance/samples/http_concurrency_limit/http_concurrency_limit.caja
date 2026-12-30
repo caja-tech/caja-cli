@@ -1,0 +1,19 @@
+import "http" as http
+import "time"
+
+let router = http.newRouter()
+
+router.get("/slow", http.concurrencyLimiter(2, fn(req: http.Request) -> String {
+    return "global"
+})(fn(req: http.Request) -> http.Response {
+    time.sleep(time.milliseconds(500))
+    return http.ok("done")
+}))
+
+router.get("/custom-headers", http.concurrencyLimiter(2, fn(req: http.Request) -> String {
+    return "custom"
+})(fn(req: http.Request) -> http.Response {
+    return http.Response{status: 201, headers: {"X-Custom": "yes"}, body: "custom"}
+}))
+
+http.listen(router, 8099)

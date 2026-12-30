@@ -1,0 +1,8 @@
+import "log"
+let pick = fn(i: Number) -> Number {
+	let xs = [1, 2]
+	return xs[i]
+}
+let double = fn(n: Number) -> Number { return n * 2 }
+let indexes = [0, 1, 5, 0]
+log.info("never", indexes |>> pick |>> double)

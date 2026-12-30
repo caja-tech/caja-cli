@@ -1,0 +1,12 @@
+[INFO] len counts characters 3
+[INFO] charAt á
+[INFO] substring bcd
+[INFO] trim [Olá caja]
+[INFO] upper OLÁ
+[INFO] lower abc
+[INFO] split [a, b, c]
+[INFO] join a-b
+[INFO] replace a/b/c
+[INFO] contains true
+[INFO] startsWith true
+[INFO] endsWith false

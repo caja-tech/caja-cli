@@ -1,0 +1,10 @@
+[INFO] struct {"friend":{"friend":null,"name":"","tags":["b"]},"name":"Tom","tags":["a","é"]}
+[INFO] text "\"a\\b\"\n\t\u003cé\u003e\u0026"
+[INFO] numbers [1,-0.5,0]
+[INFO] map {"a":false,"b":true}
+[INFO] parsed {empty: {}, none: nil, ok: true, user: {ids: [1, 2.5], name: é
+}}
+[INFO] none nil
+[INFO] again {"empty":{},"none":null,"ok":true,"user":{"ids":[1,2.5],"name":"é\n"}}
+[INFO] empty {}
+[INFO] last wins {a: 2}

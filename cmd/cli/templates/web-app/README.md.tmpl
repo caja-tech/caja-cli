@@ -42,8 +42,8 @@ import it in
 `main.caja` (`import "pages/name" as name`) and append `name.page` to the
 `site` list. The navigation, the layout and the writer all pick it up from
 that one list. A page module only *builds* its page; writing files is
-`main.caja`'s job — which is also why `caja run -f pages/name.caja` still
-works for a quick check while `caja run -f main.caja` is refused.
+`main.caja`'s job, so `caja run -f pages/name.caja` is a quick check that a
+page compiles.
 
 **Assets:** put files in `assets/` and reference them as `assets/<name>` from
 a page (`image("assets/logo.svg", "Logo")`). Every build recreates

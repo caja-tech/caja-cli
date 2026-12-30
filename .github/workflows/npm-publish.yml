@@ -6,7 +6,65 @@ on:
       - 'v*'
 
 jobs:
+  # The runtime has parts in C, so each system builds its own.
+  runtime:
+    strategy:
+      matrix:
+        include:
+          - { package: darwin-arm64, runner: macos-15, target: aarch64-apple-darwin }
+          - { package: darwin-x64, runner: macos-15-intel, target: x86_64-apple-darwin }
+          # With musl, one file works on every distribution.
+          - { package: linux-x64, runner: ubuntu-24.04, target: x86_64-unknown-linux-musl }
+          - { package: linux-arm64, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+          - { package: win32-x64, runner: windows-2025, target: x86_64-pc-windows-msvc }
+          - { package: win32-arm64, runner: windows-11-arm, target: aarch64-pc-windows-msvc }
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      # Older versions of macOS than this one can't run it.
+      MACOSX_DEPLOYMENT_TARGET: '12.0'
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.25.5'
+
+      - name: Install the C compiler for musl
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+
+      - name: Build the runtime
+        working-directory: runtime
+        run: |
+          rustup target add ${{ matrix.target }}
+          CAJA_VERSION=${GITHUB_REF#refs/tags/v} cargo build --release --locked --target ${{ matrix.target }}
+          mkdir -p ../out
+          cp target/${{ matrix.target }}/release/caja-rt* ../out/
+          rm -f ../out/*.d ../out/*.pdb
+
+      - name: Check that a built program runs by itself
+        run: |
+          go build -o out/ ./cmd/cli
+          printf 'import "log"\nlog.info("sum", 0.1 + 0.2)\n' > sum.caja
+          ./out/cli build -f sum.caja
+          rm -r out/cli*
+          result=$(./sum)
+          echo "$result"
+          test "$result" = "[INFO] sum 0.3"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: runtime-${{ matrix.package }}
+          path: out/caja-rt*
+          if-no-files-found: error
+
   build-and-publish:
+    needs: runtime
     runs-on: ubuntu-latest
     permissions:
       id-token: write # Required for NPM to verify GitHub's identity
@@ -24,6 +82,11 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: '24'
+
+      - name: Get the runtimes
+        uses: actions/download-artifact@v8
+        with:
+          path: runtimes
 
       - name: Extract version and determine NPM tag
         id: extract_version
@@ -61,6 +124,10 @@ jobs:
                 echo "Building for $os $arch (GOOS=$GOOS GOARCH=$GOARCH)..."
             
                 CGO_ENABLED=0 GOOS=$GOOS GOARCH=$GOARCH go build -ldflags "-X main.Version=${VERSION}" -o "$PKG_DIR/bin/$BIN_NAME" ./cmd/cli
+
+                # An artifact doesn't keep who may run a file.
+                cp "runtimes/runtime-${os}-${arch}/caja-rt"* "$PKG_DIR/bin/"
+                chmod 755 "$PKG_DIR/bin/"*
             
                 cat <<EOF > "$PKG_DIR/package.json"
             {

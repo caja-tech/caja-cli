@@ -1,0 +1,46 @@
+import "log"
+import "array"
+
+type Cat struct { name String }
+type Dog struct { name String }
+union Pet = Cat | Dog
+
+let size = fn(n: Number) -> String {
+	return if (n < 10) { "small" } else if (n < 100) { "medium" } else { "large" }
+}
+log.info("sizes", [size(9), size(10), size(100)])
+
+let kind = fn(n: Number) -> String {
+	if (n < 0) {
+		return "negative"
+	} else if (n == 0) {
+		return "zero"
+	} else {
+		return "positive"
+	}
+}
+log.info("kinds", [kind(-1), kind(0), kind(1)])
+
+# Only the branch that is chosen runs.
+let count = fn(items: [Number]) -> Number {
+	return if (array.len(items) == 0) { 0 } else { items[0] + count(array.tail(items)) }
+}
+log.info("sum", count([1, 2, 3]))
+
+# A branch can have more statements, or leave the function.
+let half = fn(n: Number) -> Number {
+	let result = if (n % 2 != 0) { return -1 } else {
+		let halved = n / 2
+		halved
+	}
+	return result + 100
+}
+log.info("half", [half(3), half(4)])
+
+let yes = true
+let nothing = if (yes) { nil } else { Cat { name: "Tom" } }
+log.info("nil", nothing)
+let pet: Pet = if (yes) { Dog { name: "Rex" } } else { Cat { name: "Tom" } }
+log.info("pet", pet is Dog)
+log.info("list", if (yes) { [] } else { [1] })
+log.info("inside", "${if (yes) { 1 } else { 2 }} of ${1 + if (yes) { 1 } else { 2 }}")

@@ -1,3 +1,4 @@
+import "log"
 import "transitive_two" as two
 
-return two.get_value() + 10
+log.info("result", two.get_value() + 10)

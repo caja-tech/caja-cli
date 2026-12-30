@@ -1,0 +1,18 @@
+import "log"
+import "array"
+let total = fn(label: String, items: [Number]) -> String {
+	return "${label}=${items[0] + items[1]}"
+}
+let applyTo = fn(n: Number, f: fn(Number) -> Number) -> Number {
+	return f(n)
+}
+log.info("block", total("sum") {
+	7
+	8
+})
+log.info("lambda", applyTo(5) n => n * 2)
+log.info("block after a name", total(label: "sum") {
+	1
+	2
+})
+log.info("lambda after a name", applyTo(n: 6) n => n * 2)

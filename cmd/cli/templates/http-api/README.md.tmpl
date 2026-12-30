@@ -2,7 +2,7 @@
 
 A Caja **http-api** project — `main.caja` uses [`@caja/acerola`](https://www.npmjs.com/package/@caja/acerola)
 (route groups, table-driven routes, and middleware presets over the `http`
-builtin module) to declare routes, and compiles to a native Go binary.
+builtin module) to declare routes, and compiles to a single executable.
 
 `caja init` installed `@caja/acerola` for you via npm/bun when this project
 was created. If that step was skipped (no package manager found, offline, or
@@ -26,4 +26,5 @@ caja build
 ```
 
 Compiles `main.caja` to a native binary for your platform, which you can run
-directly or deploy anywhere that runs Go binaries.
+directly or deploy. It needs nothing else on the machine. Use `--os` and `--arch`
+to build for another system, such as `caja build --os linux --arch amd64`.

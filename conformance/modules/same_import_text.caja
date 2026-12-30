@@ -1,0 +1,4 @@
+import "log"
+import "./lib/left/main" as left
+import "./lib/right/main" as right
+log.info("names", [left.name(), right.name()])

@@ -1,0 +1,8 @@
+import "log"
+import "http"
+type Task struct {
+	name String
+	run fn() -> Number
+}
+let task = Task { name: "a", run: fn() -> Number { return 1 } }
+log.info("task", http.toJSON(task))

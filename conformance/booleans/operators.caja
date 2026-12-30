@@ -1,0 +1,12 @@
+import "log"
+let yes = true
+let no = false
+log.info("and", [yes and yes, yes and no, no and yes, no and no])
+log.info("or", [yes or yes, yes or no, no or yes, no or no])
+log.info("xor", [yes xor yes, yes xor no, no xor yes, no xor no])
+log.info("not", !no)
+log.info("eq", yes == no)
+log.info("chained", yes and yes or no)
+if ((yes or no) and (yes xor no)) {
+	log.info("in a condition", yes)
+}

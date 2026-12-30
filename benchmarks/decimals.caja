@@ -1,0 +1,10 @@
+import "log"
+import "math"
+# Prices with taxes and interest: every step has decimals, and some round.
+let grow = fn(n: Number, balance: Number, taxes: Number) -> Number {
+	if (n == 0) { return balance + taxes }
+	let interest = balance * 0.0375 / 365
+	let tax = interest * 0.15
+	return grow(n - 1, math.floor((balance + interest - tax) * 100) / 100, taxes + tax)
+}
+log.info("decimals", grow(30000, 1250.75, 0))

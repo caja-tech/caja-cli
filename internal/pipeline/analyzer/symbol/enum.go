@@ -9,11 +9,9 @@ import (
 // `enum CSSProperty { Padding = "padding", Margin = "margin" }` infers a
 // String backing type). Members maps each member name to its literal value
 // (e.g. "Padding" -> "padding"), used both for member-lookup during
-// analysis and directly by the compiler to emit the member's value at
-// codegen time — an enum has no distinct Go runtime type of its own, it
-// erases to its backing type (see transpiler.go's mapSymbolToGoType, which
-// deliberately has no EnumSymbol case and so falls through to the generic
-// Type()-based switch below).
+// analysis and directly by the IL generator to emit the member's value — an
+// enum has no type of its own when the program runs, it erases to its backing
+// type.
 //
 // The asymmetric subtyping rule that makes this useful — an enum value
 // widens implicitly to its backing type, but a bare backing-type value does
@@ -44,7 +42,7 @@ func NewEnumSymbol(name string, members map[string]string, backingType environme
 // Type forwards to the enum's backing primitive type. This is what lets an
 // enum value flow anywhere its backing type is expected almost "for free"
 // (map values, string.concat arguments, ...) via the generic Type()-based
-// switches used throughout the analyzer and compiler — see the doc comment
+// switches used throughout the analyzer and IL generator — see the doc comment
 // above for the one place (BasicSymbol.Equals) this forwarding needs an
 // explicit counterpart to actually take effect, since Equals (not Type())
 // is what parameter/assignment type-checking actually calls.
@@ -62,6 +60,10 @@ func (es *EnumSymbol) Type() environment.ObjectType {
 func (es *EnumSymbol) Equals(other Symbol) bool {
 	if es.BackingType == environment.ANY_OBJ || other.Type() == environment.ANY_OBJ {
 		return true
+	}
+
+	if constraint, ok := other.(*ConstraintSymbol); ok {
+		return es.Equals(constraint.BaseType)
 	}
 
 	otherEnum, ok := other.(*EnumSymbol)

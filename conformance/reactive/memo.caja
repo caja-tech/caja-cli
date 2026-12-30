@@ -1,0 +1,12 @@
+import "log"
+let square = memo fn(n: Number) -> Number {
+	log.info("computing", n)
+	return n * n
+}
+let active n = 2
+let active result = square(react n)
+log.info("first", result)
+n = 3
+log.info("changed", result)
+n = 2
+log.info("back", result)

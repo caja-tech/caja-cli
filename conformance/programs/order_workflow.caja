@@ -1,0 +1,168 @@
+# The life of an order, and a search through every order of events for one that
+# breaks a rule.
+import "log"
+import "array"
+import "date"
+import "./lib/lists"
+
+enum Status {
+	Draft = "draft",
+	Placed = "placed",
+	Paid = "paid",
+	Shipped = "shipped",
+	Delivered = "delivered",
+	Cancelled = "cancelled",
+	Refunded = "refunded",
+}
+
+type Place struct { items Number }
+type Pay struct { amount Number }
+type Ship struct { carrier String }
+type Deliver struct { on Date }
+type Cancel struct { reason String }
+type Refund struct {
+	amount Number
+	on Date
+}
+
+union Event = Place | Pay | Ship | Deliver | Cancel | Refund
+
+type Order struct {
+	id String
+	status Status
+	total Number
+	paid Number
+	refunded Number
+	delivered Date?
+	history [String]
+}
+
+type Result struct {
+	order Order
+	error String
+}
+
+const REFUND_DAYS = 30
+
+# The order with another status, and with a line about it in the history.
+let accept = fn(order: Order, status: Status, note: String) -> Result {
+	let next = order
+	next.status = status
+	next.history = array.push(order.history, "${status}: ${note}")
+	return Result { order: next, error: "" }
+}
+
+let reject = fn(order: Order, why: String) -> Result {
+	return Result { order: order, error: why }
+}
+
+let place = fn(event: Place, order: Order) -> Result {
+	if (order.status != Status.Draft) { return reject(order, "already placed") }
+	if (event.items <= 0) { return reject(order, "no items") }
+	return accept(order, Status.Placed, "${event.items} items")
+}
+
+let pay = fn(event: Pay, order: Order) -> Result {
+	if (order.status != Status.Placed) { return reject(order, "only a placed order can be paid") }
+	if (event.amount <= 0) { return reject(order, "nothing paid") }
+	if (order.paid + event.amount > order.total) { return reject(order, "paid too much") }
+	let paid = order.paid + event.amount
+	let result = accept(order, if (paid == order.total) { Status.Paid } else { Status.Placed }, "paid ${event.amount}")
+	result.order.paid = paid
+	return result
+}
+
+let ship = fn(event: Ship, order: Order) -> Result {
+	if (order.status != Status.Paid) { return reject(order, "only a paid order can be shipped") }
+	return accept(order, Status.Shipped, "with ${event.carrier}")
+}
+
+let deliver = fn(event: Deliver, order: Order) -> Result {
+	if (order.status != Status.Shipped) { return reject(order, "only a shipped order can be delivered") }
+	let result = accept(order, Status.Delivered, "on ${event.on}")
+	result.order.delivered = event.on
+	return result
+}
+
+let cancel = fn(event: Cancel, order: Order) -> Result {
+	if (order.status != Status.Draft and order.status != Status.Placed and order.status != Status.Paid) {
+		return reject(order, "too late to cancel")
+	}
+	let result = accept(order, Status.Cancelled, event.reason)
+	result.order.refunded = order.paid
+	return result
+}
+
+let refund = fn(event: Refund, order: Order) -> Result {
+	if (order.status != Status.Delivered) { return reject(order, "only a delivered order can be refunded") }
+	let delivered = order.delivered
+	if (delivered == nil) { return reject(order, "no day of delivery") }
+	if (event.on > date.addDays(delivered, REFUND_DAYS)) { return reject(order, "too late to refund") }
+	if (order.refunded + event.amount > order.paid) { return reject(order, "refunded too much") }
+	let refunded = order.refunded + event.amount
+	let result = accept(order, if (refunded == order.paid) { Status.Refunded } else { Status.Delivered }, "refunded ${event.amount}")
+	result.order.refunded = refunded
+	return result
+}
+
+let apply = fn(order: Order, event: Event) -> Result {
+	let placing = event is Place
+	if (placing != nil) { return place(placing, order) }
+	let paying = event is Pay
+	if (paying != nil) { return pay(paying, order) }
+	let shipping = event is Ship
+	if (shipping != nil) { return ship(shipping, order) }
+	let delivering = event is Deliver
+	if (delivering != nil) { return deliver(delivering, order) }
+	let cancelling = event is Cancel
+	if (cancelling != nil) { return cancel(cancelling, order) }
+	let refunding = event is Refund
+	if (refunding != nil) { return refund(refunding, order) }
+	return reject(order, "unknown event")
+}
+
+let start = Order { id: "A1", status: Status.Draft, total: 100, paid: 0, refunded: 0, delivered: nil, history: [] }
+let events: [Event] = [
+	Place { items: 2 },
+	Pay { amount: 40 },
+	Pay { amount: 60 },
+	Ship { carrier: "DHL" },
+	Deliver { on: '2026-03-01' },
+	Refund { amount: 30, on: '2026-03-31' },
+	Refund { amount: 1, on: '2026-04-01' },
+	Cancel { reason: "changed my mind" },
+]
+
+type Search struct {
+	visited Number
+	accepted Number
+	broken [String]
+}
+
+let broken = fn(before: Order, after: Order) -> String {
+	if (after.paid > after.total) { return "paid more than the total" }
+	if (after.refunded > after.paid) { return "refunded more than was paid" }
+	if (after.status == Status.Shipped and after.paid != after.total) { return "shipped unpaid" }
+	if (after.status == Status.Cancelled and after.refunded != after.paid) { return "kept money" }
+	if (array.len(after.history) < array.len(before.history)) { return "lost history" }
+	return ""
+}
+
+let search = fn(order: Order, events: [Event], depth: Number, sofar: Search) -> Search {
+	if (depth == 0) { return sofar }
+	return lists.reduce(events, fn(event: Event, sum: Search) -> Search {
+		let result = apply(order, event)
+		if (result.error != "") {
+			return Search { visited: sum.visited + 1, accepted: sum.accepted, broken: sum.broken }
+		}
+		let problem = broken(order, result.order)
+		let problems = array.copy(sum.broken)
+		if (problem != "") { problems = array.push(problems, problem) }
+		let next = Search { visited: sum.visited + 1, accepted: sum.accepted + 1, broken: problems }
+		return search(result.order, events, depth - 1, next)
+	}, sofar)
+}
+
+let end = lists.reduce(events, fn(e: Event, r: Result) -> Result { return apply(r.order, e) }, Result { order: start, error: "" })
+log.info("end", end)
+log.info("search", search(start, events, 8, Search { visited: 0, accepted: 0, broken: [] }))

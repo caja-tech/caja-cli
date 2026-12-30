@@ -1,0 +1,20 @@
+causes.caja:17    log.info("box", 2)  because
+  causes.caja:13    call causes.clamp(x = 50, limit = 3)
+  causes.caja:8       x > limit is true
+  causes.caja:9       result = 3  # limit
+  causes.caja:11      return 3  # result
+  causes.caja:13    other = 3  # causes.clamp(50, 3)
+  causes.caja:14    box = Box { size: 1 }
+  causes.caja:15    call causes.clamp(x = 2, limit = 3)
+  causes.caja:6       result = 2  # x
+  causes.caja:8       x > limit is false
+  causes.caja:11      return 2  # result
+  causes.caja:15    box.size = 2  # causes.clamp(2, 3)
+  causes.caja:16    other > 1 is true
+causes.caja:19    log.info("constant", 1)
+causes.caja:20    log.info("other", 3)  because
+  causes.caja:13    call causes.clamp(x = 50, limit = 3)
+  causes.caja:8       x > limit is true
+  causes.caja:9       result = 3  # limit
+  causes.caja:11      return 3  # result
+  causes.caja:13    other = 3  # causes.clamp(50, 3)

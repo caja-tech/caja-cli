@@ -1,0 +1,10 @@
+import "log"
+const rate = 0.5
+const unused = 1
+let half = fn(x: Number) -> Number { return x * rate }
+let quarter = fn(x: Number) -> Number {
+	let again = fn(y: Number) -> Number { return half(y) }
+	return again(half(x))
+}
+log.info("direct", rate)
+log.info("through functions", quarter(10))

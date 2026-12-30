@@ -1,0 +1,15 @@
+import "log"
+let fib = fn(n: Number) -> Number {
+	if (n < 2) { return n }
+	let a = async fib(n - 1)
+	let b = async fib(n - 2)
+	await a & b
+	let x = unwrap a
+	let y = unwrap b
+	return x + y
+}
+let task = async fib(12)
+let result = unwrap task
+log.info("fib", result)
+let again = unwrap task
+log.info("again", again + 1)

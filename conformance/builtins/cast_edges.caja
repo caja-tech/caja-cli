@@ -1,0 +1,22 @@
+import "log"
+import "cast"
+import "time"
+log.info("signed text", cast.to("-0.5", 0))
+log.info("plus", cast.to("+7", 0))
+log.info("exponent", cast.to("1.5e3", 0))
+log.info("empty text", cast.to("", 7))
+log.info("spaces", cast.to(" 1", 7))
+log.info("boolean to number", cast.to(true, 7))
+log.info("boolean to text", cast.to(false, ""))
+log.info("number to boolean", cast.to(1, false))
+log.info("other number to boolean", cast.to(2, false))
+log.info("letter to boolean", cast.to("T", false))
+log.info("word to boolean", cast.to("yes", true))
+log.info("same type", cast.to("é", ""))
+log.info("a value that could be nil", cast.to(time.parseDuration("1s"), time.seconds(5)))
+log.info("nil", cast.to(time.parseDuration("x"), time.seconds(5)))
+log.info("date to text", cast.to('2028-02-29', ""))
+let day = cast.to("2028-02-29", '2026-01-01')
+log.info("text to date", cast.to(day, ""))
+let none = cast.to("2027-02-29", '2026-01-01')
+log.info("no such day", cast.to(none, ""))

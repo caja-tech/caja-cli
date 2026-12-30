@@ -1,0 +1,8 @@
+[INFO] a [1, 2]
+[INFO] b [9, 2]
+[INFO] m {k: 1}
+[INFO] n {k: 2}
+[INFO] s [1]
+[INFO] t [7]
+[INFO] changed [100, 2]
+[INFO] a after call [1, 2]

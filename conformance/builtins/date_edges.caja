@@ -1,0 +1,24 @@
+import "log"
+import "date"
+import "cast"
+let show = fn(name: String, d: Date) -> Nothing {
+	log.info(name, cast.to(d, ""))
+}
+show("leap day", date.new(2028, 2, 29))
+show("no leap day", date.new(2100, 2, 29))
+show("leap century", date.new(2000, 2, 29))
+show("month 13", date.new(2026, 13, 1))
+show("day 0", date.new(2026, 3, 0))
+show("negative day", date.new(2026, 1, -1))
+show("first day", '0000-01-01')
+show("last day", date.new(9999, 12, 31))
+show("parsed", date.parse("2026-12-28"))
+show("over a year's end", date.addDays('2026-12-31', 1))
+show("back", date.addDays('2028-03-01', -1))
+log.info("backwards", date.diffDays('2026-12-28', '2026-12-25'))
+log.info("same day", date.diffDays('2026-12-28', '2026-12-28'))
+log.info("a leap year", date.diffDays('2028-01-01', '2029-01-01'))
+log.info("before 1970", date.year('1969-12-31'))
+log.info("Sunday", date.weekday('2026-12-27'))
+log.info("Saturday", date.weekday('1600-01-01'))
+log.info("equal", date.new(2026, 1, 32) == '2026-02-01')

@@ -21,6 +21,8 @@ run = """
 echo "Building {{env.BINARY_NAME}}..."
 mkdir -p {{env.BIN_DIR}}
 go build -ldflags "-X main.Version={{env.VERSION}}" -o {{env.BIN_DIR}}/{{env.BINARY_NAME}} {{env.CMD_PATH}}
+(cd runtime && CAJA_VERSION={{env.VERSION}} cargo build --release)
+cp runtime/target/release/caja-rt {{env.BIN_DIR}}/
 """
 
 [tasks.test]

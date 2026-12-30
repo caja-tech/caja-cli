@@ -1,0 +1,15 @@
+import "log"
+import "date"
+type Event struct {
+	day Date
+}
+let inside = fn() -> Number {
+	let d = '2026-12-28'
+	return date.day(d)
+}
+log.info("in a function", inside())
+let event = Event { day: '2026-12-28' }
+log.info("in a struct", date.month(event.day))
+let days = ['2026-12-28']
+log.info("in an array", date.day(days[0]))
+log.info("as an argument", date.year('2026-12-28'))

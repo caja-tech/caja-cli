@@ -1,0 +1,25 @@
+[INFO] early [0, 5]
+[INFO] inside [-1, 5]
+[INFO] value [0, 8]
+[INFO] both [0, 3]
+[INFO] and [false, false, true]
+[INFO] or [true, true, false]
+[INFO] not [0, 5]
+[INFO] default [7, 5]
+[INFO] field [not yet, on 2026-01-06, late: true]
+[INFO] union [3, -2, -1]
+[INFO] closure [[1], [6]]
+[INFO] list [1, nil, 3, nil]
+[INFO] map {a: 1, b: nil}
+[INFO] nilmap nil
+[INFO] fn [5, 6]
+[INFO] again 3
+[INFO] write Coupon { percent: 50, code: nil }
+[INFO] index [0, 5]
+[INFO] json 1
+[INFO] bad [nil, nil]
+[INFO] tojson {"coupon":null,"delivered":null,"tags":[null,"a"]}
+[INFO] nested Box { v: Box { v: 4 } }
+[INFO] type argument [nil, 3]
+[INFO] skip [nil, a]
+[INFO] constraint nil

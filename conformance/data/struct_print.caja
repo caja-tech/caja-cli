@@ -1,0 +1,6 @@
+import "log"
+type Point struct {
+	x Number
+	y Number
+}
+log.info("point", Point { y: 2, x: 1 })

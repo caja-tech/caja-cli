@@ -1,0 +1,19 @@
+import "log"
+import "time"
+import "date"
+import "math"
+import "array"
+let start = time.now()
+time.sleep(time.milliseconds(20))
+let passed = time.since(start)
+log.info("slept", time.toMilliseconds(passed) >= 20)
+log.info("not for long", time.toSeconds(passed) < 10)
+log.info("goes on", time.after(time.now(), start))
+log.info("this century", date.year(date.today()) >= 2026)
+let roll = fn(n: Number) -> Number { return math.rand() }
+let rolls = [1, 2, 3, 4, 5, 6, 7, 8] |>> roll
+let inRange = fn(n: Number) -> Boolean { return math.floor(n) == 0 }
+log.info("in range", rolls |>> inRange)
+log.info("all the same", rolls[0] == rolls[1] and rolls[1] == rolls[2])
+let next = math.rand
+log.info("as a value", inRange(next()))

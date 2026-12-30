@@ -966,8 +966,7 @@ func (ae *AsyncExpression) String() string       { return "async " + ae.Right.St
 // positional restriction as AsyncExpression (only legal as the value of a
 // let/const/return statement or as a bare statement). Right must evaluate to
 // an async value; this extracts its underlying value, blocking until the
-// task is done if it isn't already (in the interpreter this is a no-op,
-// since v1 evaluates async work eagerly and serially — see evaluator.go).
+// task is done if it isn't already.
 // Kept as a separate keyword from `await` on purpose: `await` is a pure
 // synchronization barrier that never produces a value, while `unwrap` is the
 // only construct that extracts a value out of an async handle.

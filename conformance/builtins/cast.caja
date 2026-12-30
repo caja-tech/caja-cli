@@ -1,0 +1,6 @@
+import "log"
+import "cast"
+log.info("text to number", cast.to("10.5", 0) + 1)
+log.info("bad number", cast.to("hello", 7))
+log.info("number to text", cast.to(10.5, "") + "!")
+log.info("text to boolean", cast.to("true", false))

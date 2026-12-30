@@ -1,0 +1,7 @@
+import "log"
+let noisy = fn(label: String, value: Boolean) -> Boolean {
+	log.info("evaluated", label)
+	return value
+}
+log.info("and", noisy("a", false) and noisy("b", true))
+log.info("or", noisy("c", true) or noisy("d", true))

@@ -1,0 +1,13 @@
+import "log"
+let a = 7
+let b = 2
+log.info("add", a + b)
+log.info("sub", b - a)
+log.info("mul", a * b)
+log.info("div", a / b)
+log.info("mod", a % b)
+log.info("mod keeps the sign of the dividend", -a % 3)
+log.info("pow", a ^ b)
+log.info("precedence", a + b * 3)
+log.info("grouping", (a + b) * 3)
+log.info("negate", -(a - b))

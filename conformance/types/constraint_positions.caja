@@ -1,0 +1,29 @@
+import "log"
+type Person struct {
+	age Number
+}
+define Adult constraints Person with: fn(p: Person) -> Boolean { return p.age >= 18 }
+define Positive constraints Number with: fn(n: Number) -> Boolean { return n > 0 }
+type Team struct {
+	lead Adult?
+}
+let isAdult = fn(a: Adult?) -> Boolean { return a != nil }
+let check = fn(p: Person) -> Adult? { return p }
+let ana = Person { age: 20 }
+let bob = Person { age: 10 }
+log.info("argument", isAdult(ana))
+log.info("argument", isAdult(bob))
+log.info("result", check(ana)?.age)
+log.info("result", check(bob)?.age)
+let team = Team { lead: bob }
+log.info("field", team.lead)
+team.lead = ana
+log.info("write", team.lead)
+let list: [Adult?] = [ana, bob]
+log.info("elements", list)
+let someone: Adult? = ana
+someone = bob
+log.info("assigned", someone)
+let count: Positive? = 5
+let debt: Positive? = -5
+log.info("numbers", [count, debt])

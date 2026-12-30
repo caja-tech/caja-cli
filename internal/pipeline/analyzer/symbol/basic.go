@@ -30,6 +30,10 @@ func (bs *BasicSymbol) Equals(other Symbol) bool {
 		return true
 	}
 
+	if constraint, ok := other.(*ConstraintSymbol); ok {
+		return bs.Equals(constraint.BaseType)
+	}
+
 	if enumSymbol, ok := other.(*EnumSymbol); ok {
 		return bs.symbolType == enumSymbol.BackingType
 	}

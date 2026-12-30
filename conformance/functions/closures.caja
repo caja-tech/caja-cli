@@ -1,0 +1,14 @@
+import "log"
+let multiplier = fn(factor: Number) -> fn(Number) -> Number {
+	return fn(x: Number) -> Number {
+		return x * factor
+	}
+}
+let double = multiplier(2)
+let triple = multiplier(3)
+log.info("double", double(10))
+log.info("triple", triple(10))
+let apply = fn(f: fn(Number, Number) -> Number, a: Number, b: Number) -> Number {
+	return f(a, b)
+}
+log.info("lambda", apply((x, y) => x - y, 10, 3))

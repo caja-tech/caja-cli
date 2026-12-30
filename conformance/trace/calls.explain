@@ -1,0 +1,19 @@
+calls.caja:12    log.info("closure", 4)  because
+  calls.caja:10    call calls.sum(n = 2, total = 0)
+  calls.caja:3       n == 0 is false
+  calls.caja:4       call again calls.sum(n = 1, total = 2)
+  calls.caja:3       n == 0 is false
+  calls.caja:4       call again calls.sum(n = 0, total = 3)
+  calls.caja:3       n == 0 is true
+  calls.caja:3       return 3  # total
+  calls.caja:10    s = 3  # calls.sum(2, 0)
+  calls.caja:11    call calls.adder(step = 1)
+  calls.caja:7       return fn calls.adder.fn1
+  calls.caja:11    next = fn calls.adder.fn1  # calls.adder(1)
+  calls.caja:12    call calls.adder.fn1(x = 3)
+  calls.caja:7       return 4  # x + step
+calls.caja:13    log.info("memo", 32)  because
+  calls.caja:13    call calls.square(x = 4)
+  calls.caja:9       return 16  # x * x
+  calls.caja:13    call calls.square(x = 4)
+  calls.caja:13      return 16  # kept from an earlier call

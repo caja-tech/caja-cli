@@ -1,0 +1,9 @@
+import "log"
+let greet = fn(name: String, greeting: String) -> String {
+	return "${greeting}, ${name}"
+}
+log.info("named", greet(name: "Ana", greeting: "Hello"))
+log.info("mixed", greet("Bob", greeting: "Hi"))
+log.info("piped", "Dee" |> greet(greeting: "Yo"))
+let same = fn<T>(value: T) -> T { return value }
+log.info("generic", same(value: 42))

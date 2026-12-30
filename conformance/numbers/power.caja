@@ -1,0 +1,9 @@
+import "log"
+let two = 2
+let negative = -8
+log.info("whole", two ^ 10)
+log.info("negative power", two ^ -2)
+log.info("root", 16 ^ 0.5)
+log.info("right to left or left to right", two ^ 3 ^ 2)
+log.info("odd power of a negative", negative ^ 3)
+log.info("zero to the zero", 0 ^ 0)

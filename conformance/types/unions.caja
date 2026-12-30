@@ -1,0 +1,17 @@
+import "log"
+type Cat struct {
+	name String
+}
+type Dog struct {
+	name String
+}
+union Animal = Cat | Dog
+let describe = fn(a: Animal) -> String {
+	let cat: Cat? = a is Cat
+	if (cat != nil) {
+		return "a cat"
+	}
+	return "not a cat"
+}
+log.info("cat", describe(Cat { name: "Tom" }))
+log.info("dog", describe(Dog { name: "Rex" }))

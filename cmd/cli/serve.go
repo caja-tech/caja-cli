@@ -1,23 +1,15 @@
 package main
 
 import (
-	"caja-cli/internal/pipeline/compiler"
 	"caja-cli/internal/project"
 	"fmt"
 	"mime"
 	"net/http"
 	"path/filepath"
-	"runtime"
 
 	"github.com/spf13/cobra"
 )
 
-// buildWebAppServer builds filePath as a static-page project: a native
-// compile (no GOOS/GOARCH override, unlike buildBrowserPageServer), then
-// runs the resulting generator binary once so its doc.write calls populate
-// the project's dist/ directory, then returns a plain *http.Server rooted
-// there. A static-page
-// project's main.caja is never expected to import browser.
 func init() {
 	// Go's mime table has no entry for .webmanifest, so a manifest would go
 	// out as text/plain. Browsers mostly tolerate that, but Chrome logs a
@@ -26,23 +18,11 @@ func init() {
 	_ = mime.AddExtensionType(".webmanifest", "application/manifest+json")
 }
 
+// buildWebAppServer generates the files of a web app, and returns a server for
+// them.
 func buildWebAppServer(filePath string, port int) (server *http.Server, url string, err error) {
-	goCode, err := transpileCajaFile(filePath)
-	if err != nil {
-		return nil, "", err
-	}
-
-	outBin, _, _, _, err := resolveOutputBin(filePath, "", "", runtime.GOOS, runtime.GOARCH)
-	if err != nil {
-		return nil, "", err
-	}
-
-	if err := compiler.Compile(goCode, outBin, compiler.CompileOptions{}); err != nil {
-		return nil, "", err
-	}
-
 	projectDir := filepath.Dir(filePath)
-	if err := generateWebApp(outBin, projectDir); err != nil {
+	if err := buildWebApp(filePath, projectDir); err != nil {
 		return nil, "", err
 	}
 

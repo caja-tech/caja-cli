@@ -1,0 +1,4 @@
+import "log"
+let share = fn(total: Number, people: Number) -> Number { return total / people }
+log.info("two", share(10, 2))
+log.info("nobody", share(10, 0))

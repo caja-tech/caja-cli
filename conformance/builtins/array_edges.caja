@@ -1,0 +1,21 @@
+import "log"
+import "array"
+let none: [Number] = []
+log.info("len", array.len(none))
+log.info("pop", array.pop(none))
+log.info("tail", array.tail(none))
+log.info("tail of one", array.tail([1]))
+log.info("join", array.join(none, none))
+log.info("copy", array.copy(none))
+log.info("slice of nothing", array.slice(none, 0, 0))
+let xs = [1, 2, 3]
+log.info("whole slice", array.slice(xs, 0, 3))
+log.info("empty slice", array.slice(xs, 3, 3))
+log.info("past the end", array.slice(xs, 1, 4))
+log.info("before the start", array.slice(xs, -1, 2))
+log.info("backwards", array.slice(xs, 2, 1))
+log.info("nested", array.last(array.push([[1], [2]], [3])))
+let copy = array.copy(xs)
+copy[0] = 9
+log.info("copy changed", copy)
+log.info("original", xs)

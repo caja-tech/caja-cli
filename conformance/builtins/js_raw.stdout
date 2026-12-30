@@ -1,0 +1,6 @@
+[INFO] script console.log("olá")
+[INFO] len 18
+[INFO] text <script>console.log("olá")</script>
+[INFO] template f(`1 + 1 = ${1 + 1}`)
+	g('x')
+[INFO] contains true

@@ -1,3 +1,4 @@
+import "log"
 import "./test_nullable_struct_module" as mod
 
 let n = mod.createNode()
@@ -16,4 +17,4 @@ if (y != nil) {
 	return 0
 }
 
-return x
+log.info("result", x)

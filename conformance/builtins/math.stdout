@@ -1,0 +1,9 @@
+[INFO] abs 5.5
+[INFO] sqrt 4
+[INFO] pow 1024
+[INFO] floor -2
+[INFO] ceil 2
+[INFO] round half up 3
+[INFO] round half down -3
+[INFO] min 1
+[INFO] max 2

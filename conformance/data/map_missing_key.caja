@@ -1,0 +1,3 @@
+import "log"
+let ages = {"ana": 20}
+log.info("missing", ages["zzz"])

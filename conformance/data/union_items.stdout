@@ -1,0 +1,5 @@
+[INFO] variable [Cat { name: Tom }, Dog { name: Rex }]
+[INFO] map {Rex: Dog { name: Rex }, Tom: Cat { name: Tom }}
+[INFO] field Home { pets: [Dog { name: Rex }, Cat { name: Tom }] }
+[INFO] result [Cat { name: Tom }, Dog { name: Rex }]
+[INFO] argument 3

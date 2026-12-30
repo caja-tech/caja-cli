@@ -1,0 +1,18 @@
+[INFO] ok 200
+[INFO] body é
+[INFO] headers {}
+[INFO] text 201
+[INFO] body 
+[INFO] headers {}
+[INFO] notFound 404
+[INFO] body a
+[INFO] headers {}
+[INFO] badRequest 400
+[INFO] body b
+[INFO] headers {}
+[INFO] serverError 500
+[INFO] body c
+[INFO] headers {}
+[INFO] json 200
+[INFO] body {"a":[1,2]}
+[INFO] headers {Content-Type: application/json}

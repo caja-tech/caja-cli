@@ -1,0 +1,10 @@
+import "log"
+let next = fn(x: Number) -> Number {
+	log.info("next", x)
+	return x + 1
+}
+let a = 1
+a
+a == 2
+next(a)
+a + next(2)

@@ -1,0 +1,17 @@
+import "log"
+import "http"
+type Pet struct {
+	name String
+	tags [String]
+	friend Pet?
+}
+log.info("struct", http.toJSON(Pet { name: "Tom", tags: ["a", "é"], friend: Pet { name: "", tags: ["b"], friend: nil } }))
+log.info("text", http.toJSON("\"a\\b\"\n\t<é>&"))
+log.info("numbers", http.toJSON([1, -0.5, 0]))
+log.info("map", http.toJSON({"b": true, "a": false}))
+let data = http.parseJSON(" {\"user\": {\"name\": \"\\u00e9\\n\", \"ids\": [1, 2.5]}, \"none\": null, \"ok\": true, \"empty\": {}} ")
+log.info("parsed", data)
+log.info("none", data["none"])
+log.info("again", http.toJSON(data))
+log.info("empty", http.parseJSON("{}"))
+log.info("last wins", http.parseJSON("{\"a\": 1, \"a\": 2}"))

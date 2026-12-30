@@ -14,6 +14,8 @@ type ScopeEntry struct {
 	IsImport        bool
 	FilePath        string
 	IsMoved         bool
+	// IsParameter tells a parameter from other constants, for messages.
+	IsParameter bool
 	// WildcardModules records the bound module names (the alias when `as` was
 	// used, since that is what the reader must type to qualify) that
 	// wildcard-imported this name. Empty means the binding is explicit — a
@@ -159,6 +161,14 @@ func (a *Analyzer) declare(name string, sym symbol.Symbol, isConstant bool, defT
 	a.scopes[last][name] = ScopeEntry{Sym: sym, IsConstant: isConstant, FunctionDepth: a.functionDepth, DefinitionToken: defToken, FilePath: filePath}
 }
 
+// markParameter notes that the name just declared is a parameter.
+func (a *Analyzer) markParameter(name string) {
+	last := len(a.scopes) - 1
+	entry := a.scopes[last][name]
+	entry.IsParameter = true
+	a.scopes[last][name] = entry
+}
+
 // declareImport registers an imported variable name in the current scope.
 func (a *Analyzer) declareImport(name string, sym symbol.Symbol, isConstant bool, defToken lexer.Token, filePath string) {
 	last := len(a.scopes) - 1
@@ -168,9 +178,8 @@ func (a *Analyzer) declareImport(name string, sym symbol.Symbol, isConstant bool
 
 // declareWildcardImport registers a name brought in by `import * from mod`.
 // It writes the same entry declareImport does — IsImport plus FilePath are
-// what make codegen work, since the transpiler derives the emitted Go name as
-// sanitizeIdentifier(FilePath) + "_" + name — and additionally tags the entry
-// with the module it came from, so a second wildcard offering the same name
+// what tell the IL generator which module the name belongs to — and
+// additionally tags the entry with the module it came from, so a second wildcard offering the same name
 // can be detected as ambiguous.
 //
 // filePath must be the import specifier (modPath), matching what the
@@ -215,12 +224,6 @@ func (a *Analyzer) markWildcardAmbiguous(name, moduleName string) {
 		a.scopes[i][name] = entry
 		return
 	}
-}
-
-// GetGlobalType retrieves a type from the global type registry, which may be
-// the definition of a generic one
-func (a *Analyzer) GetGlobalType(name string) (symbol.Symbol, bool) {
-	return a.findTypeSymbolInTypesRaw(name)
 }
 
 // markVarMoved marks a variable as moved in its declaration scope.

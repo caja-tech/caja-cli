@@ -79,13 +79,13 @@ if (a > 5) {
 			name: "Explicit type at variable declaration with custom type and structs",
 			input: `
 type MyType fn(Number) -> Number
-let a: MyType = nil
+let a: MyType? = nil
 
 type Person struct {
 	name String
 	age Number
 }
-let b: Person = nil
+let b: Person? = nil
 `,
 			expectedErrors: []string{},
 		},
@@ -484,7 +484,7 @@ f(myStruct)
 return myStruct.value
 `,
 			expectedErrors: []string{
-				"semantic error: cannot mutate property/index of constant variable 's'",
+				"semantic error: cannot change the parameter 's'",
 			},
 		},
 		{
@@ -2541,8 +2541,8 @@ func analyzeLastLetValue(t *testing.T, input string) (*Analyzer, ast.Expression)
 //     whose "" value is a *meaningful* answer (a same-file top-level
 //     function), so only the boolean distinguishes that from "this property
 //     expression was never resolved via UFCS at all". A consumer that
-//     collapsed the two would route a local function's codegen through the
-//     module path (or vice versa).
+//     collapsed the two would look for a local function in a module
+//     (or vice versa).
 func TestUFCSRecordsResolutionForConsumers(t *testing.T) {
 	tests := []struct {
 		name string
@@ -3667,7 +3667,7 @@ func TestAsyncAwaitAnalyzer(t *testing.T) {
 			// Deliberately no `await p` barrier before `unwrap p` here: unwrap
 			// is safe to call directly on its own, without any preceding
 			// await. It carries its own synchronization — see
-			// transpileUnwrapExpression, which compiles it to `<-p.done`
+			// the runtime, which waits for the task
 			// before ever reading `p.val` — so there is no race condition to
 			// guard against. `await` is an independent, optional barrier for
 			// a different purpose (e.g. waiting on several tasks before
@@ -3760,7 +3760,7 @@ let x = 1 + unwrap p
 		// explicit let/const types, etc.) blind to the fact that a value was
 		// still an un-unwrapped async handle rather than its eventual value.
 		// That let code like `let p = async computeNum(); let x = p + 1`
-		// type-check as valid Number arithmetic, when the runtime/transpiled
+		// type-check as valid Number arithmetic, when the running
 		// value is actually a task handle — silently bypassing the
 		// synchronization unwrap/await exist to enforce. Fixed by giving
 		// AsyncSymbol its own distinct Type() (environment.ASYNC_OBJ); these
@@ -3798,7 +3798,7 @@ let compute = fn() -> Number { return 5 }
 let p = async compute()
 let arr = [p, 2]
 `,
-			expectedErrors: []string{"type error: array elements must have the same type, expected Async, got Number"},
+			expectedErrors: []string{"type error: array elements must have the same type, expected async Number, got Number"},
 		},
 		{
 			name: "using an async value directly with a unary operator (without unwrap) is a semantic error",
@@ -4229,7 +4229,7 @@ let wait = seconds(2)
 // 'memo'-modified function literal: no generics, must return a value, no
 // function-typed parameters, and 'memo' must be the direct value of a
 // let/const binding. Array/map/struct/nullable-struct parameters are
-// accepted, since the transpiler keys those via a content hash.
+// accepted, since the runtime compares those by content.
 func TestSemanticAnalysisMemoModifier(t *testing.T) {
 	tests := []testScenario{
 		{
@@ -4764,5 +4764,36 @@ func TestFunctionsOnlyCaptureWhatNeverChanges(t *testing.T) {
 		inFunction("copied into a const", "let k = n\nk = 5\nconst now = k\nlet get = fn(v: Number) -> Number { return now }"),
 		inFunction("the same name inside", "let k = n\nk = 5\nlet get = fn(v: Number) -> Number {\n\tlet k = v\n\tk = 3\n\treturn k\n}"),
 		inFunction("calls itself", "let down = fn(v: Number) -> Number {\n\tif (v == 0) { return 0 }\n\treturn down(v - 1)\n}"),
+	})
+}
+
+// BUG-48.
+func TestActiveVariablesAreReadAsTheirValue(t *testing.T) {
+	setup := `type P struct {
+	n Number
+}
+let inc = fn(n: Number) -> Number { return n + 1 }
+let active x = 1
+`
+	runTestScenarios(t, []testScenario{
+		{name: "argument", input: setup + "let y = inc(x)\nlet z = x.inc()\n"},
+		{name: "declared type", input: setup + "let y: Number = x\ny = x\n"},
+		{name: "struct field", input: setup + "let p = P { n: x }\np.n = x\n"},
+		{name: "returned", input: "let f = fn(n: Number) -> Number {\n\tlet active k = n\n\treturn k\n}\n"},
+		{
+			name:           "a copy isn't active",
+			input:          setup + "let y = x\nlet active z = inc(react y)\n",
+			expectedErrors: []string{"semantic error: 'react' requires an active variable, got 'y' of type Number"},
+		},
+		{
+			name:           "another type",
+			input:          setup + "let y: String = x\n",
+			expectedErrors: []string{"type error: cannot assign Number to String"},
+		},
+		{
+			name:           "the error names whole types",
+			input:          "let f = fn() -> [String] { return [1] }\n",
+			expectedErrors: []string{"type error: function declared to return [String], but body returns [Number]"},
+		},
 	})
 }

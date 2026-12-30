@@ -1,0 +1,9 @@
+import "log"
+let first = '2026-02-28'
+let second = '2026-03-01'
+log.info("before", [first < second, second < first, first < first])
+log.info("not after", [first <= second, second <= first, first <= first])
+log.info("after", [first > second, second > first, first > first])
+log.info("not before", [first >= second, second >= first, first >= first])
+let last = fn(a: Date, b: Date) -> Date { return if (a > b) { a } else { b } }
+log.info("last", last(first, second))

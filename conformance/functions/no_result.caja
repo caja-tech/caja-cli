@@ -1,0 +1,15 @@
+import "log"
+let note = fn(x: Number) -> Nothing {
+	if (x > 10) {
+		log.info("large", x)
+		return
+	}
+	log.info("small", x)
+}
+note(3)
+note(30)
+let nothing = fn() -> Nothing {
+	log.info("called", 1)
+	return Nothing {}
+}
+nothing()

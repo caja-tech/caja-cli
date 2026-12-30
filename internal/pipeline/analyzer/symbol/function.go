@@ -3,6 +3,7 @@ package symbol
 import (
 	"caja-cli/internal/pipeline/environment"
 	"fmt"
+	"slices"
 	"strings"
 )
 // FunctionSymbol represents a function type in the semantic analysis,
@@ -34,7 +35,8 @@ func NewFunctionSymbol(moduleName string, name string, paramNames []string, type
 }
 
 // Equals compares this FunctionSymbol with another Symbol to determine if they represent the same function signature.
-// It returns true if both are FunctionSymbols with matching arities, parameter types, and return types, or if the other symbol is ANY_OBJ.
+// It returns true if both are FunctionSymbols with matching arities, or if the other symbol is ANY_OBJ.
+// The other function has to take every argument that this one takes, and may only return what this one returns.
 func (fs *FunctionSymbol) Equals(other Symbol) bool {
 	if other.Type() == environment.ANY_OBJ || fs.Type() == environment.ANY_OBJ {
 		return true
@@ -58,16 +60,57 @@ func (fs *FunctionSymbol) Equals(other Symbol) bool {
 	}
 
 	for i, pt := range fs.paramTypes {
-		if !pt.Equals(otherSymbol.paramTypes[i]) {
+		other := otherSymbol.paramTypes[i]
+		if isOpen(pt) || isOpen(other) {
+			// What the type parameters stand for isn't known yet.
+			if !pt.Equals(other) {
+				return false
+			}
+		} else if !accepts(other, pt) {
 			return false
 		}
 	}
 
 	if fs.returnType != nil && otherSymbol.returnType != nil {
-		return fs.returnType.Equals(otherSymbol.returnType)
+		return accepts(fs.returnType, otherSymbol.returnType)
 	}
 
 	return fs.returnType == otherSymbol.returnType
+}
+
+// isOpen tells whether a type has a type parameter in it.
+func isOpen(sym Symbol) bool {
+	switch s := sym.(type) {
+	case *GenericSymbol:
+		return true
+	case *NullableSymbol:
+		return isOpen(s.Underlying)
+	case *ArraySymbol:
+		return s.elementSymbol != nil && isOpen(s.elementSymbol)
+	case *MapSymbol:
+		return isOpen(s.Key) || isOpen(s.Value)
+	case *FunctionSymbol:
+		return s.returnType != nil && isOpen(s.returnType) || slices.ContainsFunc(s.paramTypes, isOpen)
+	case *StructDefSymbol:
+		return slices.ContainsFunc(s.InstantiatedTypes, isOpen)
+	}
+	return false
+}
+
+// accepts tells whether a function that takes or returns a wanted can stand
+// for one with a given there. A Number becomes a Positive? by running the
+// predicate, which nothing does between a function and its caller.
+func accepts(wanted, given Symbol) bool {
+	if to, ok := wanted.(*NullableSymbol); ok {
+		from := given
+		if nullable, ok := given.(*NullableSymbol); ok {
+			from = nullable.Underlying
+		}
+		if constraint, ok := to.Underlying.(*ConstraintSymbol); ok && from.Type() != environment.NULL_OBJ && from.Type() != environment.ANY_OBJ {
+			return constraint.Equals(from)
+		}
+	}
+	return wanted.Equals(given)
 }
 
 // Type returns the underlying environment.ObjectType of this symbol, which is always FUNCTION_OBJ.

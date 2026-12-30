@@ -165,7 +165,7 @@ func GetStandardModule(moduleName string) (map[string]Symbol, map[string]Symbol,
 			// write is the whole of the doc module for now: writes content
 			// (a document — HTML, CSS, anything textual) to path, creating
 			// parent directories as needed. Used by static-page projects to
-			// produce their dist/ output when the compiled binary runs once
+			// produce their dist/ output when the program runs once
 			// at `caja build` time. The module was renamed from `page` so the
 			// name says what the call does (write a document) and leaves
 			// "page" free to mean an actual page of a site.
@@ -183,10 +183,8 @@ func GetStandardModule(moduleName string) (map[string]Symbol, map[string]Symbol,
 				// analyzer reads it straight off the AST (see
 				// analyzeJsRawFunction) and hands it to a real JavaScript parser,
 				// which is only possible for source that exists at compile time.
-				// Second, the validator has to run inside the caja binary — the
-				// program caja emits is built as a stdlib-only module (go mod
-				// init caja_build, CGO_ENABLED=0, no dependency resolution), so
-				// generated code could never import a JS parser itself.
+				// Second, the validator has to run inside the caja binary, since
+				// the runtime has no JavaScript parser.
 				//
 				// The consequence worth stating plainly: a script assembled at
 				// runtime by interpolation cannot be validated, and so cannot be
@@ -198,7 +196,7 @@ func GetStandardModule(moduleName string) (map[string]Symbol, map[string]Symbol,
 				// Script is opaque and distinct from String on purpose: if it
 				// were an alias, any String would satisfy a Script parameter and
 				// the validation would be advisory rather than enforced. It
-				// erases to a Go string at codegen (mapSymbolToGoType).
+				// erases to a String when the program runs.
 				"Script": NewBasicSymbol(environment.SCRIPT_OBJ),
 			}, true
 
@@ -211,11 +209,8 @@ func GetStandardModule(moduleName string) (map[string]Symbol, map[string]Symbol,
 // Router is modeled as an opaque struct whose only Caja-visible members are
 // function-typed fields (get/post/put/delete/patch/use) rather than
 // "http.get(router, path, handler)" module-level calls: a call on a
-// struct-field-of-function-type already transpiles correctly today via the
-// generic PropertyExpression/CallExpression codegen path (it capitalizes
-// "get" -> "Get" and emits "router.Get(...)"), so this needs no new
-// dispatch logic in the compiler at all — see compiler/builtins.go's http
-// case for the codegen half of this contract.
+// struct-field-of-function-type needs no rules of its own in the analyzer. The
+// IL generator turns these fields into calls of built-ins (see il/http.go).
 func getHTTPStandardModule(moduleName string) (map[string]Symbol, map[string]Symbol, bool) {
 	numSym := NewBasicSymbol(environment.NUMBER_OBJ)
 	strSym := NewBasicSymbol(environment.STRING_OBJ)
@@ -226,11 +221,8 @@ func getHTTPStandardModule(moduleName string) (map[string]Symbol, map[string]Sym
 	// uses for user-declared `-> Nothing` functions, which has a distinct
 	// Type() of "Nothing" rather than "NULL") — matching log.info/map.delete's
 	// convention. analyzeCallExpression's generic FunctionSymbol path falls
-	// back to AnySymbol() when ReturnType() is nil, and Transpile only
-	// suppresses printing/assigning a statement's result when its resolved
-	// symbol's Type() is exactly NULL_OBJ; either mismatch would make
-	// `caja run` try to print or assign a void call's result and fail to
-	// compile the generated Go.
+	// back to AnySymbol() when ReturnType() is nil, which would let a program
+	// use the result.
 	nothingSym := NewBasicSymbol(environment.NULL_OBJ)
 
 	requestSym := NewStructDefSymbol("Request", nil, map[string]StructFieldSymbol{
@@ -271,8 +263,8 @@ func getHTTPStandardModule(moduleName string) (map[string]Symbol, map[string]Sym
 
 	// Client mirrors Router's own opaque-struct-with-function-fields design
 	// (see the doc comment above this function) — get/post/put/delete/patch
-	// are plain function-typed fields, so client.get(...) needs the exact
-	// same zero-new-dispatch-code codegen path router.get(...) already gets.
+	// are plain function-typed fields, so client.get(...) works
+	// like router.get(...).
 	nullableResponseSym := &NullableSymbol{Underlying: responseSym}
 	clientVerb := func(name string, hasBody bool) *FunctionSymbol {
 		if hasBody {
@@ -296,6 +288,7 @@ func getHTTPStandardModule(moduleName string) (map[string]Symbol, map[string]Sym
 			"text":                   NewFunctionSymbol(moduleName, "text", []string{"status", "body"}, nil, 2, []Symbol{numSym, strSym}, responseSym),
 			"json":                   NewFunctionSymbol(moduleName, "json", []string{"status", "value"}, []string{"T"}, 2, []Symbol{numSym, NewGenericSymbol("T")}, responseSym),
 			"parseJSON":              NewFunctionSymbol(moduleName, "parseJSON", []string{"body"}, nil, 1, []Symbol{strSym}, NewMapSymbol(strSym, AnySymbol())),
+			"tryParseJSON":           NewFunctionSymbol(moduleName, "tryParseJSON", []string{"body"}, nil, 1, []Symbol{strSym}, &NullableSymbol{Underlying: NewMapSymbol(strSym, AnySymbol())}),
 			"toJSON":                 NewFunctionSymbol(moduleName, "toJSON", []string{"value"}, []string{"T"}, 1, []Symbol{NewGenericSymbol("T")}, strSym),
 			"notFound":               NewFunctionSymbol(moduleName, "notFound", []string{"body"}, nil, 1, []Symbol{strSym}, responseSym),
 			"badRequest":             NewFunctionSymbol(moduleName, "badRequest", []string{"body"}, nil, 1, []Symbol{strSym}, responseSym),

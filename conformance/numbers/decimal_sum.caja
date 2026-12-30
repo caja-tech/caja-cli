@@ -1,0 +1,6 @@
+import "log"
+# 0.1 and 0.2 have no exact binary form, but they do have a decimal one.
+let a = 0.1
+let b = 0.2
+log.info("sum", a + b)
+log.info("equals 0.3", a + b == 0.3)

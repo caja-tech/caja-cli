@@ -398,11 +398,8 @@ const countryOptions = fn(countries: [String]) -> [View] {
 let dropdown = select(countryOptions(["Brazil", "Canada", "Denmark"]))
 ```
 
-One gotcha worth knowing: an `if`/`if-else` written as a bare statement inside `{ }` is **not**
-rejected by the parser (Caja treats `if` as an expression, not only a statement), but currently
-fails to compile once it reaches Go codegen — a pre-existing gap in the trailing-block language
-feature itself, not specific to this library. Avoid it inside `{ }`; build any conditional child with
-a `let` beforehand instead, same as the data-driven case above.
+An `if` with an `else` works inside `{ }` as well, and gives the child of the branch that runs. Both
+branches must give one.
 
 ### Wildcard import — the simpler alternative
 
@@ -466,10 +463,9 @@ navLinks(pages, currentPath) -> View          # <nav> of links; the current one 
 htmlDocument(title, stylesheetHref, body) -> String   # "<!doctype html>" + html/head/body, body last (trailing block works)
 ```
 
-Writing is the `doc` builtin module's job, and it must stay in the project's `main.caja`: `caja run`
-refuses any program whose transpiled output calls `doc.write`, and cross-module transpilation
-emits every top-level statement of every import — so a `doc.write` anywhere in this library would
-make every program that imports it un-runnable. The split is one page module per file under
+Writing is the `doc` builtin module's job, and it must stay in the project's `main.caja`: importing
+a module runs its top level, so a `doc.write` anywhere in this library would write files for every
+program that imports it. The split is one page module per file under
 `pages/`, each exporting `let page = definePage(...)`, and a `main.caja` that lists them and loops:
 
 ```caja

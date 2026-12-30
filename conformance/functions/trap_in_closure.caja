@@ -1,0 +1,9 @@
+let apply = fn<T, U>(value: T, f: fn(T) -> U) -> U {
+	return f(value)
+}
+let divider = fn(by: Number) -> fn(Number) -> Number {
+	return fn(n: Number) -> Number {
+		return n / by
+	}
+}
+let result = apply(4, divider(0))

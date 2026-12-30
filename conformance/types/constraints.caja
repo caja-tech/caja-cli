@@ -1,0 +1,17 @@
+import "log"
+type Customer struct {
+	age Number
+}
+define Adult constraints Customer with: fn(c: Customer) -> Boolean { return c.age >= 18 }
+let birthday = fn(a: Adult) -> Adult {
+	log.info("birthday", a.age)
+	return a
+}
+let old: Adult? = Customer { age: 20 }
+let young: Adult? = Customer { age: 10 }
+log.info("accepted", old != nil)
+log.info("rejected", young == nil)
+let r1 = old ?> birthday
+let r2 = young ?> birthday
+log.info("piped", r1 != nil)
+log.info("skipped", r2 == nil)

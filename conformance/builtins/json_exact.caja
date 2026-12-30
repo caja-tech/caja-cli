@@ -1,0 +1,9 @@
+import "log"
+import "http"
+import "time"
+let data = http.parseJSON("{\"n\": 0.1234567890123456789, \"big\": 12345678901234567890}")
+log.info("numbers", http.toJSON(data))
+log.info("date", http.toJSON('2026-12-28'))
+log.info("instant", http.toJSON(time.unix(0, 500000000)))
+log.info("duration", http.toJSON(time.seconds(1.5)))
+log.info("number keys", http.toJSON({10: "b", 2: "a"}))

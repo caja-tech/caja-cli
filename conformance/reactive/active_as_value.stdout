@@ -1,0 +1,13 @@
+[INFO] argument 8
+[INFO] piped 8
+[INFO] method 8
+[INFO] generic [[7, 2], [2, 7]]
+[INFO] copies stay [7, 7, 7]
+[INFO] copy is a plain variable [3, 8]
+[INFO] inside others [16, 8, 8]
+[INFO] pushed [1, 8]
+[INFO] used directly [5, 2, 2, 3]
+[INFO] stream [2, 3]
+[INFO] task 9
+[INFO] returned [8, 11]
+[INFO] captured copy 8

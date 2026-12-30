@@ -1,0 +1,26 @@
+import "log"
+import "array"
+let same = fn<T>(v: T) -> T { return v }
+let equal = fn<T>(a: T, b: T) -> Boolean { return a == b }
+let one = fn(n: Number) -> Number { return n + 1 }
+let two = fn(n: Number) -> Number { return n + 2 }
+let use = fn(f: fn(Number) -> Number) -> Number { return f(4) }
+log.info("takes a function", same(one)(1))
+log.info("equal", [equal(one, one), equal(one, two), equal([1], [1])])
+log.info("with types", use(same::<Number>))
+let size = array.len
+log.info("another name", size([1, 2]) + size(["a"]))
+
+let outer = fn(n: Number) -> [Number] {
+	let k = n
+	let get = fn<T>(v: T) -> Number { return k }
+	let before = get("x")
+	let again = fn<T>(v: T) -> Number { return get(v) }
+	return [before, get(1), again(true)]
+}
+log.info("around it", outer(1))
+let pair = fn<T>(v: T) -> [T] {
+	let make = fn<U>(u: U) -> [T] { return [v, v] }
+	return make(1)
+}
+log.info("types around it", pair("s"))

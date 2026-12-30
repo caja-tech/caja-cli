@@ -66,7 +66,7 @@ func NewStructDefSymbol(name string, typeParams []string, fields map[string]Stru
 
 // Type returns the specific struct name as an ObjectType for type-checking.
 func (sds *StructDefSymbol) Type() environment.ObjectType {
-	// A struct definition isn't an instantiated object type in the evaluator,
+	// A struct definition isn't an instantiated object type,
 	// but we can return its name so that error messages correctly reflect the expected type.
 	return environment.ObjectType(sds.Name)
 }
@@ -109,8 +109,6 @@ func NewStructInstanceSymbol(def *StructDefSymbol) *StructInstanceSymbol {
 
 // Type returns the specific struct name as an ObjectType for type-checking.
 func (sis *StructInstanceSymbol) Type() environment.ObjectType {
-	// In the evaluator, structs might just be a generic STRUCT_OBJ, or we can just use ANY_OBJ for now,
-	// since type-checking occurs in the semantic phase.
 	// The underlying struct type name is really what matters.
 	return environment.ObjectType(sis.Def.Name)
 }

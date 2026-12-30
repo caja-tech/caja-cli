@@ -1,16 +1,16 @@
 package script
 
 import (
-	"bytes"
+	"caja-cli/internal/ilruntime/runtimetest"
 	"caja-cli/internal/pipeline/analyzer"
 	"caja-cli/internal/pipeline/ast"
-	"caja-cli/internal/pipeline/compiler"
 	"caja-cli/internal/pipeline/environment"
+	"caja-cli/internal/pipeline/il"
 	"caja-cli/internal/pipeline/lexer"
 	"caja-cli/internal/pipeline/parser"
-	"go/format"
 	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -244,7 +244,7 @@ func TestModules(t *testing.T) {
 		// asserts each exact diagnostic; a case here could only assert "some
 		// error", since ParseWithDir returns one generic error for all of them.
 		// What only this table can cover is the escape hatch — a facade that
-		// *declares* the name — surviving transpile + `go build` + run, not
+		// *declares* the name — surviving until it runs, not
 		// just analysis.
 		{
 			// Value side: `let registerRoutes = router.registerRoutes` is a
@@ -258,7 +258,7 @@ func TestModules(t *testing.T) {
 			// The type-side escape hatch, end to end: alias_type_facade only
 			// named-imports 'Point' (so Point itself is not re-exported), but
 			// `type MyPoint Point` is a declaration of its own and therefore
-			// IS exported - and must survive transpilation, not just analysis.
+			// IS exported - and must survive until it runs, not just analysis.
 			name:        "Type Alias Of An Imported Type Is Exported Test",
 			file:        "test_type_alias_reexport.caja",
 			expectError: false,
@@ -436,40 +436,31 @@ func TestModules(t *testing.T) {
 				return
 			}
 
-			goCode, err := compiler.Transpile(prog, a, compiler.TranspileOptions{PrintResult: true})
-			if err != nil {
-				if !tc.expectError {
-					t.Fatalf("unexpected transpile error: %v", err)
-				}
-				return
-			}
-			if formatted, err := format.Source([]byte(goCode)); err == nil {
-				goCode = string(formatted)
-			} else {
-				t.Fatalf("generated Go source failed to format (likely invalid): %v\n%s", err, goCode)
-			}
-
-			var stdout, stderr bytes.Buffer
-			if err := compiler.Run(goCode, nil, nil, &stdout, &stderr); err != nil {
-				if !tc.expectError {
-					t.Fatalf("unexpected runtime error: %v\nstderr:\n%s", err, stderr.String())
-				}
-				return
-			}
-
 			if tc.expectError {
-				t.Fatalf("expected error, but got none")
+				t.Fatal("expected an error, but got none")
+			}
+			module, err := il.Generate(prog, a)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ilFile := filepath.Join(t.TempDir(), "main.cajail")
+			if err := os.WriteFile(ilFile, []byte(module.String()), 0644); err != nil {
+				t.Fatal(err)
+			}
+			var stderr strings.Builder
+			command := exec.Command(runtimetest.Build(t), ilFile)
+			command.Stderr = &stderr
+			stdout, err := command.Output()
+			if err != nil {
+				t.Fatalf("it failed: %v\n%s", err, &stderr)
 			}
 
-			// Verify the printed return value for successful tests. Some
-			// scripts print other output (log.info/warn/error, log.export)
-			// before their final result, so only the LAST line is the
-			// result — matching caja_print_result's own fmt.Println.
-			lines := strings.Split(strings.TrimRight(stdout.String(), "\n"), "\n")
-			lastLine := lines[len(lines)-1]
+			// A script may print other things before its result.
+			lines := strings.Split(strings.TrimRight(string(stdout), "\n"), "\n")
+			lastLine := strings.TrimPrefix(lines[len(lines)-1], "[INFO] result ")
 			got, err := strconv.ParseFloat(strings.TrimSpace(lastLine), 64)
 			if err != nil {
-				t.Fatalf("expected numeric stdout on the last line, got %q: %v", stdout.String(), err)
+				t.Fatalf("expected numeric stdout on the last line, got %q: %v", stdout, err)
 			}
 			if got != tc.expectVal {
 				t.Errorf("expected value %v, got %v", tc.expectVal, got)

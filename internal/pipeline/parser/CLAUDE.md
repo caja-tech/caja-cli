@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Converts the `lexer`'s token stream into an `ast.Program` — the tree the rest of the pipeline (`analyzer`, `compiler`) operates on. This is where Caja's grammar actually lives: precedence, statement structure, and syntax-sugar desugaring.
+Converts the `lexer`'s token stream into an `ast.Program` — the tree the rest of the pipeline (`analyzer`, `il`) operates on. This is where Caja's grammar actually lives: precedence, statement structure, and syntax-sugar desugaring.
 
 ## Integration
 
@@ -21,5 +21,5 @@ Converts the `lexer`'s token stream into an `ast.Program` — the tree the rest 
 ## Gotchas / invariants
 
 - The grammar enforces **one statement per line** — two statements landing on the same source line is a parse error, not just a style complaint. This interacts with the lexer's `\r\n`-as-one-newline rule.
-- Because pipe operators are desugared into `CallExpression`s during parsing, `analyzer` and `compiler` never see a "pipe" node — don't add pipe-specific handling downstream; extend the desugaring here instead.
+- Because pipe operators are desugared into `CallExpression`s during parsing, `analyzer` and `il` never see a "pipe" node — don't add pipe-specific handling downstream; extend the desugaring here instead.
 - `WithContext` cancellation exists specifically for the LSP's rapid-edit case — a batch CLI parse (`internal/script`) doesn't need it but gets it for free; don't assume an uncancelled context if you're calling into LSP-triggered code paths.

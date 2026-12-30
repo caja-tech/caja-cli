@@ -1,0 +1,4 @@
+import "log"
+import "date"
+let d = date.parse("28/12/2026")
+log.info("year", date.year(d))
