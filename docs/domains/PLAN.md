@@ -2,7 +2,7 @@
 
 This plan builds what [DESIGN.md](DESIGN.md) describes: Caja programs that answer questions about their own rules, from the command line, over MCP and over HTTP.
 
-**Status:** phases 1 to 5 are implemented.
+**Status:** phases 1 to 6 are implemented.
 
 ## Rules
 
@@ -142,6 +142,15 @@ What came up while building it:
 - `--record` and `--replay` can't be used with it.
 
 **Done when** tests change the main file, change an imported module, add an import, and break and repair the code, and no process is left behind after Ctrl+C.
+
+What came up while building it:
+
+- **Broken code** leaves the last program running with `run` too, not only with `listen`. A script that is already done just waits for the next change.
+- **Code that compiles but fails when it starts** has no such protection: the old server has to stop first, to free the port.
+- **Looking at the files** several times a second is enough. It needs no code for each system, and only files with another time or size are read again. A file with the same text as before isn't a change.
+- **Stopping** gives a program 3 seconds to end, so a server can finish the requests it has. After that it's killed.
+- **Messages** start with `[watch]` and go to standard error, so standard output only has what the program logs.
+- **Ctrl+C** ends it with code 130, whatever the program itself returns.
 
 ## Phase 7: Domains
 

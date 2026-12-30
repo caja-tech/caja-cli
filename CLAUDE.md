@@ -29,6 +29,7 @@ Two cross-cutting support packages sit underneath/beside that chain:
 - **[internal/script](internal/script/CLAUDE.md)** — the orchestration facade (`ParseWithDir`) that runs lexer→parser→analyzer in one call. Used by the CLI's `run` and `build` commands.
 - **[internal/lsp](internal/lsp/CLAUDE.md)** — the Language Server Protocol implementation. Re-implements the parse+analyze sequence itself (rather than calling `internal/script`) because it needs cancellable, per-keystroke re-analysis. Powers the VS Code extension.
   - **[internal/lsp/posmap](internal/lsp/posmap/CLAUDE.md)** — the one place Caja's byte-based source coordinates become LSP's UTF-16 positions.
+- **[internal/watch](internal/watch/watch.go)** — notices when a program's main file or an imported module changes, for `--watch`.
 - **[internal/file](internal/file/CLAUDE.md)** — the `.caja` extension / `main.caja` naming constants, shared across the CLI and modules.
 - **[internal/project](internal/project/CLAUDE.md)** — reads/writes `cajaproj.yml`, the manifest a `caja init`-scaffolded project (web-app, http-api) declares its type in, letting `build`/`run`/`serve`/`listen` auto-discover the entry file and branch behavior by type.
 - **[internal/text](internal/text/CLAUDE.md)** — trivial substring helper; test-only, not load-bearing production code.

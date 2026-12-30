@@ -2,6 +2,7 @@
 package ilruntime
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"runtime"
 	"slices"
 	"syscall"
+	"time"
 )
 
 // PathVariable overrides where the runtime is, for development.
@@ -131,9 +133,13 @@ func (o Options) arguments() []string {
 	return arguments
 }
 
+// stopTime is how long a program may take to end after its context is canceled.
+// A server uses it to finish the requests it has.
+const stopTime = 3 * time.Second
+
 // Run runs an IL file and waits for it to end. It returns an *ExitError if the
-// program ran but failed.
-func Run(file string, options Options) error {
+// program ran but failed. Canceling the context ends the program.
+func Run(ctx context.Context, file string, options Options) error {
 	path, err := Locate()
 	if err != nil {
 		return err
@@ -145,7 +151,15 @@ func Run(file string, options Options) error {
 	if path, err = filepath.Abs(path); err != nil {
 		return err
 	}
-	cmd := exec.Command(path, slices.Concat(options.arguments(), []string{file}, options.Args)...)
+	cmd := exec.CommandContext(ctx, path, slices.Concat(options.arguments(), []string{file}, options.Args)...)
+	cmd.Cancel = func() error {
+		if cmd.Process.Signal(syscall.SIGTERM) != nil {
+			// Windows can't send it.
+			return cmd.Process.Kill()
+		}
+		return nil
+	}
+	cmd.WaitDelay = stopTime
 	cmd.Dir = options.Dir
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = options.Stdin, options.Stdout, options.Stderr
 	cmd.Env = cmd.Environ()

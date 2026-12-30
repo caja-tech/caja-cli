@@ -36,7 +36,7 @@ func NewRunCmd() (*cobra.Command, error) {
 			}
 			options := debugOptions(cmd)
 			options.ExportPath = exportPath
-			return runIL(filePath, options)
+			return runScript(cmd, filePath, options)
 		},
 	}
 
@@ -44,6 +44,7 @@ func NewRunCmd() (*cobra.Command, error) {
 	cmd.Flags().StringP("export", "e", "", "File name to export log values to (e.g. data.csv)")
 	addTraceFlags(cmd)
 	addRecordFlags(cmd)
+	addWatchFlag(cmd)
 	// A replay writes no files.
 	cmd.MarkFlagsMutuallyExclusive("replay", "export")
 

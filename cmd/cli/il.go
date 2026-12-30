@@ -7,6 +7,7 @@ import (
 	"caja-cli/internal/pipeline/il"
 	"caja-cli/internal/project"
 	"caja-cli/internal/script"
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -42,8 +43,9 @@ func compile(filePath string) (*il.Module, error) {
 }
 
 // runProgram runs a program in IL on the Caja runtime, connected to this
-// terminal. The name is for the errors of the runtime.
-func runProgram(name string, program []byte, options ilruntime.Options) error {
+// terminal, until it ends or the context is canceled. The name is for the errors
+// of the runtime.
+func runProgram(ctx context.Context, name string, program []byte, options ilruntime.Options) error {
 	dir, err := os.MkdirTemp("", "caja-run-*")
 	if err != nil {
 		return fmt.Errorf("failed to create temp directory: %w", err)
@@ -54,7 +56,7 @@ func runProgram(name string, program []byte, options ilruntime.Options) error {
 		return err
 	}
 	options.Stdin, options.Stdout, options.Stderr = os.Stdin, os.Stdout, os.Stderr
-	return ilruntime.Run(path, options)
+	return ilruntime.Run(ctx, path, options)
 }
 
 // runIL compiles a .caja script and runs it.
@@ -63,7 +65,7 @@ func runIL(filePath string, options ilruntime.Options) error {
 	if err != nil {
 		return err
 	}
-	return runProgram(filePath, program, options)
+	return runProgram(context.Background(), filePath, program, options)
 }
 
 // buildWebApp generates a web app's files with the Caja runtime.
@@ -97,7 +99,7 @@ func build(cmd *cobra.Command, filePath string, manifest *project.Manifest) erro
 	}
 	if isWebApp {
 		projectDir := filepath.Dir(filePath)
-		if err := runProgram(filePath, program, ilruntime.Options{Dir: projectDir}); err != nil {
+		if err := runProgram(cmd.Context(), filePath, program, ilruntime.Options{Dir: projectDir}); err != nil {
 			return err
 		}
 		if err := copyWebAppAssets(projectDir); err != nil {
@@ -137,7 +139,7 @@ func NewStartCmd() (*cobra.Command, error) {
 			options := debugOptions(cmd)
 			options.Args = args[1:]
 			options.Stdin, options.Stdout, options.Stderr = os.Stdin, os.Stdout, os.Stderr
-			return ilruntime.Run(args[0], options)
+			return ilruntime.Run(cmd.Context(), args[0], options)
 		},
 	}
 	addTraceFlags(cmd)

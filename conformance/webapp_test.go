@@ -87,7 +87,7 @@ func buildWebApp(t *testing.T, change func(string) string) map[string]string {
 		t.Fatal(err)
 	}
 	var stderr bytes.Buffer
-	if err := ilruntime.Run(path, ilruntime.Options{Dir: output, Stderr: &stderr}); err != nil {
+	if err := ilruntime.Run(t.Context(), path, ilruntime.Options{Dir: output, Stderr: &stderr}); err != nil {
 		t.Fatalf("%v\n%s", err, &stderr)
 	}
 

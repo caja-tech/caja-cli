@@ -147,7 +147,7 @@ func checkTrace(t *testing.T, base, extension string, options ilruntime.Trace, i
 	options.File = filepath.Join(t.TempDir(), "trace")
 	trace := func() string {
 		var tracedOut, tracedErr bytes.Buffer
-		err := ilruntime.Run(path, ilruntime.Options{
+		err := ilruntime.Run(t.Context(), path, ilruntime.Options{
 			Dir: t.TempDir(), Stdout: &tracedOut, Stderr: &tracedErr,
 			Trace: options,
 		})
@@ -189,7 +189,7 @@ func checkEffects(t *testing.T, base, path string, module *il.Module) {
 	}
 
 	trace := filepath.Join(t.TempDir(), "trace")
-	_ = ilruntime.Run(path, ilruntime.Options{
+	_ = ilruntime.Run(t.Context(), path, ilruntime.Options{
 		Dir: t.TempDir(), Trace: ilruntime.Trace{Format: "json", File: trace},
 	})
 	events, _ := readOptional(t, trace)
@@ -222,7 +222,7 @@ func checkReplay(t *testing.T, path string) string {
 		options.Dir, options.Stdout, options.Stderr = t.TempDir(), &stdout, &stderr
 		options.ExportPath = "export.csv"
 		options.Trace = ilruntime.Trace{Format: "json", File: filepath.Join(t.TempDir(), "trace")}
-		err := ilruntime.Run(path, options)
+		err := ilruntime.Run(t.Context(), path, options)
 		trace, _ := readOptional(t, options.Trace.File)
 		return fmt.Sprintf("%v\n%s%s%s", err, &stdout, &stderr, trace), options.Dir
 	}
@@ -263,7 +263,7 @@ func TestPrograms(t *testing.T) {
 					t.Fatal(err)
 				}
 				var stdout, stderr bytes.Buffer
-				err = ilruntime.Run(path, ilruntime.Options{Dir: t.TempDir(), Stdout: &stdout, Stderr: &stderr})
+				err = ilruntime.Run(t.Context(), path, ilruntime.Options{Dir: t.TempDir(), Stdout: &stdout, Stderr: &stderr})
 				want, _ := readExpectation(t, base)
 				check(t, want, stdout.String(), stderr.String(), err)
 				checkEffects(t, base, path, module)

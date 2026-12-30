@@ -22,6 +22,7 @@ caja run -f <file.caja>
 ```
 - `-f, --file`: The path to the `.caja` script file.
 - `-e, --export` (Optional): File name to export log values to (e.g., `data.csv`).
+- `-w, --watch` (Optional): Start again whenever the script or a module that it imports changes, until you press Ctrl+C. Each start runs the whole script again, including its requests and the files it writes. `caja listen` has it too, and keeps the last working server if the new code doesn't compile.
 - `--trace` (Optional): Show each call, decision and value of the run on standard error, to see where a result comes from. `--trace=json` writes it as JSON lines, for programs. `caja start` and `caja listen` have it too.
 - `--explain` (Optional): Like `--trace`, but only show what led to each logged value and to a failure. This answers "why is this the result?". `--explain=json` is for programs.
   - `--trace-file <path>`: Write it to a file.
