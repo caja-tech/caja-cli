@@ -1,0 +1,6 @@
+{
+  "name": "@caja/domain",
+  "version": "0.1.0",
+  "description": "Domains for Caja: says which concepts, rules, actions and generators belong together, so that a program can answer questions about them.",
+  "main": "index.caja"
+}

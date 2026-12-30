@@ -66,6 +66,37 @@ struct Names<'a> {
 }
 
 impl<'a> Names<'a> {
+    /// Finds the function that answers questions. It takes the question as
+    /// JSON, and `ask.rs` reads its result.
+    fn oracle(&self, line: usize, name: &str, types: &[syntax::TypeDeclaration]) -> Result<usize> {
+        let Some((index, signature)) = self.functions.get(name) else {
+            return error(line, format!("unknown function @{name}"));
+        };
+        let has_fields = |result: &str| {
+            let declared = types.iter().find(|declared| declared.name == result);
+            let Some(Definition::Struct(fields, _)) = declared.map(|d| &d.definition) else {
+                return false;
+            };
+            let wanted = [
+                ("code", Type::Number),
+                ("text", Type::String),
+                ("data", Type::String),
+            ];
+            let fields = fields
+                .iter()
+                .map(|field| (field.name.as_ref(), field.ty.clone()));
+            fields.eq(wanted)
+        };
+        let is_right = matches!(signature.parameters.as_slice(), [Type::String])
+            && signature.captures.is_empty()
+            && matches!(&signature.result, Type::Named(result) if has_fields(result));
+        if !is_right {
+            let wanted = "(String) -> a struct { code: Number, text: String, data: String }";
+            return error(line, format!("the oracle @{name} has to be {wanted}"));
+        }
+        Ok(*index)
+    }
+
     fn add_types(&mut self, module: &'a Module) -> Result<()> {
         for declaration in &module.types {
             let name = declaration.name.as_str();
@@ -434,6 +465,10 @@ fn verify(module: Module, is_traced: bool) -> Result<Program> {
         }
         None => return error(*line, format!("unknown function @{entry}")),
     };
+    let oracle = match &module.oracle {
+        Some((line, name)) => Some(names.oracle(*line, name, &module.types)?),
+        None => None,
+    };
     let functions = module
         .functions
         .iter()
@@ -444,7 +479,9 @@ fn verify(module: Module, is_traced: bool) -> Result<Program> {
     let structs = structs.filter_map(|t| Some(names.structs.get(t.name.as_str())?.ty.clone()));
     Ok(Program {
         entry: names.entry,
+        oracle,
         structs: structs.collect(),
+        refusals: module.refusals,
         functions,
         globals: module.globals.iter().map(|g| g.name.clone()).collect(),
         files: module.files,

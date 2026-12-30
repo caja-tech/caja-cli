@@ -8,7 +8,6 @@ import (
 	"caja-cli/internal/pipeline/analyzer/symbol"
 	"caja-cli/internal/pipeline/ast"
 	"caja-cli/internal/pipeline/environment"
-	"caja-cli/internal/pipeline/lexer"
 )
 
 // Shaped is the type or function that a :: stands for.
@@ -20,9 +19,6 @@ type Shaped struct {
 	Function *ast.FunctionLiteral
 	// Module is the file that declares it, or empty for this one.
 	Module string
-	// Declaration is the name in the declaration of a function. There can be
-	// others with the same name inside of functions.
-	Declaration lexer.Token
 }
 
 // ShapedBy returns what a :: stands for.
@@ -99,7 +95,7 @@ func (a *Analyzer) analyzeShapeExpression(n *ast.ShapeExpression) symbol.Symbol 
 		types := a.resolveTypeArguments(n.Token, function, n.TypeArguments)
 		function = substituteTypes(function, types).(*symbol.FunctionSymbol)
 	}
-	shaped := Shaped{Name: n.Name.Value, Type: function, Function: entry.Function, Declaration: entry.DefinitionToken}
+	shaped := Shaped{Name: n.Name.Value, Type: function, Function: entry.Function}
 	if entry.IsImport {
 		shaped.Module = entry.FilePath
 	}

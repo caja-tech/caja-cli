@@ -1,10 +1,13 @@
 [INFO] name Order
-[INFO] fields [Field { name: lines, kind: [Line] }, Field { name: notes, kind: map[String]String }, Field { name: paid, kind: Boolean }]
+[INFO] fields [Field { name: lines, kind: [Line], id: [shapes.Line] }, Field { name: notes, kind: map[String]String, id: map[String]String }, Field { name: paid, kind: Boolean, id: Boolean }]
 [INFO] generic [Line, Order]
 [INFO] block [Line, Line]
-[INFO] rules [isPaid [Field { name: order, kind: Order }], isBig [Field { name: order, kind: Order }, Field { name: limit, kind: Number }, Field { name: day, kind: Date }]]
+[INFO] rules [isPaid [Field { name: order, kind: Order, id: shapes.Order }], isBig [Field { name: order, kind: Order, id: shapes.Order }, Field { name: limit, kind: Number, id: Number }, Field { name: day, kind: Date, id: Date }]]
 [INFO] with types [Line]
 [INFO] without a result Nothing
 [INFO] inside inner
 [INFO] own [Shape { sides: 3 }]
 [INFO] own shape Shape
+[INFO] identity [shapes.Line, Number, shapes.Small, shapes.Pair<shapes.Line, [shapes.Small]>]
+[INFO] identities [map[String][shapes.Order], (shapes.Line)?, shapes.Pair<shapes.Order, Date>]
+[INFO] effects [[], [time], [rand], [log, time]]

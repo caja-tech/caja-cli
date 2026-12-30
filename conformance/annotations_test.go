@@ -76,6 +76,8 @@ func TestAnnotationsChangeNothing(t *testing.T) {
 				}
 			}
 			stdout, stderr, err := runSource(t, filepath.Join(root, folder), changed)
+			// The identity of a type has the name of its file.
+			stdout = regexp.MustCompile(`\bmain\.([A-Z])`).ReplaceAllString(stdout, filepath.Base(base)+".$1")
 			if stdout != want.stdout {
 				t.Errorf("got\n%s\nwant\n%s\n%s", stdout, want.stdout, stderr)
 			}

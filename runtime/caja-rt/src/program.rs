@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::number::Number;
+use crate::syntax::Refusal;
 use crate::value::{Key, Origin, StructType, Value};
 
 /// A register's position in its function's frame.
@@ -15,6 +16,10 @@ pub struct Program {
     pub functions: Vec<Function>,
     pub globals: Vec<String>,
     pub entry: usize,
+    /// The function that answers questions, after the entry has run.
+    pub oracle: Option<usize>,
+    /// Why nobody can ask the program: what it does, and where.
+    pub refusals: Vec<Refusal>,
     /// In the order of the file.
     pub structs: Vec<Rc<StructType>>,
     /// The structs of the `http` module, if the program needs it.
@@ -123,6 +128,13 @@ pub enum SystemCall {
 }
 
 impl SystemCall {
+    /// Whether it only reads the clock, waits, or gets a random number. Then a
+    /// program may do it while it answers a question.
+    pub fn is_harmless(self) -> bool {
+        use SystemCall::{Now, Random, Since, Sleep, Today};
+        matches!(self, Now | Today | Since | Sleep | Random)
+    }
+
     /// Whether the task may have to wait for it.
     pub fn may_wait(self) -> bool {
         use SystemCall::{Admit, Send, Serve, Sleep};

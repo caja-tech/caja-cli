@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
-	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -21,17 +20,20 @@ func (g *generator) shape(n *ast.ShapeExpression, target func(Type) string) stri
 		g.unsupported("the shape " + n.String())
 	}
 	if shaped.Function != nil {
-		function := shaped.Type.(*symbol.FunctionSymbol)
+		signature := shaped.Type.(*symbol.FunctionSymbol)
 		parameters := make([]shapeField, len(shaped.Function.Parameters))
 		for i, parameter := range shaped.Function.Parameters {
-			parameters[i] = shapeField{name: parameter.Name, typ: function.ParamTypes()[i], isOptional: parameter.Default != nil}
+			parameters[i] = shapeField{name: parameter.Name, typ: signature.ParamTypes()[i], isOptional: parameter.Default != nil}
 		}
+		call, function := g.callFunction(g.shapedFunction(n, parameters), g.temporary)
 		return g.shapeStruct("reflection.FunctionShape", target, []string{
 			"name", g.text(shaped.Name),
 			"parameters", g.shapeFields(parameters),
-			"result", g.text(function.ReturnType().String()),
-			"schema", g.text(g.schemaOf(func(s *schemas) string { return s.object("", parameters) })),
-			"call", g.callFunction(g.shapedFunction(n, parameters), g.temporary),
+			"result", g.text(shaped.Type.(*symbol.FunctionSymbol).ReturnType().String()),
+			"resultId", g.text(g.typeID(shaped.Type.(*symbol.FunctionSymbol).ReturnType())),
+			"effects", g.effectsOf(function),
+			"schema", g.text(g.schemaOf(func(s *schemas) string { return s.object(parameters) })),
+			"call", call,
 			annotationsField, g.annotations(g.declarationOf(n, shaped)),
 		})
 	}
@@ -41,6 +43,7 @@ func (g *generator) shape(n *ast.ShapeExpression, target func(Type) string) stri
 	}
 	return g.shapeStruct("reflection.Shape", target, []string{
 		"name", g.text(shaped.Name),
+		"id", g.text(g.typeID(shaped.Type)),
 		"fields", g.shapeFields(fields),
 		"schema", g.text(g.schemaOf(func(s *schemas) string { return s.of(shaped.Type) })),
 		"read", g.closure(g.readFunction(shaped.Type), nil, g.temporary),
@@ -76,6 +79,7 @@ func (g *generator) shapeFields(fields []shapeField) string {
 		registers[i] = g.shapeStruct("reflection.Field", g.temporary, []string{
 			"name", g.text(field.name),
 			"kind", g.text(field.typ.String()),
+			"id", g.text(g.typeID(field.typ)),
 			annotationsField, g.annotations(field.annotated),
 		})
 	}
@@ -106,6 +110,8 @@ func (g *generator) statementOf(path, name string) ast.Statement {
 		var declared *ast.Identifier
 		switch s := statement.(type) {
 		case *ast.TypeAliasStatement:
+			declared = s.Name
+		case *ast.TypeConstraintStatement:
 			declared = s.Name
 		case *ast.UnionStatement:
 			declared = s.Name
@@ -168,7 +174,7 @@ func (g *generator) schemaOf(write func(*schemas) string) string {
 		def := s.waiting[0]
 		s.waiting = s.waiting[1:]
 		name := s.names[typeKey(def)]
-		definitions = append(definitions, quote(name)+":"+s.object(def.String(), s.structFields(def)))
+		definitions = append(definitions, quote(name)+":"+s.structure(def, label{}))
 	}
 	if len(definitions) == 0 {
 		return schema
@@ -176,32 +182,62 @@ func (g *generator) schemaOf(write func(*schemas) string) string {
 	return strings.TrimSuffix(schema, "}") + `,"$defs":{` + strings.Join(definitions, ",") + "}}"
 }
 
-func (s *schemas) of(typ symbol.Symbol) string { return s.titled(typ, "") }
+func (s *schemas) of(typ symbol.Symbol) string { return s.labeled(typ, label{}) }
 
-// titled is of with another title than the name of the type, if there is one.
-func (s *schemas) titled(typ symbol.Symbol, title string) string {
+// label is what a schema says to people.
+type label struct{ title, description string }
+
+// or fills in what is missing.
+func (l label) or(title, description string) label {
+	return label{cmp.Or(l.title, title), cmp.Or(l.description, description)}
+}
+
+// on adds a label to a schema.
+func (l label) on(schema string) string {
+	const inNanoseconds = `,"description":"nanoseconds"`
+	if l.description != "" && strings.Contains(schema, inNanoseconds) {
+		schema = strings.Replace(schema, inNanoseconds, "", 1)
+		l.description += " (in nanoseconds)"
+	}
+	var parts []string
+	if l.title != "" && schema != "{}" {
+		parts = append(parts, `"title":`+quote(l.title))
+	}
+	if l.description != "" {
+		parts = append(parts, `"description":`+quote(l.description))
+	}
+	if rest := schema[1 : len(schema)-1]; rest != "" {
+		parts = append(parts, rest)
+	}
+	return "{" + strings.Join(parts, ",") + "}"
+}
+
+// labeled is of with another label than that of the type, as far as it has one.
+func (s *schemas) labeled(typ symbol.Symbol, l label) string {
 	switch typ := typ.(type) {
 	case *symbol.ConstraintSymbol:
 		// JSON Schema can't say what the constraint checks.
-		return s.titled(typ.BaseType, cmp.Or(title, typ.Name))
+		return s.labeled(typ.BaseType, l.or(typ.Name, s.descriptionOf(typ.FilePath, typ.Name)))
 	case *symbol.EnumSymbol:
-		return `{"title":` + quote(cmp.Or(title, typ.Name)) + `,"type":"string","enum":` + s.values(typ) + "}"
+		l = l.or(typ.Name, s.descriptionOf(typ.FilePath, typ.Name))
+		return l.on(`{"type":"string","enum":` + s.values(typ) + "}")
 	case *symbol.UnionSymbol:
-		return s.union(typ, cmp.Or(title, typ.Name))
+		return l.or(typ.Name, s.descriptionOf(typ.FilePath, typ.Name)).on(s.union(typ))
 	case *symbol.StructDefSymbol, *symbol.StructInstanceSymbol:
 		def := symbol.StructDefinition(typ)
 		if !isRecursive(def) {
-			return s.object(cmp.Or(title, def.String()), s.structFields(def))
+			return s.structure(def, l)
 		}
 	}
-	schema := s.untitled(typ)
-	if title == "" || schema == "{}" {
-		return schema
-	}
-	return `{"title":` + quote(title) + "," + schema[1:]
+	return l.on(s.unlabeled(typ))
 }
 
-func (s *schemas) untitled(typ symbol.Symbol) string {
+// structure describes a struct.
+func (s *schemas) structure(def *symbol.StructDefSymbol, l label) string {
+	return l.or(def.String(), s.descriptionOf(def.FilePath, def.Name)).on(s.object(s.structFields(def)))
+}
+
+func (s *schemas) unlabeled(typ symbol.Symbol) string {
 	switch typ := typ.(type) {
 	case *symbol.NullableSymbol:
 		return `{"anyOf":[` + s.of(typ.Underlying) + `,{"type":"null"}]}`
@@ -273,12 +309,12 @@ func (g *generator) enumValues(enum *symbol.EnumSymbol) []string {
 	return values
 }
 
-func (s *schemas) union(typ *symbol.UnionSymbol, title string) string {
+func (s *schemas) union(typ *symbol.UnionSymbol) string {
 	var variants []string
 	for _, variant := range s.variants(typ) {
 		variants = append(variants, s.of(variant))
 	}
-	return `{"title":` + quote(title) + `,"anyOf":[` + strings.Join(variants, ",") + "]}"
+	return `{"anyOf":[` + strings.Join(variants, ",") + "]}"
 }
 
 // variants returns the structs of a union, in the order of the source.
@@ -345,19 +381,15 @@ func contains(typ symbol.Symbol, wanted string, seen map[string]bool) bool {
 	return false
 }
 
-func (s *schemas) object(title string, fields []shapeField) string {
+func (s *schemas) object(fields []shapeField) string {
 	var b strings.Builder
-	b.WriteString("{")
-	if title != "" {
-		fmt.Fprintf(&b, `"title":%s,`, quote(title))
-	}
-	b.WriteString(`"type":"object","properties":{`)
+	b.WriteString(`{"type":"object","properties":{`)
 	var required []string
 	for i, field := range fields {
 		if i > 0 {
 			b.WriteString(",")
 		}
-		b.WriteString(quote(field.name) + ":" + s.of(field.typ))
+		b.WriteString(quote(field.name) + ":" + s.labeled(field.typ, label{description: s.description(field.annotated)}))
 		if !field.isOptional {
 			required = append(required, quote(field.name))
 		}

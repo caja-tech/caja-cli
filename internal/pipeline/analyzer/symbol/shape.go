@@ -10,6 +10,7 @@ var (
 	fieldSymbol = NewStructDefSymbol("Field", nil, map[string]StructFieldSymbol{
 		"name": {Type: textSymbol},
 		"kind": {Type: textSymbol},
+		"id":   {Type: textSymbol},
 	}, ReflectionModule)
 
 	shapeSymbol         = NewStructDefSymbol("Shape", []string{"T"}, shapeFields(NewGenericSymbol("T")), ReflectionModule)
@@ -22,6 +23,7 @@ var (
 func shapeFields(of Symbol) map[string]StructFieldSymbol {
 	return map[string]StructFieldSymbol{
 		"name":   {Type: textSymbol},
+		"id":     {Type: textSymbol},
 		"fields": {Type: NewArraySymbol(fieldSymbol)},
 		"schema": {Type: textSymbol},
 		"read":   {Type: readerOf("read", of)},
@@ -33,6 +35,8 @@ func functionShapeFields(result Symbol) map[string]StructFieldSymbol {
 		"name":       {Type: textSymbol},
 		"parameters": {Type: NewArraySymbol(fieldSymbol)},
 		"result":     {Type: textSymbol},
+		"resultId":   {Type: textSymbol},
+		"effects":    {Type: NewArraySymbol(textSymbol)},
 		"schema":     {Type: textSymbol},
 		"call":       {Type: readerOf("call", result)},
 	}

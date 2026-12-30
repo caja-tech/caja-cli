@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -29,14 +30,14 @@ func addWatchFlag(cmd *cobra.Command) {
 // runScript runs a script once, or with --watch after each change too.
 func runScript(cmd *cobra.Command, filePath string, options ilruntime.Options) error {
 	if isWatching, _ := cmd.Flags().GetBool("watch"); isWatching {
-		return watchScript(filePath, options)
+		return watchScript(filePath, options, generateIL)
 	}
 	return runIL(filePath, options)
 }
 
 // watchScript runs a script, and again whenever its source changes, until a
 // signal ends it. Code that doesn't compile leaves the last program running.
-func watchScript(filePath string, options ilruntime.Options) error {
+func watchScript(filePath string, options ilruntime.Options, compile func(string) ([]byte, error)) error {
 	if _, err := os.Stat(filePath); err != nil {
 		return fmt.Errorf("failed to read file '%s': %w", filePath, err)
 	}
@@ -50,7 +51,7 @@ func watchScript(filePath string, options ilruntime.Options) error {
 	var program *watchedProgram
 	defer func() { program.stop() }()
 	start := func() {
-		compiled, err := generateIL(filePath)
+		compiled, err := compile(filePath)
 		switch {
 		case err == nil:
 			program.stop()
@@ -70,7 +71,11 @@ func watchScript(filePath string, options ilruntime.Options) error {
 			return &ilruntime.ExitError{Code: 128 + int(s.(syscall.Signal))}
 		case err := <-program.finished():
 			program = nil
-			if err != nil {
+			var exit *ilruntime.ExitError
+			if errors.As(err, &exit) && len(options.Args) > 0 {
+				// It answered a question, and the code is a part of that.
+				notify("exit code %d. Waiting for a change", exit.Code)
+			} else if err != nil {
 				notify("the program failed: %v. Waiting for a change", err)
 			} else {
 				notify("the program ended. Waiting for a change")

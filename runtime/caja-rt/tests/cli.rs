@@ -232,3 +232,108 @@ ret %x
     assert_eq!(lines[1], "  ... 23 earlier events");
     assert!(lines[101].ends_with("return 0  # x"), "{}", lines[101]);
 }
+
+/// A program with an oracle that answers with the question. `before` runs in
+/// it first.
+fn oracle(directives: &str, before: &str) -> String {
+    format!(
+        r#".il 1
+.file 0 "t.caja"
+.needs log, time
+.entry @main
+.oracle @oracle
+{directives}
+.type struct t.Answer {{ code: Number, text: String, data: String }}
+.func @main() -> Nothing
+ret
+.end
+.func @oracle(%question: String) -> t.Answer
+.reg %code: Number
+.reg %data: String
+.reg %answer: t.Answer
+.reg %now: Instant
+sys %now, time.now()
+{before}
+const %code, 4
+const %data, "data"
+struct %answer, t.Answer {{ code: %code, text: %question, data: %data }}
+ret %answer
+.end
+"#
+    )
+}
+
+fn ask(name: &str, contents: &str, arguments: &[&str]) -> Output {
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    std::fs::write(&path, contents).unwrap();
+    caja_rt(&[&[path.to_str().unwrap()], arguments].concat())
+}
+
+#[test]
+fn puts_questions_to_the_oracle() {
+    let program = oracle("", "");
+    let out = ask("oracle.cajail", &program, &["verify", "A", "{}"]);
+    assert_eq!(out.status.code(), Some(4), "{}", text(&out.stderr));
+    let question = r#"{"ask":"verify","name":"A","data":"{}","count":1,"seed":1,"isInvalid":false,"breaks":null}"#;
+    assert_eq!(text(&out.stdout), format!("{question}\n"));
+    let out = ask("oracle.cajail", &program, &["verify", "A", "{}", "--json"]);
+    assert_eq!(text(&out.stdout), "data\n");
+    // Without a question, it's a program like any other.
+    let out = ask("oracle.cajail", &program, &[]);
+    assert_eq!((out.status.code(), text(&out.stdout)), (Some(0), ""));
+}
+
+#[test]
+fn refuses_to_do_more_than_answer() {
+    // The compiler named the line.
+    let program = oracle(".refuse log 0 7", "");
+    let out = ask("refused.cajail", &program, &["describe"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(
+        text(&out.stderr),
+        "error: this program can't answer questions, because it does more than that:\n  t.caja:7 uses log\n"
+    );
+    // It missed one.
+    let program = oracle("", "sys _, log.info(%question, %now)");
+    let out = ask("missed.cajail", &program, &["describe"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(text(&out.stdout), "");
+    assert!(
+        text(&out.stderr).contains("log.info isn't allowed while answering a question"),
+        "{}",
+        text(&out.stderr)
+    );
+}
+
+#[test]
+fn checks_the_oracle() {
+    let program = oracle("", "");
+    let wrong = "the oracle @main has to be (String) -> a struct { code: Number, text: String, data: String }";
+    for (from, to, message) in [
+        (".oracle @oracle", ".oracle @main", wrong),
+        (
+            ".oracle @oracle",
+            ".oracle @other",
+            "unknown function @other",
+        ),
+        (
+            ".oracle @oracle",
+            ".oracle @oracle\n.oracle @oracle",
+            "the oracle is already set",
+        ),
+        (
+            ".oracle @oracle",
+            ".oracle @oracle\n.refuse log 3 1",
+            "unknown file 3",
+        ),
+    ] {
+        let out = ask(
+            "wrong_oracle.cajail",
+            &program.replace(from, to),
+            &["describe"],
+        );
+        assert_eq!(out.status.code(), Some(2), "{to}");
+        let error = text(&out.stderr);
+        assert!(error.contains(message), "{to}: {error}");
+    }
+}

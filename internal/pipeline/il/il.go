@@ -125,9 +125,14 @@ func NotNil(t Type) Type {
 
 // Module is a whole program.
 type Module struct {
-	Files     []string
-	Needs     []string
-	Entry     string
+	Files []string
+	Needs []string
+	Entry string
+	// Oracle is the function that answers questions about the program's
+	// domains, or empty if it has none. Refusals are the lines because of which
+	// nobody can ask it.
+	Oracle    string
+	Refusals  []Use
 	Types     []TypeDeclaration
 	Globals   []Variable
 	Functions []*Function
@@ -303,6 +308,12 @@ func (m *Module) String() string {
 		fmt.Fprintf(&b, ".needs %s\n", strings.Join(m.Needs, ", "))
 	}
 	fmt.Fprintf(&b, ".entry @%s\n", m.Entry)
+	if m.Oracle != "" {
+		fmt.Fprintf(&b, ".oracle @%s\n", m.Oracle)
+	}
+	for _, use := range m.Refusals {
+		fmt.Fprintf(&b, ".refuse %s %d %d\n", use.Effect, use.File, use.Line)
+	}
 	if len(m.Types) > 0 {
 		b.WriteByte('\n')
 	}

@@ -83,5 +83,5 @@ log.info("library", [describe(::Product), describe(::Pet)])
 # Annotations are never in what a program shows.
 log.info("shown", fields)
 log.info("schema", (::Cat).schema)
-log.info("built in", show(reflection.annotation::<Description>(reflection.Field { name: "a", kind: "b" })))
-log.info("read", (::reflection.Field).read("{\"name\":\"a\",\"kind\":\"b\"}"))
+log.info("built in", show(reflection.annotation::<Description>(reflection.Field { name: "a", kind: "b", id: "c" })))
+log.info("read", (::reflection.Field).read("{\"name\":\"a\",\"kind\":\"b\",\"id\":\"c\"}"))

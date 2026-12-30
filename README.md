@@ -57,7 +57,27 @@ Its result can depend on what is outside: http.
 
 It only reports. To run a script that you don't trust, use a container or another sandbox.
 
-### 3. Build a Program
+### 3. Ask a Script about its Domains
+A script that says with [`@caja/domain`](domain/README.md) which concepts, rules and actions belong together can answer questions about them.
+
+```bash
+caja ask -f <file.caja> describe
+caja ask -f <file.caja> verify <concept or rule> <data>
+caja ask -f <file.caja> run <action> <data>
+caja ask -f <file.caja> generate <concept>
+```
+```
+$ caja ask -f accounting.caja verify BalanceSheet '{"assets": 5, "liabilities": 1, "netWorth": 1}'
+Not valid. It breaks 1 rule:
+  balances: Assets must equal liabilities plus net worth
+```
+- `<data>` is JSON, or `-` to read it from standard input. `--file <path>` after the question reads it from a file.
+- `--json` (Optional): Write the answer as JSON.
+- `-w, --watch` (Optional, before the question): Ask again whenever the script changes.
+
+`caja ask -f <file.caja> help` shows the other options. The exit code is 4 if the data breaks a rule, and 2 if the question can't be answered. An executable from `caja build` answers the same questions: `./accounting describe`.
+
+### 4. Build a Program
 Compile a script to a single executable. It needs neither Caja nor anything else on the machine it runs on.
 
 ```bash
@@ -66,7 +86,7 @@ caja build -f <file.caja>
 - `--os`, `--arch` (Optional): Build for another system: `linux`, `darwin` or `windows`, on `amd64` or `arm64`.
 - `--emit-il` (Optional): Also write the program in Caja's readable intermediate language, which `caja start <file.cajail>` runs.
 
-### 4. Check Version
+### 5. Check Version
 Retrieve the currently installed version of the Caja CLI.
 
 ```bash

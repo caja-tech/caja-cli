@@ -1,8 +1,10 @@
+use std::ffi::OsString;
 use std::fs::File;
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use caja_rt::ask;
 use caja_rt::bundle;
 use caja_rt::host::Host;
 use caja_rt::interpreter::{self, Limits};
@@ -161,7 +163,10 @@ fn threads(text: &str) -> Result<Option<Threads>, String> {
 fn main() -> ExitCode {
     match bundle::program() {
         // An executable from `caja build`. All arguments are the program's.
-        Ok(Some(text)) => return run("this program", &text, &Options::default()),
+        Ok(Some(text)) => {
+            let arguments = std::env::args_os().skip(1).collect();
+            return start("this program", &text, &Options::default(), arguments);
+        }
         Ok(None) => {}
         Err(error) => {
             eprintln!("error: this program is damaged: {error}");
@@ -169,7 +174,7 @@ fn main() -> ExitCode {
         }
     }
     // The options of the runtime come before the file. The arguments after it
-    // belong to the program, and nothing reads them yet.
+    // belong to the program.
     let mut options = Options::default();
     let mut arguments = std::env::args_os().skip(1);
     let first = loop {
@@ -193,7 +198,10 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     match std::fs::read_to_string(&first) {
-        Ok(text) => run(&first.display().to_string(), &text, &options),
+        Ok(text) => {
+            let name = first.display().to_string();
+            start(&name, &text, &options, arguments.collect())
+        }
         Err(error) => {
             eprintln!("error: cannot read {}: {error}", first.display());
             ExitCode::from(EXIT_NOT_RUN)
@@ -201,8 +209,8 @@ fn main() -> ExitCode {
     }
 }
 
-/// Runs the text of a program. The name is for errors in the text itself.
-fn run(name: &str, text: &str, options: &Options) -> ExitCode {
+/// Runs a program, or asks it if the arguments are a question. The name is for errors in the text itself.
+fn start(name: &str, text: &str, options: &Options, arguments: Vec<OsString>) -> ExitCode {
     let loaded = match options.format {
         Some(_) => verify::load_for_trace(text),
         None => verify::load(text),
@@ -214,6 +222,10 @@ fn run(name: &str, text: &str, options: &Options) -> ExitCode {
             return ExitCode::from(EXIT_NOT_RUN);
         }
     };
+    if ask::is_question(&program, &arguments) {
+        let arguments = arguments.iter().map(|a| a.to_string_lossy().into_owned());
+        return ExitCode::from(ask::answer_command(&program, arguments.collect()));
+    }
     let opened = options
         .tracer(&program)
         .and_then(|tracer| Ok((tracer, threads(text)?, options.tape(text)?)));

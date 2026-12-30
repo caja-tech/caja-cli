@@ -32,6 +32,12 @@ type watched struct {
 
 func startWatching(t *testing.T, sources map[string]string, args ...string) *watched {
 	t.Helper()
+	return watchQuestion(t, sources, nil, args...)
+}
+
+// watchQuestion is startWatching with something after the options.
+func watchQuestion(t *testing.T, sources map[string]string, question []string, args ...string) *watched {
+	t.Helper()
 	w := &watched{t: t, folder: t.TempDir(), output: filepath.Join(t.TempDir(), "output")}
 	caja := filepath.Join(t.TempDir(), "caja")
 	if output, err := exec.Command("go", "build", "-o", caja, ".").CombinedOutput(); err != nil {
@@ -45,7 +51,7 @@ func startWatching(t *testing.T, sources map[string]string, args ...string) *wat
 		t.Fatal(err)
 	}
 	defer output.Close()
-	w.command = exec.Command(caja, append(args, "--watch", "--file", "main.caja")...)
+	w.command = exec.Command(caja, append(append(args, "--watch", "--file", "main.caja"), question...)...)
 	w.command.Dir, w.command.Stdout, w.command.Stderr = w.folder, output, output
 	w.command.Env = append(os.Environ(), ilruntime.PathVariable+"="+runtimetest.Build(t))
 	w.command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -65,6 +71,9 @@ func startWatching(t *testing.T, sources map[string]string, args ...string) *wat
 func (w *watched) write(name, source string) {
 	w.t.Helper()
 	path := filepath.Join(w.folder, name)
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		w.t.Fatal(err)
+	}
 	if err := os.WriteFile(path+".new", []byte(source), 0644); err != nil {
 		w.t.Fatal(err)
 	}
@@ -235,6 +244,60 @@ func TestWatchFlags(t *testing.T) {
 			if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Errorf("%v: got %v", test.args, err)
 			}
+		}
+	}
+}
+
+func TestAskWatch(t *testing.T) {
+	t.Parallel()
+	library, err := os.ReadFile(filepath.Join("..", "..", "domain", "index.caja"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const source = `import { domain, concepts, concept, rules, rule } from "@caja/domain"
+type Trip struct { days Number }
+const isShort = fn(trip: Trip) -> Boolean { return trip.days < %d }
+const travel = domain("Travel") {
+	concepts { concept(::Trip) }
+	rules { rule(::isShort) }
+}
+`
+	w := watchQuestion(t, map[string]string{
+		"main.caja":                            fmt.Sprintf(source, 5),
+		"node_modules/@caja/domain/index.caja": string(library),
+	}, []string{"verify", "Trip", `{"days": 7}`}, "ask")
+	w.expect("Not valid. It breaks 1 rule:\n  isShort\n", "[watch] exit code 4. Waiting for a change\n")
+	w.write("main.caja", fmt.Sprintf(source, 10))
+	w.expect("[watch] main.caja changed\n", "Valid. It follows 1 rule.\n", "[watch] the program ended. Waiting for a change\n")
+	w.write("main.caja", "const a = 1\n")
+	w.expect("[watch] main.caja has no domains to ask about.")
+	w.stop(syscall.SIGINT)
+}
+
+// TestAskMistakes checks what caja itself refuses.
+func TestAskMistakes(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "plain.caja")
+	if err := os.WriteFile(path, []byte("const a = 1\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		arguments []string
+		want      string
+	}{
+		{[]string{"-f", path}, "requires at least 1 arg(s), only received 0"},
+		{[]string{"-f", path, "describe", "--json"}, path + " has no domains to ask about. A domain is a constant with the result of domain(...), from @caja/domain"},
+		{[]string{"-w", "-f", path, "verify", "A", "-"}, "standard input can only be read once. Suggestion: use --file for the data with --watch"},
+	} {
+		ask, err := NewAskCmd()
+		if err != nil {
+			t.Fatal(err)
+		}
+		ask.SetArgs(test.arguments)
+		ask.SetOut(io.Discard)
+		ask.SetErr(io.Discard)
+		if err := ask.Execute(); err == nil || err.Error() != test.want {
+			t.Errorf("%q: got %v", test.arguments, err)
 		}
 	}
 }

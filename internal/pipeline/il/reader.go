@@ -38,13 +38,13 @@ func (g *generator) readFunction(typ symbol.Symbol) *Function {
 
 // callFunction makes the function behind FunctionShape.call: it reads the
 // arguments and calls the function. Here, that may have captures.
-func (g *generator) callFunction(shaped shapedFunction, target func(Type) string) string {
+func (g *generator) callFunction(shaped shapedFunction, target func(Type) string) (closure string, function *Function) {
 	parameters := shaped.parameters
 	readers := make([]*Function, len(parameters))
 	for i, parameter := range parameters {
 		readers[i] = g.reader(parameter.typ)
 	}
-	function := &Function{Name: g.functionName(shaped.name + ".call"), Result: g.builtinStruct(readingType)}
+	function = &Function{Name: g.functionName(shaped.name + ".call"), Result: g.builtinStruct(readingType)}
 	g.module.Functions = append(g.module.Functions, function)
 	g.enter(function, nil)
 	g.current.hidden = true
@@ -75,7 +75,7 @@ func (g *generator) callFunction(shaped shapedFunction, target func(Type) string
 	g.returnReading(result)
 	captured := g.current.captured
 	g.leave()
-	return g.closure(function, captured, target)
+	return g.closure(function, captured, target), function
 }
 
 // shapedFunction is a function that a shape can call.
@@ -516,7 +516,22 @@ func readerName(typ symbol.Symbol) string {
 
 // typeKey identifies a type, also if another module has one with its name.
 func typeKey(typ symbol.Symbol) string {
-	declared := func(path, name string) string { return path + ":" + name }
+	return typeName(typ, func(path, name string) string { return path + ":" + name })
+}
+
+// typeID is a typeKey that a program can see, such as "[shop.Order]".
+func (g *generator) typeID(typ symbol.Symbol) string {
+	return typeName(typ, func(path, name string) string {
+		if file := g.units[path]; file != nil {
+			path = file.moduleName
+		}
+		return strings.TrimPrefix(path+"."+name, ".")
+	})
+}
+
+// typeName writes a type, with the names that declared gives.
+func typeName(typ symbol.Symbol, declared func(path, name string) string) string {
+	typeKey := func(typ symbol.Symbol) string { return typeName(typ, declared) }
 	switch typ := typ.(type) {
 	case *symbol.NullableSymbol:
 		return "(" + typeKey(typ.Underlying) + ")?"
@@ -536,7 +551,11 @@ func typeKey(typ symbol.Symbol) string {
 		for i, argument := range def.InstantiatedTypes {
 			arguments[i] = typeKey(argument)
 		}
-		return declared(def.FilePath, def.Name) + "<" + strings.Join(arguments, ", ") + ">"
+		name := declared(def.FilePath, def.Name)
+		if len(arguments) == 0 {
+			return name
+		}
+		return name + "<" + strings.Join(arguments, ", ") + ">"
 	}
 	return typ.String()
 }

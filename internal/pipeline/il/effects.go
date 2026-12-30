@@ -168,3 +168,44 @@ func IsRepeatable(uses []Use) bool {
 		return use.Effect != "log" && use.Effect != "fs.write"
 	})
 }
+
+// effectsOf is a function that returns the effects of another one, as texts.
+type effectsOf struct{ function, teller *Function }
+
+// effectsOf gives the effects of a function. They are known only at the end, so
+// this calls a function that is written then.
+func (g *generator) effectsOf(function *Function) string {
+	teller := &Function{Name: unique(g.names, strings.TrimSuffix(function.Name, ".call")+".effects"), Result: Array{String}}
+	g.effects = append(g.effects, effectsOf{function, teller})
+	return g.emitCall("call", Call("@"+teller.Name, nil), teller.Result, g.temporary)
+}
+
+// fillEffects writes the functions that tell effects. Most functions have none,
+// and then an empty array takes the place of the call.
+func (g *generator) fillEffects() {
+	empty := map[Operand]bool{}
+	for _, item := range g.effects {
+		var names []string
+		for _, use := range g.module.usesOf(item.function) {
+			if !slices.Contains(names, use.Effect) {
+				names = append(names, use.Effect)
+			}
+		}
+		if len(names) == 0 {
+			empty[Call("@"+item.teller.Name, nil)] = true
+			continue
+		}
+		g.enter(item.teller, nil)
+		g.current.hidden = true
+		g.emit("ret", Register(g.texts(names)))
+		g.leave()
+		g.module.Functions = append(g.module.Functions, item.teller)
+	}
+	for _, function := range g.module.Functions {
+		for i, line := range function.Body {
+			if call, ok := line.(Instruction); ok && call.Name == "call" && empty[call.Operands[1]] {
+				function.Body[i] = Instruction{Name: "array", Operands: []Operand{call.Operands[0], List(nil)}}
+			}
+		}
+	}
+}

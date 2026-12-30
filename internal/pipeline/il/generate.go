@@ -133,7 +133,9 @@ type generator struct {
 	// unwritten writes the functions that read JSON or have annotations, which
 	// come last.
 	unwritten []func()
-	current   *body
+	// effects holds the functions that tell the effects of others.
+	effects []effectsOf
+	current *body
 }
 
 // global is a top-level variable. It lives in a register of the entry
@@ -203,11 +205,14 @@ func (g *generator) program(program *ast.Program, a *analyzer.Analyzer) {
 
 	g.statements(program.Statements)
 	annotations := g.annotationsOf(files)
+	g.oracle(files)
 	g.writeUnwritten()
 	g.leave()
 
 	g.dropUnusedGlobals(entry)
 	g.checkAnnotations(annotations)
+	g.fillEffects()
+	g.findRefusals()
 	for need := range g.needs {
 		g.module.Needs = append(g.module.Needs, need)
 	}

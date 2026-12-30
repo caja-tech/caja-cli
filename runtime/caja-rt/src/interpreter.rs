@@ -214,9 +214,31 @@ struct Server {
     number: u64,
 }
 
+/// Runs the program, and then its function for questions with one question.
+/// Until the end, it can't do anything outside.
+pub fn ask<'a>(
+    program: &'a Program,
+    oracle: usize,
+    question: &str,
+    host: Host<'a>,
+    limits: Limits,
+) -> Result<Option<Value>, Trap> {
+    let mut machine = Machine::new(program, host, limits);
+    machine.is_answering = true;
+    if let Some(threads) = machine.host.threads.clone() {
+        machine.helpers = Some(Helpers::new(threads, limits));
+    }
+    machine.run().map_err(Failure::into_trap)?;
+    let question = vec![Value::String(question.into())];
+    machine.now = new_context(&program.functions[oracle], question, Role::Main);
+    machine.run().map_err(Failure::into_trap)
+}
+
 struct Machine<'a> {
     program: &'a Program,
     host: Host<'a>,
+    /// It is only here to answer a question.
+    is_answering: bool,
     limits: Limits,
     globals: Vec<Value>,
     /// The task that is running.
@@ -274,6 +296,7 @@ impl<'a> Machine<'a> {
         Machine {
             program,
             host,
+            is_answering: false,
             limits,
             globals: vec![Value::Unset; program.globals.len()],
             now: new_context(entry, Vec::new(), Role::Main),
@@ -989,6 +1012,11 @@ impl<'a> Machine<'a> {
                         waiting: BTreeMap::new(),
                     };
                     self.deliver(Destination::Update(Box::new(update)), Some(value))?;
+                }
+                // The compiler names these lines, so nobody gets this far.
+                Op::System(_, call, _) if self.is_answering && !call.is_harmless() => {
+                    let name = crate::builtins::system_name(*call);
+                    return Err(format!("{name} isn't allowed while answering a question"));
                 }
                 Op::System(_, SystemCall::Sleep, arguments) => {
                     self.act(SystemCall::Sleep, arguments, |_| Ok(()))?;

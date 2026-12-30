@@ -1,5 +1,7 @@
 import "log"
 import "reflection"
+import "date"
+import "math"
 type Line struct {
 	item String
 	price Number?
@@ -46,3 +48,22 @@ log.info("inside", outer())
 type Shape struct { sides Number }
 log.info("own", [Shape { sides: 3 }])
 log.info("own shape", (::Shape).name)
+# Two types with the same name are told apart by their identity.
+define Small constraints Number with: fn(n: Number) -> Boolean { return n < 10 }
+type Pair<A, B> struct {
+	first A
+	second B
+}
+log.info("identity", [(::Line).id, (::Number).id, (::Small).id, (::Pair::<Line, [Small]>).id])
+let pack = fn(orders: map[String][Order], one: Line?) -> Pair<Order, Date> {
+	return Pair::<Order, Date> { first: orders["a"][0], second: '2026-01-01' }
+}
+log.info("identities", [(::pack).parameters[0].id, (::pack).parameters[1].id, (::pack).resultId])
+# What a function does outside of the program, also through others.
+let day = fn() -> Date { return date.today() }
+let draw = fn(from: Number = math.rand()) -> Number { return from }
+let both = fn() -> String {
+	silent()
+	return "${day()}"
+}
+log.info("effects", [(::isPaid).effects, (::day).effects, (::draw).effects, (::both).effects])

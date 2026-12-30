@@ -2,7 +2,7 @@
 
 A Caja program holds business rules. This design lets people and agents ask a program about them: what is a valid balance sheet, is this one valid, and can you give me an example?
 
-**Status:** a design, nothing here is implemented. It says what we want and why. [PLAN.md](PLAN.md) is the implementation plan.
+**Status:** implemented, except for MCP and HTTP. It says what we want and why. [PLAN.md](PLAN.md) has the phases, and what turned out differently.
 
 ## The goal
 
@@ -116,10 +116,12 @@ The types are in a new built-in module, `reflection`. `::` works without importi
 type Field struct {
 	name String
 	kind String
+	id String                   # tells types with the same name apart
 }
 
 type Shape<T> struct {
 	name String
+	id String
 	fields [Field]
 	schema String               # a JSON Schema
 	read fn(String) -> Reading<T>  # from JSON
@@ -134,6 +136,8 @@ type FunctionShape<R> struct {
 	name String
 	parameters [Field]
 	result String               # the name of the type it returns
+	resultId String
+	effects [String]            # what it does outside of the program
 	schema String               # a JSON Schema of the arguments
 	call fn(String) -> Reading<R>  # with the arguments as a JSON object
 }

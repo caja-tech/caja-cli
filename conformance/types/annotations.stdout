@@ -16,7 +16,7 @@
 [INFO] generic field What is in it
 [INFO] parameter none
 [INFO] library [Product: Something for sale, Pet: An animal]
-[INFO] shown [Field { name: price, kind: Number }, Field { name: name, kind: String }, Field { name: stock, kind: Number }]
+[INFO] shown [Field { name: price, kind: Number, id: Number }, Field { name: name, kind: String, id: String }, Field { name: stock, kind: Number, id: Number }]
 [INFO] schema {"title":"Cat","type":"object","properties":{"name":{"type":"string"}},"required":["name"],"additionalProperties":false}
 [INFO] built in none
-[INFO] read Reading { value: Field { name: a, kind: b }, problem: nil }
+[INFO] read Reading { value: Field { name: a, kind: b, id: c }, problem: nil }

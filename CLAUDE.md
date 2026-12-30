@@ -16,7 +16,7 @@ lexer → parser → ast (shared vocabulary) → analyzer → il → caja-rt (th
 - **[internal/pipeline/analyzer](internal/pipeline/analyzer/CLAUDE.md)** — semantic analysis: scopes, types, purity, move semantics, import resolution.
   - **[internal/pipeline/analyzer/symbol](internal/pipeline/analyzer/symbol/CLAUDE.md)** — the type/symbol hierarchy the analyzer produces and the IL generator reads.
 - **[internal/pipeline/il](internal/pipeline/il/generate.go)** — generates IL from the analyzed AST. [docs/runtime/IL.md](docs/runtime/IL.md) specifies the language, and `builtins.txt` is the one list of built-ins, which the runtime reads too.
-  `shape.go` makes the value of `::name`, with its JSON Schema, and `reader.go` the functions that read JSON for it. `annotation.go` makes the functions behind `@name(...)`, and checks that they are pure. `effects.go` finds what a program touches outside of itself, for `caja check`.
+  `shape.go` makes the value of `::name`, with its JSON Schema, and `reader.go` the functions that read JSON for it. `annotation.go` makes the functions behind `@name(...)`, and checks that they are pure. `effects.go` finds what a program touches outside of itself, for `caja check`. `oracle.go` finds the domains of a program, and writes the function that answers questions about them.
 - **[runtime](runtime)** — `caja-rt`, in Rust: reads, verifies and runs IL.
 
 Two cross-cutting support packages sit underneath/beside that chain:
@@ -40,13 +40,14 @@ Programs run on a runtime written in Rust, so users need no other tools. Read [d
 
 - **[internal/ilruntime](internal/ilruntime/ilruntime.go)** — finds `caja-rt` (`CAJA_RT`, or next to `caja`) and runs it, for `start`, `run`, `build`, `serve` and `listen`. For `build --os/--arch` it downloads the runtime for another system from npm.
 - **[internal/bundle](internal/bundle/bundle.go)** — puts a program's IL into a copy of `caja-rt`, which makes the executable that `caja build` writes. Signs it again on macOS.
-- **[runtime](runtime)** — the Rust workspace: reader, verifier and interpreter. Run `cargo test` from inside it. `fuse.rs` joins instructions while loading, to run faster. `items.rs` lets a part of an array use the memory of the whole. `trace.rs` writes the events of `--trace`, `explain.rs` finds the causes for `--explain`, `recording.rs` has `--record` and `--replay`, `workers.rs` the threads of a server, and `errands.rs` those that compute for tasks.
+- **[runtime](runtime)** — the Rust workspace: reader, verifier and interpreter. Run `cargo test` from inside it. `fuse.rs` joins instructions while loading, to run faster. `items.rs` lets a part of an array use the memory of the whole. `trace.rs` writes the events of `--trace`, `explain.rs` finds the causes for `--explain`, `recording.rs` has `--record` and `--replay`, `workers.rs` the threads of a server, and `errands.rs` those that compute for tasks. `ask.rs` reads a question from the command line and prints the answer.
+- **[domain](domain/README.md)** — the npm package `@caja/domain`, written in Caja: what a domain is, and how questions are answered. `il/oracle.go` relies on its `Domain`, `answer` and `description`; change both together, with the version in both.
 - **[benchmarks](benchmarks/main.go)** — `go run ./benchmarks` measures the speed of the runtime, and compares it with another one.
 - **[conformance](conformance/README.md)** — programs with hand-written expected results, and all other tests that run whole programs.
 
 ## The composition root and the client
 
-- **[cmd/cli](cmd/cli/CLAUDE.md)** — the Cobra-based `caja` binary: `init`, `run`, `check`, `build`, `serve`, `listen`, `lsp` subcommands, wiring together everything above.
+- **[cmd/cli](cmd/cli/CLAUDE.md)** — the Cobra-based `caja` binary: `init`, `run`, `ask`, `check`, `build`, `serve`, `listen`, `lsp` subcommands, wiring together everything above.
 - **[editors](editors/CLAUDE.md)** — the VS Code extension (TypeScript, not Go). Talks to `internal/lsp` indirectly by spawning `caja lsp` as a subprocess over stdio.
 
 ## Orienting yourself

@@ -33,6 +33,8 @@ Not in version 1: a binary encoding, a JIT, multi-threaded execution, separately
 .file 0 "pricing.caja"         ; source file table
 .needs log                     ; effects the program uses (section 9)
 .entry @main                   ; function to run
+.oracle @main.oracle           ; answers questions, if there are domains
+.refuse log 0 12               ; line 12 of file 0 uses log, so it can't
 
 .type struct pricing.Customer { name: String, age: Number }
 .type union pricing.Payer = pricing.Customer | pricing.Company
@@ -45,7 +47,27 @@ A runtime must refuse a file whose `.il` version it doesn't support.
 
 `caja build` copies the runtime for the target and puts the IL in it, as text. The runtime has a slot in its data: the marker `caja program at` with a zero byte, then where the IL starts in the file, and how many bytes it has, as 64-bit numbers that start with the lowest byte. While the first is 0, the file is only the runtime.
 
-On Linux and Windows, the IL goes after the end of the runtime. On macOS it goes at the end of the last segment, and the file gets a new ad-hoc signature, since Apple silicon only runs signed files. All arguments of such a program are its own.
+On Linux and Windows, the IL goes after the end of the runtime. On macOS it goes at the end of the last segment, and the file gets a new ad-hoc signature, since Apple silicon only runs signed files. All arguments of such a program are its own: they ask a question (see below).
+
+### Questions
+
+A program that uses the package `@caja/domain` can have an oracle: a function that takes a question and returns an answer.
+
+```
+.oracle @main.oracle
+.refuse log 0 12
+.func @main.oracle(%question: String) -> index.Answer
+```
+
+With arguments after the file, as in `caja-rt shop.cajail verify Order '{...}'`, the runtime runs the entry, which makes the domains, and then the oracle. Its result must be a struct with exactly the fields `code: Number, text: String, data: String`: the exit code, the answer for people, and the same as JSON. The question is JSON too:
+
+```
+{"ask":"verify","name":"Order","data":"{...}","count":1,"seed":1,"isInvalid":false,"breaks":null}
+```
+
+`ask` is `describe`, `verify`, `run` or `generate`. The runtime only reads the command line. Everything about domains is in the package, and the compiler writes the oracle, which calls the function `answer` of the package with every domain of the program.
+
+A question must change nothing. `.refuse` has an effect (section 9), a file and a line: one for each line that the entry or the oracle can reach and that does more than use the clock or random numbers. If there is any, the runtime names them and doesn't start. While it answers, every other `sys` call traps as well.
 
 ### Names
 
@@ -385,13 +407,19 @@ The last row compiles to `is` and `check`, and the others to `cast.to`.
 `::Name` gives the shape of a type, and `::name` that of a function. Both are ordinary structs, which the compiler declares when a program uses them:
 
 ```
-.type struct reflection.Field { name: String, kind: String, hidden annotations: (fn() -> [Any])? }
-.type struct reflection.Shape { name: String, fields: [reflection.Field], schema: String, read: fn(String) -> reflection.Reading, hidden annotations: (fn() -> [Any])? }
-.type struct reflection.FunctionShape { name: String, parameters: [reflection.Field], result: String, schema: String, call: fn(String) -> reflection.Reading, hidden annotations: (fn() -> [Any])? }
+.type struct reflection.Field { name: String, kind: String, id: String, hidden annotations: (fn() -> [Any])? }
+.type struct reflection.Shape { name: String, id: String, fields: [reflection.Field], schema: String, read: fn(String) -> reflection.Reading, hidden annotations: (fn() -> [Any])? }
+.type struct reflection.FunctionShape { name: String, parameters: [reflection.Field], result: String, resultId: String, effects: [String], schema: String, call: fn(String) -> reflection.Reading, hidden annotations: (fn() -> [Any])? }
 .type struct reflection.Reading { value: Any, problem: String? }
 ```
 
 The compiler knows everything in them, so a shape compiles to `const`, `array`, `struct` and `closure` instructions. `schema` is a JSON Schema (2020-12) of the JSON that `http.toJSON` writes for a value of the type, or of an object with the arguments of the function. A parameter with a default value isn't required.
+
+`id` and `resultId` tell types with the same name apart. They are like `kind` and `result`, but with the module in front of each declared name: `[shop.Order]`. `(shop.Order)?` is one that can be `nil`.
+
+`effects` has the effects of the function (section 9), also through others that it calls. They are known only when all of the code is, so the shape calls a function such as `@shop.total.effects`, which returns them. For a function without effects there is just an empty array.
+
+If a program uses `@caja/domain`, the text of its `@description` is in the schema too, as `description`. The one above a field counts before that of its type.
 
 | Type | Schema |
 |---|---|

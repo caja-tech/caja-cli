@@ -2,7 +2,7 @@
 
 This plan builds what [DESIGN.md](DESIGN.md) describes: Caja programs that answer questions about their own rules, from the command line, over MCP and over HTTP.
 
-**Status:** phases 1 to 6 are implemented.
+**Status:** phases 1 to 7 are implemented.
 
 ## Rules
 
@@ -156,9 +156,9 @@ What came up while building it:
 
 **The library.** `domain`, `subdomain`, the four sections and `description`, written in Caja. It's an ordinary npm package, `@caja/domain`, in its own folder next to `ui`. Nothing in it is built in, which also shows that others could write such a library.
 
-The compiler only relies on two things in it: the type `Domain`, and `answer(domains, question)`, which the oracle function calls. If the installed version doesn't have them in the expected form, that's a compile error that says which version to install.
+The compiler only relies on two things in it: the type `Domain`, and `answer(domains, constants, question)`, which the oracle function calls. The compiler also puts the texts of `description` into JSON Schemas. If the installed version doesn't have them in the expected form, that's a compile error that says which version to install.
 
-The compiler checks that a rule returns a `Boolean`. The library checks the rest when the program starts: two parts with the same name, or a generator for a concept that the domain doesn't have.
+The compiler checks that a rule returns a `Boolean`. The library checks the rest when somebody asks: two parts with the same name, or a generator for a concept that the domain doesn't have.
 
 **The commands.** `describe`, `verify`, `run` and `generate`, as text for people, or with `--json`. Data comes from the argument, from a file with `--file`, or from standard input with `-`.
 
@@ -180,6 +180,18 @@ Code 3 already means that a replay was different.
 **Before building:** `caja ask -f accounting.caja verify BalanceSheet '{...}'`. The commands can't be directly in `caja`, because `caja run` and `caja serve` already mean something else. With `--watch`, it asks the same question again after each change.
 
 **Done when** the example in the design gives hand-written answers to all four questions, both with `caja ask` and as an executable, and a program that logs is refused with its line.
+
+What came up while building it:
+
+- **`answer` takes three things,** `answer(domains, constants, question)`. The description of a domain is above its constant, so the library needs the constants too. They come as `reflection.Field`, which has annotations.
+- **Shapes say more:** `id` and `resultId` tell two types called `Order` apart, and `effects` marks what depends on the clock or on random numbers.
+- **The library checks the domains when somebody asks,** not when the program starts. A program can't stop itself with a message, and a wrong domain doesn't matter to one that nobody asks.
+- **A constant that only names another domain** isn't a second one.
+- **"Valid" is only said if a rule was checked.** Without one, the answer is that the data fits the concept, but that no rule says when it's valid.
+- **A sample that can't be found** gives code 1. The question was right, but there is no answer.
+- **Not covered:** verifying an order doesn't run the rules about its lines, and doesn't list them as not checked. The same goes for a rule that takes a union.
+- **`--watch`** notices changes of the code, not of the data in `--file`.
+- `@caja/domain` isn't on npm yet, like the other packages.
 
 ## Phase 8: MCP
 

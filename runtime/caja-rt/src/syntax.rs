@@ -120,9 +120,21 @@ pub struct Module {
     pub needs: Vec<String>,
     /// The entry function's name and the line that names it.
     pub entry: Option<(usize, String)>,
+    /// The function that answers questions, with its line.
+    pub oracle: Option<(usize, String)>,
+    /// Why the program can't be asked: what it does, and where.
+    pub refusals: Vec<Refusal>,
     pub types: Vec<TypeDeclaration>,
     pub globals: Vec<Variable>,
     pub functions: Vec<Function>,
+}
+
+/// An effect that a program can't have while it answers questions.
+#[derive(Debug)]
+pub struct Refusal {
+    pub effect: String,
+    pub file: usize,
+    pub line: u32,
 }
 
 #[derive(Debug)]
@@ -832,6 +844,24 @@ fn read_directive(
             if module.entry.replace((line, name)).is_some() {
                 return error(line, "the entry function is already set");
             }
+        }
+        ".oracle" => {
+            let name = cursor.global()?;
+            if module.oracle.replace((line, name)).is_some() {
+                return error(line, "the oracle is already set");
+            }
+        }
+        ".refuse" => {
+            let effect = cursor.word("an effect")?;
+            let (file, at) = (cursor.index()? as usize, cursor.index()?);
+            if file >= module.files.len() {
+                return error(line, format!("unknown file {file}"));
+            }
+            module.refusals.push(Refusal {
+                effect,
+                file,
+                line: at,
+            });
         }
         ".type" => {
             let kind = cursor.word("'struct' or 'union'")?;
