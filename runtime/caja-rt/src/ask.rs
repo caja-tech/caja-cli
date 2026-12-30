@@ -28,7 +28,7 @@ Ask this program about its domains:
   run <action> <data>               what an action gives
   generate <concept>                sample data
   mcp                               answers agents over MCP, until its input ends
-  serve                             answers over HTTP, and agents at /mcp
+  serve                             answers over HTTP
 
 <data> is JSON, or - to read it from standard input.
   --file <path>     read the data from a file instead

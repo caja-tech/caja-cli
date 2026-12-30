@@ -79,7 +79,6 @@ A question must change nothing. `.refuse` has an effect (section 9), a file and 
 | `POST /verify/Order` | `verify` | The data |
 | `POST /run/totalOf` | `run` | An object with the arguments, or nothing |
 | `POST /generate/Order` | `generate` | `count`, `seed`, `invalid` and `breaks` in an object, or nothing |
-| `POST /mcp` | As with `mcp` | A message |
 
 The answer is the field `data`. Its status is 200 for the codes 0 and 4, 400 for 2, and 500 for 1 or a trap. These requests get no answer, but status 401 or 403:
 

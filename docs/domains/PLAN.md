@@ -26,7 +26,7 @@ The rules of the [runtime's plan](../runtime/PLAN.md) apply here too:
 | 6. Watching | `caja run --watch` | - | Small |
 | 7. Domains | The library, and four commands in every executable | 1 to 6 | Large |
 | 8. MCP | `./accounting mcp` | 7 | Medium |
-| 9. HTTP | `./accounting serve`, also with MCP | 8 | Medium |
+| 9. HTTP | `./accounting serve` | 8 | Medium |
 | 10. Real models | Three complete models, and what they show | 7 to 9 | Medium |
 
 Phases 1 to 5 are general language features, useful without domains. Phase 7 is the first one where a program answers a question.
@@ -229,7 +229,6 @@ What came up while building it:
 | `POST /verify/BalanceSheet` | Valid or not, with the rules |
 | `POST /run/netWorthOf` | The result |
 | `POST /generate/BalanceSheet` | Samples |
-| `POST /mcp` | MCP. An agent outside of the container can't use standard input |
 
 - **Only this machine by default.** The server of the runtime listens on every address today, so this needs an option. `--host 0.0.0.0` opens it.
 - **A token for others:** `CAJA_ORACLE_TOKEN` sets it. Without one, `--host` with an outside address is refused, unless `--no-token` says that this is intended.
@@ -244,10 +243,10 @@ What came up while building it:
 
 - **A fourth protection:** without a token, only requests for `localhost` or an address such as `127.0.0.1` are answered. A website can give its own name the address of this machine, and then the browser sends no `Origin` that shows it.
 - **`Origin`** has to be the server itself. A page on another port of this machine is another website too.
-- **A token has at least 16 characters,** so that nobody finds it by trying. It's a fixed one, and not the login with OAuth that MCP describes, so a client needs a way to set a header.
+- **A token has at least 16 characters,** so that nobody finds it by trying.
 - **No HTTPS.** Outside of a private network, a proxy has to add it, or the token can be read on the way.
 - **Status codes:** 200 also for data that breaks a rule, since that's an answer. 400 is for what the exit code 2 means, and 500 for 1.
-- **MCP over HTTP** needs no session in any version. Headers that say something else than the body are refused, as the current version demands.
+- **No MCP over HTTP.** It was there at first, as `POST /mcp`, and was removed after phase 10: `mcp` answers several questions at a time as well, and also reaches into a container, with `docker exec -i`.
 - **`caja ask ... serve`** also compares the files before each answer, not some time later: the runtime asks `caja`, and waits.
 - Each thread has the whole program, so several questions are answered at the same time.
 

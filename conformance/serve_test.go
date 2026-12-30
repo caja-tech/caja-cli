@@ -194,6 +194,7 @@ func TestServe(t *testing.T) {
 	s.expect(400, `{"error":"the options for generate are an object"}`, "POST", "/generate/BalanceSheet", `[]`)
 	s.expect(400, `{"error":"invalid JSON: expected a key in quotes at line 1, column 2"}`, "POST", "/generate/BalanceSheet", `{`)
 	s.expect(404, "404 page not found\n", "GET", "/", "")
+	s.expect(404, "404 page not found\n", "POST", "/mcp", "{}")
 	s.expect(405, "Method Not Allowed\n", "GET", "/verify/Invoice", "")
 	if err := s.stop(); err != nil {
 		t.Errorf("it stopped with %v", err)
@@ -224,7 +225,6 @@ func TestServeProtection(t *testing.T) {
 	// Such a name can lead to this machine too.
 	for _, name := range []string{"example.com", "example.com:80", "localhost.example.com", "127.0.0.1.example.com", "10.0.0.1", "[::2]:80"} {
 		local.expect(403, otherName, "POST", "/verify/Invoice", invoice, "Host", name)
-		local.expect(403, otherName, "POST", "/mcp", `{}`, "Host", name)
 		local.expect(403, otherSite, "GET", "/unknown", "", "Host", "localhost", "Origin", "http://"+name)
 	}
 
@@ -270,57 +270,6 @@ func TestServeProtection(t *testing.T) {
 	if got, code := o.ask("", "serve", "--port", host[strings.LastIndex(host, ":")+1:]); code != 1 || !strings.HasPrefix(got, "error: cannot listen on "+host) {
 		t.Errorf("a port that is taken: %d and %s", code, got)
 	}
-}
-
-// TestServeMCP checks what is different about MCP over HTTP.
-func TestServeMCP(t *testing.T) {
-	o := newOracle(t, map[string]string{"main.caja": designExample(t)})
-	s := newSite(o, nil)
-	message := func(method, params string) string {
-		return fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":%q,"params":{%s%s}}`, method, currentMeta, params)
-	}
-	current := func(method string, others ...string) []string {
-		return append([]string{"MCP-Protocol-Version", "2026-07-28", "Mcp-Method", method}, others...)
-	}
-	const verify = `,"name":"verify","arguments":{"name":"Invoice","data":{"total":"5"}}`
-	const answer = `"content":[{"type":"text","text":"error: this doesn't fit Invoice: total: expected a Number, got a String"}],"structuredContent":{"error":"this doesn't fit Invoice: total: expected a Number, got a String"},"isError":true`
-
-	status, text, headers := s.request("POST", "/mcp", message("tools/call", verify), current("tools/call", "Mcp-Name", "verify")...)
-	if want := `{"jsonrpc":"2.0","id":1,"result":{"resultType":"complete",` + answer; status != 200 || !strings.HasPrefix(text, want) || headers.Get("Content-Type") != "application/json" {
-		t.Errorf("got %d and %s", status, text)
-	}
-	failure := func(status, code int, message, method, body string, headers ...string) {
-		t.Helper()
-		s.expect(status, fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"error":{"code":%d,"message":%q}}`, code, message), method, "/mcp", body, headers...)
-	}
-	const like = "', like in the body"
-	failure(400, -32020, "the header MCP-Protocol-Version has to be '2026-07-28"+like, "POST", message("tools/list", ""))
-	failure(400, -32020, "the header MCP-Protocol-Version has to be '2026-07-28"+like, "POST", message("tools/list", ""), "MCP-Protocol-Version", "2025-11-25")
-	failure(400, -32020, "the header Mcp-Method has to be 'tools/list"+like, "POST", message("tools/list", ""), current("tools/call")...)
-	failure(400, -32020, "the header Mcp-Name has to be 'verify"+like, "POST", message("tools/call", verify), current("tools/call")...)
-	failure(400, -32020, "the header Mcp-Name has to be 'verify"+like, "POST", message("tools/call", verify), current("tools/call", "Mcp-Name", "describe")...)
-	failure(400, -32602, "_meta needs io.modelcontextprotocol/protocolVersion, or start with initialize for an older version", "POST", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, current("tools/list")...)
-	failure(404, -32601, "unknown method 'ping'", "POST", message("ping", ""), current("ping")...)
-	failure(200, -32602, "Unknown tool: a", "POST", message("tools/call", `,"name":"a"`), current("tools/call", "Mcp-Name", "a")...)
-	s.expect(400, `{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"invalid JSON: expected a value at line 1, column 1"}}`, "POST", "/mcp", "x")
-	s.expect(405, "Method Not Allowed\n", "GET", "/mcp", "")
-	s.expect(405, "Method Not Allowed\n", "DELETE", "/mcp", "")
-
-	// Older versions. Requests of one client can reach different threads, so
-	// nothing depends on an earlier one.
-	for range 20 {
-		status, text, headers := s.request("POST", "/mcp", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}`)
-		if status != 200 || !strings.HasPrefix(text, `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{"listChanged":false}}`) || headers.Get("Mcp-Session-Id") != "" {
-			t.Fatalf("got %d and %s", status, text)
-		}
-	}
-	s.expect(202, "", "POST", "/mcp", `{"jsonrpc":"2.0","method":"notifications/initialized"}`, "MCP-Protocol-Version", "2025-11-25")
-	for _, version := range [][]string{nil, {"MCP-Protocol-Version", "2025-06-18"}} {
-		s.expect(200, `{"jsonrpc":"2.0","id":1,"result":{`+answer+`}}`, "POST", "/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{`+verify[1:]+`}}`, version...)
-	}
-	failure(200, -32601, "unknown method 'a'", "POST", `{"jsonrpc":"2.0","id":1,"method":"a"}`, "MCP-Protocol-Version", "2025-11-25")
-	s.expect(400, `{"jsonrpc":"2.0","id":1,"error":{"code":-32022,"message":"Unsupported protocol version","data":{"supported":["2026-07-28","2025-11-25","2025-06-18","2025-03-26","2024-11-05"],"requested":"1900-01-01"}}}`,
-		"POST", "/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, "MCP-Protocol-Version", "1900-01-01")
 }
 
 // TestServeTimeLimit checks that a slow question ends, and others don't wait.

@@ -1,4 +1,4 @@
-//! Answers questions about a program's domains over HTTP, and agents at `/mcp`.
+//! Answers questions about a program's domains over HTTP.
 //!
 //! The server is the one for Caja programs. Each of its threads has the whole
 //! program, and every question runs it from its beginning.
@@ -13,7 +13,7 @@ use std::time::Duration;
 use crate::ask::{self, Question};
 use crate::http::routes::Routes;
 use crate::http::server::{self, Answer, Desk, Guard};
-use crate::http::{Event, Headers, Network, Request, Response, header};
+use crate::http::{Event, Network, Request, Response, header};
 use crate::mcp::{self, Server, Source, quote};
 use crate::workers::{ExitOnPanic, thread_count};
 use crate::{json, verify};
@@ -25,12 +25,11 @@ const SHORTEST_TOKEN: usize = 16;
 
 const DEFAULT_PORT: u16 = 8080;
 
-const ROUTES: [(&str, &str, Kind); 5] = [
+const ROUTES: [(&str, &str, Kind); 4] = [
     ("GET", "/describe", Kind::Describe),
     ("POST", "/verify/:name", Kind::Verify),
     ("POST", "/run/:name", Kind::Run),
     ("POST", "/generate/:name", Kind::Generate),
-    ("POST", "/mcp", Kind::Mcp),
 ];
 
 #[derive(Clone, Copy)]
@@ -39,7 +38,6 @@ enum Kind {
     Verify,
     Run,
     Generate,
-    Mcp,
 }
 
 /// Where the program comes from.
@@ -306,16 +304,6 @@ fn answer_requests(
 }
 
 fn answer(server: &mut Server, kind: Kind, request: Request) -> Response {
-    if let Kind::Mcp = kind {
-        return match server.receive_http(&request.body, &request.headers) {
-            Some(reply) => json_response(reply.status, reply.text),
-            None => Response {
-                status: 202,
-                headers: Headers::new(),
-                body: String::new(),
-            },
-        };
-    }
     let name = request.path_parameters.into_iter().next();
     let name = name.map(|(_, name)| name);
     let body = Some(request.body).filter(|body| !body.trim().is_empty());

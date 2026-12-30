@@ -46,12 +46,16 @@ This package isn't on npm yet, so link this folder into `node_modules/@caja/doma
 claude mcp add travel -- /path/to/travel mcp
 ```
 
-The tools are `describe`, `verify`, `generate`, and one for each action, such as `run_pricePerDay`. An agent doesn't see the source. `@description` is what it has to understand your domain by, so describe what a name alone doesn't say.
+If the program is in a container, the command is `docker exec -i <container> /app/travel mcp`, with the path of the executable there.
+
+Several questions can run at the same time. The tools are `describe`, `verify`, `generate`, and one for each action, such as `run_pricePerDay`. An agent doesn't see the source. `@description` is what it has to understand your domain by, so describe what a name alone doesn't say.
 
 - **While you write a model,** use `caja ask -f travel.caja mcp` instead. It always answers from the current code. If that has errors, every question gets them as its answer.
 - **A question may take 10 seconds.** `--timeout 60` after `mcp` changes that.
 
 ## Over HTTP
+
+This is for other programs. Agents use `mcp`.
 
 `./travel serve` answers on `http://127.0.0.1:8080`, or on another `--port`:
 
@@ -62,9 +66,7 @@ curl localhost:8080/run/pricePerDay -d '{"trip": {"days": 2, "price": 10}}'
 curl localhost:8080/generate/Trip -d '{"count": 3, "invalid": true}'
 ```
 
-The answers are what `--json` gives. The status is 200 also for data that breaks a rule, 400 for a question that can't be answered, and 500 for a failure. Agents use `http://127.0.0.1:8080/mcp`.
-
-**MCP without HTTP is enough** for an agent on the same machine. Both answer several questions at a time. HTTP is for agents and programs elsewhere, or for one server with several clients.
+The answers are what `--json` gives. The status is 200 also for data that breaks a rule, 400 for a question that can't be answered, and 500 for a failure.
 
 **For others,** such as from outside of a container, open it and give them a token:
 
