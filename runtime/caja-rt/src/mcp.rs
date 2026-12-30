@@ -4,12 +4,17 @@
 //! The current version has no handshake: each request says which version it
 //! uses. Clients of older versions start with `initialize`, and leave it out
 //! afterwards.
+//!
+//! On standard input, one thread keeps the conversation: the handshake, the
+//! tools and changes of the program. Others answer the questions, several at a
+//! time.
 
 use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, mpsc};
+use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use crate::ask::{self, Question};
@@ -18,6 +23,7 @@ use crate::http::{Headers, header};
 use crate::json;
 use crate::program::Program;
 use crate::value::Value;
+use crate::workers::{ExitOnPanic, thread_count};
 use crate::{VERSION, verify};
 
 const CURRENT: &str = "2026-07-28";
@@ -41,7 +47,8 @@ const FIXED_FOR: u32 = 3_600_000;
 
 /// Where the program comes from.
 pub enum Source<'a> {
-    Program(&'a Program),
+    /// It comes with its text, since each thread needs a program of its own.
+    Program(&'a Program, Arc<str>),
     /// A file that can change. If it holds no IL, its text says why there is
     /// no program.
     File(PathBuf),
@@ -49,8 +56,9 @@ pub enum Source<'a> {
 
 /// Answers until the input ends, and returns the exit code.
 pub fn serve(source: Source, arguments: &[String]) -> u8 {
-    let timeout = match read_timeout(arguments) {
-        Ok(timeout) => timeout,
+    let options = read_timeout(arguments).and_then(|timeout| Ok((timeout, thread_count()?)));
+    let (timeout, threads) = match options {
+        Ok(options) => options,
         Err(problem) => {
             eprintln!("error: {problem}");
             return ask::NOT_ASKED;
@@ -74,21 +82,95 @@ pub fn serve(source: Source, arguments: &[String]) -> u8 {
             }
         }
     });
+    let (questions, waiting) = mpsc::channel();
+    let waiting = Arc::new(Mutex::new(waiting));
+    let helpers: Vec<_> = (0..threads)
+        .map(|_| {
+            let helper = Helper {
+                name: server.name.clone(),
+                timeout,
+                waiting: waiting.clone(),
+                requests: requests.clone(),
+            };
+            std::thread::spawn(move || helper.run())
+        })
+        .collect();
     for (line, is_cancelled) in lines {
-        let answers = server.receive(&line, &is_cancelled);
-        requests.remove(&is_cancelled);
-        for answer in answers {
-            let mut output = io::stdout().lock();
-            if writeln!(output, "{answer}")
-                .and_then(|()| output.flush())
-                .is_err()
-            {
-                // The client is gone.
-                return 0;
+        if let Some(question) = server.receive(line, &is_cancelled) {
+            // It fails if no thread is left, and then the process ends anyway.
+            let _ = questions.send(question);
+        } else {
+            requests.remove(&is_cancelled);
+        }
+    }
+    // What was asked before the end still gets its answer.
+    drop(questions);
+    for helper in helpers {
+        let _ = helper.join();
+    }
+    0
+}
+
+/// Writes one line, never inside of another one.
+fn write(line: &str) {
+    let mut output = io::stdout().lock();
+    let written = writeln!(output, "{line}").and_then(|()| output.flush());
+    if written.is_err() {
+        // The client is gone.
+        std::process::exit(0);
+    }
+}
+
+/// A message with questions, and what was true when it came.
+struct Asked {
+    message: String,
+    is_cancelled: Arc<AtomicBool>,
+    /// The text of the program. A change doesn't matter to earlier questions.
+    text: Arc<str>,
+    catalog: Arc<Catalog>,
+    older: Option<&'static str>,
+}
+
+/// A thread that answers questions.
+struct Helper {
+    name: String,
+    timeout: Duration,
+    waiting: Arc<Mutex<Receiver<Asked>>>,
+    requests: Requests,
+}
+
+impl Helper {
+    fn run(self) {
+        let _exit = ExitOnPanic;
+        let mut server = Server {
+            name: self.name,
+            // It never reads the file, as each question has its program.
+            source: Source::File(PathBuf::new()),
+            model: Model::Broken(String::new()),
+            text: None,
+            catalog: Arc::default(),
+            timeout: self.timeout,
+            older: None,
+            can_tell: false,
+        };
+        loop {
+            // Whoever is free takes the next one.
+            let next = self.waiting.lock();
+            let next = next.unwrap_or_else(PoisonError::into_inner).recv();
+            let Ok(asked) = next else { return };
+            if server.text.as_ref() != Some(&asked.text) {
+                server.model = load(&asked.text);
+                server.text = Some(asked.text);
+            }
+            server.catalog = asked.catalog;
+            server.older = asked.older;
+            let reply = server.answer_message(&asked.message, &asked.is_cancelled);
+            self.requests.remove(&asked.is_cancelled);
+            if let Some(reply) = reply {
+                write(&reply.text);
             }
         }
     }
-    0
 }
 
 fn read_timeout(arguments: &[String]) -> Result<Duration, String> {
@@ -113,7 +195,7 @@ pub(crate) fn parse_timeout(value: &str) -> Result<Duration, String> {
 /// What the server calls itself: the name of the main file.
 fn name_of(source: &Source) -> String {
     let path = match source {
-        Source::Program(program) => program.files.first().map(|file| Path::new(&**file)),
+        Source::Program(program, _) => program.files.first().map(|file| Path::new(&**file)),
         Source::File(path) => Some(path.as_path()),
     };
     let stem = path.and_then(Path::file_stem);
@@ -193,9 +275,9 @@ pub(crate) struct Server<'a> {
     name: String,
     source: Source<'a>,
     model: Model<'a>,
-    /// What the file had when it was last read.
-    text: Option<String>,
-    catalog: Catalog,
+    /// The text of the program, or what the file had when it was last read.
+    text: Option<Arc<str>>,
+    catalog: Arc<Catalog>,
     timeout: Duration,
     /// The version of a client that started with a handshake.
     older: Option<&'static str>,
@@ -257,7 +339,7 @@ impl<'a> Server<'a> {
             name: name_of(&source),
             model: Model::Broken(String::new()),
             text: None,
-            catalog: Catalog::default(),
+            catalog: Arc::default(),
             can_tell: matches!(source, Source::File(_)),
             source,
             timeout,
@@ -327,21 +409,33 @@ impl<'a> Server<'a> {
         Ok(None)
     }
 
-    /// Handles a line, and returns the lines to write.
-    fn receive(&mut self, line: &str, is_cancelled: &Arc<AtomicBool>) -> Vec<String> {
+    /// Handles a line, or returns it if it has questions, which take longer.
+    fn receive(&mut self, line: String, is_cancelled: &Arc<AtomicBool>) -> Option<Asked> {
         let has_changed = self.refresh();
-        let mut answers = Vec::new();
         // Clients of the current version look again, because of `ttlMs`.
         if has_changed && self.older.is_some() {
             let method = "notifications/tools/list_changed";
-            answers.push(format!(r#"{{"jsonrpc":"2.0","method":"{method}"}}"#));
+            write(&format!(r#"{{"jsonrpc":"2.0","method":"{method}"}}"#));
         }
-        let reply = match json::parse_any(line) {
-            Ok(_) => self.answer_message(line, is_cancelled),
-            Err(problem) => Some(Refused::new(PARSE_ERROR, problem).reply("null")),
+        let reply = if let Err(problem) = json::parse_any(&line) {
+            Some(Refused::new(PARSE_ERROR, problem).reply("null"))
+        } else if json::raw_items(&line).is_some()
+            || field(&line, "method").and_then(text).as_deref() == Some("tools/call")
+        {
+            return Some(Asked {
+                message: line,
+                is_cancelled: is_cancelled.clone(),
+                text: self.text.clone().unwrap_or_default(),
+                catalog: self.catalog.clone(),
+                older: self.older,
+            });
+        } else {
+            self.answer_message(&line, is_cancelled)
         };
-        answers.extend(reply.map(|reply| reply.text));
-        answers
+        if let Some(reply) = reply {
+            write(&reply.text);
+        }
+        None
     }
 
     /// Answers valid JSON.
@@ -488,7 +582,7 @@ impl<'a> Server<'a> {
     /// How long the client may keep what it got.
     fn lifetime(&self) -> String {
         let time = match self.source {
-            Source::Program(_) => FIXED_FOR,
+            Source::Program(..) => FIXED_FOR,
             Source::File(_) => 0,
         };
         format!(r#""ttlMs":{time},"cacheScope":"public""#)
@@ -498,16 +592,19 @@ impl<'a> Server<'a> {
     /// that changed the tools.
     pub fn refresh(&mut self) -> bool {
         let model = match &self.source {
-            Source::Program(_) if !self.catalog.tools.is_empty() => return false,
-            Source::Program(program) => Model::Given(program),
+            Source::Program(..) if !self.catalog.tools.is_empty() => return false,
+            Source::Program(program, text) => {
+                self.text = Some(text.clone());
+                Model::Given(program)
+            }
             Source::File(path) => {
                 let read = std::fs::read_to_string(path);
                 let text = read.unwrap_or_else(|e| format!("cannot read the program: {e}"));
-                if self.text.as_ref() == Some(&text) {
+                if self.text.as_deref() == Some(&*text) {
                     return false;
                 }
                 let model = load(&text);
-                self.text = Some(text);
+                self.text = Some(text.into());
                 model
             }
         };
@@ -518,7 +615,7 @@ impl<'a> Server<'a> {
         let data = described.ok().filter(|answer| answer.code == 0);
         let catalog = Catalog::new(data.as_ref().map_or("{}", |answer| &answer.data));
         let has_changed = !self.catalog.tools.is_empty() && self.catalog.tools != catalog.tools;
-        self.catalog = catalog;
+        self.catalog = Arc::new(catalog);
         has_changed
     }
 

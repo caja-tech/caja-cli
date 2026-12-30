@@ -279,7 +279,7 @@ fn answer_requests(
     let source = match origin {
         Origin::Text(text) => {
             program = verify::load(text).expect("it was loaded before");
-            Source::Program(&program)
+            Source::Program(&program, text.clone())
         }
         Origin::File(path) => Source::File(path.clone()),
     };

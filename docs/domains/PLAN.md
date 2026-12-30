@@ -216,7 +216,7 @@ What came up while building it:
 - **Tool names** only have letters, digits and `_`, since some clients refuse more. If two domains have an action with the same name, its domain is a part of it: `run_Sales_total`.
 - **All tools are marked as read-only,** which is true, as a program with effects is refused.
 - **Cancelling** a question works as well, also for one that is still waiting.
-- **One question at a time.** A slow one makes the others wait, at most until its time limit.
+- **Several questions at a time,** on as many threads as the machine has cores, or as `CAJA_THREADS` says. This came after phase 10; at first, a slow question made the others wait. An answer can come before that of an earlier question, which MCP allows. A question is about the program at the time when it was asked.
 - Claude Code answered seven questions about the example, without its source. One wasn't covered by the model, and it said so.
 
 ## Phase 9: HTTP

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"reflect"
 	"strings"
@@ -37,21 +38,26 @@ type mcpAnswer struct {
 
 func newAgent(o *oracle, isCurrent bool, options ...string) *agent {
 	o.t.Helper()
-	command := exec.Command(runtimetest.Build(o.t), append([]string{o.path, "mcp"}, options...)...)
+	return startAgent(o.t, isCurrent, append([]string{o.path, "mcp"}, options...)...)
+}
+
+func startAgent(t *testing.T, isCurrent bool, arguments ...string) *agent {
+	t.Helper()
+	command := exec.Command(runtimetest.Build(t), arguments...)
 	input, err := command.StdinPipe()
 	if err != nil {
-		o.t.Fatal(err)
+		t.Fatal(err)
 	}
 	output, err := command.StdoutPipe()
 	if err != nil {
-		o.t.Fatal(err)
+		t.Fatal(err)
 	}
 	var stderr strings.Builder
 	command.Stderr = &stderr
 	if err := command.Start(); err != nil {
-		o.t.Fatal(err)
+		t.Fatal(err)
 	}
-	a := &agent{t: o.t, input: input, lines: make(chan string, 100), isCurrent: isCurrent}
+	a := &agent{t: t, input: input, lines: make(chan string, 100), isCurrent: isCurrent}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -59,24 +65,24 @@ func newAgent(o *oracle, isCurrent bool, options ...string) *agent {
 			a.lines <- scanner.Text()
 		}
 	}()
-	o.t.Cleanup(func() {
+	t.Cleanup(func() {
 		// It ends by itself once nobody can ask any more.
 		input.Close()
 		select {
 		case <-done:
 		case <-time.After(10 * time.Second):
-			o.t.Error("it goes on without input")
+			t.Error("it goes on without input")
 			_ = command.Process.Kill()
 			<-done
 		}
 		if err := command.Wait(); err != nil || stderr.Len() > 0 {
-			o.t.Errorf("it ended with %v\n%s", err, &stderr)
+			t.Errorf("it ended with %v\n%s", err, &stderr)
 		}
 	})
 	if !isCurrent {
 		result := a.ask("initialize", `{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}`).Result
 		if result["protocolVersion"] != "2025-06-18" {
-			o.t.Errorf("the handshake gives %v", result)
+			t.Errorf("the handshake gives %v", result)
 		}
 		a.send(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
 	}
@@ -347,25 +353,141 @@ func TestMCPTimeLimit(t *testing.T) {
 	}
 }
 
-// TestMCPCancel cancels a running question and one that waits.
+// TestMCPCancel cancels a running question and one that waits. With more
+// threads, both run.
 func TestMCPCancel(t *testing.T) {
 	o := newOracle(t, map[string]string{"main.caja": slowDomain})
+	for _, threads := range []string{"1", "4"} {
+		t.Run(threads, func(t *testing.T) {
+			t.Setenv("CAJA_THREADS", threads)
+			testCancel(t, o)
+		})
+	}
+}
+
+func testCancel(t *testing.T, o *oracle) {
 	a := newAgent(o, true, "--timeout=60")
 	start := time.Now()
 	var numbers []int
-	for _, name := range []string{"spin", "wait", "divide"} {
-		numbers = append(numbers, a.request("tools/call", fmt.Sprintf(`{"name":"run_%s","arguments":{"%s":4}}`, name, map[string]string{"spin": "n", "divide": "by", "wait": "x"}[name])))
+	for _, call := range []string{`"run_spin","arguments":{"n":4}`, `"run_wait","arguments":{}`, `"run_divide","arguments":{"by":4}`} {
+		numbers = append(numbers, a.request("tools/call", `{"name":`+call+`}`))
 	}
 	// The first one is running by then, or will be cancelled before it starts.
 	time.Sleep(100 * time.Millisecond)
 	for _, number := range []int{99, numbers[1], numbers[0]} {
-		a.send(fmt.Sprintf(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":%d,"reason":"test"}}`, number))
+		a.cancel(number)
 	}
 	if got := a.receive(); !strings.HasPrefix(got, fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"result":{"resultType":"complete","content":[{"type":"text","text":"0.25"}]`, numbers[2])) {
 		t.Errorf("got %s", got)
 	}
 	if took := time.Since(start); took > 10*time.Second {
 		t.Errorf("it took %v", took)
+	}
+}
+
+func (a *agent) cancel(number int) {
+	a.t.Helper()
+	a.send(fmt.Sprintf(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":%d,"reason":"test"}}`, number))
+}
+
+func (a *agent) requestDivide(by int) int {
+	a.t.Helper()
+	return a.request("tools/call", fmt.Sprintf(`{"name":"run_divide","arguments":{"by":%d}}`, by))
+}
+
+// receiveResult returns the number of an answer, and the result in it.
+func (a *agent) receiveResult() (int, any) {
+	a.t.Helper()
+	var answer struct {
+		ID     int
+		Result struct{ StructuredContent struct{ Result any } }
+	}
+	line := a.receive()
+	if err := json.Unmarshal([]byte(line), &answer); err != nil {
+		a.t.Fatalf("%v in %s", err, line)
+	}
+	return answer.ID, answer.Result.StructuredContent.Result
+}
+
+// TestMCPTogether asks while another question is still running.
+func TestMCPTogether(t *testing.T) {
+	o := newOracle(t, map[string]string{"main.caja": slowDomain})
+	t.Setenv("CAJA_THREADS", "3")
+	for _, isCurrent := range []bool{true, false} {
+		a := newAgent(o, isCurrent, "--timeout=60")
+		// Two threads are busy, so the last one answers everything else.
+		slow := []int{
+			a.request("tools/call", `{"name":"run_spin","arguments":{"n":1}}`),
+			a.request("tools/call", `{"name":"run_wait","arguments":{}}`),
+		}
+		a.call("run_divide", `{"by":4}`, "0.25", false)
+		if tools := a.ask("tools/list", "{}").Result["tools"]; tools == nil {
+			t.Error("no tools while a question is running")
+		}
+		for _, number := range slow {
+			a.cancel(number)
+		}
+
+		// Each answer has the number of its question, in whatever order.
+		want := map[int]any{}
+		for i := range 200 {
+			by := 1 << (i % 8)
+			want[a.requestDivide(by)] = 1 / float64(by)
+		}
+		for range 200 {
+			number, got := a.receiveResult()
+			if expected, isOpen := want[number]; !isOpen || got != expected {
+				t.Fatalf("%d gives %v, want %v", number, got, expected)
+			}
+			delete(want, number)
+		}
+		// These have no answer yet when the input ends.
+		for range 50 {
+			a.requestDivide(2)
+		}
+		a.input.Close()
+		for range 50 {
+			if _, got := a.receiveResult(); got != 0.5 {
+				t.Fatalf("got %v", got)
+			}
+		}
+	}
+}
+
+// TestMCPChangeWhileAsking changes the program after a question. That one is
+// still about the old program, and the next one about the new one.
+func TestMCPChangeWhileAsking(t *testing.T) {
+	source := func(result int) string {
+		return fmt.Sprintf(domainImports+`import "time"
+const slowly = fn() -> Number {
+	time.sleep(time.milliseconds(700))
+	return %d
+}
+const quickly = fn() -> Number { return %d }
+const changing = domain("Changing") {
+	actions {
+		action(::slowly)
+		action(::quickly)
+	}
+}
+`, result, result)
+	}
+	o := newOracle(t, map[string]string{"main.caja": source(1)})
+	next := newOracle(t, map[string]string{"main.caja": source(2)})
+	a := startAgent(t, true, "--reload", o.path, "mcp")
+	slow := a.request("tools/call", `{"name":"run_slowly","arguments":{}}`)
+	// An answer to this shows that the first one was read before the change.
+	a.call("run_quickly", `{}`, "1", false)
+	replacement := o.path + ".next"
+	if err := os.WriteFile(replacement, next.program, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(replacement, o.path); err != nil {
+		t.Fatal(err)
+	}
+	a.call("run_quickly", `{}`, "2", false)
+	if number, got := a.receiveResult(); number != slow || got != 1.0 {
+		t.Errorf("%d gives %v, but %d was asked before the change", number, got, slow)
 	}
 }
 

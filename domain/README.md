@@ -64,6 +64,8 @@ curl localhost:8080/generate/Trip -d '{"count": 3, "invalid": true}'
 
 The answers are what `--json` gives. The status is 200 also for data that breaks a rule, 400 for a question that can't be answered, and 500 for a failure. Agents use `http://127.0.0.1:8080/mcp`.
 
+**MCP without HTTP is enough** for an agent on the same machine. Both answer several questions at a time. HTTP is for agents and programs elsewhere, or for one server with several clients.
+
 **For others,** such as from outside of a container, open it and give them a token:
 
 ```bash
