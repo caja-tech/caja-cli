@@ -2,11 +2,11 @@
 
 A Caja program holds business rules. This design lets people and agents ask a program about them: what is a valid balance sheet, is this one valid, and can you give me an example?
 
-**Status:** implemented. It says what we want and why. [PLAN.md](PLAN.md) has the phases, and what turned out differently.
+**Status:** implemented, except for "Exposing a domain", which replaces `./accounting mcp` and `./accounting serve`. It says what we want and why. [PLAN.md](PLAN.md) has the phases, and what turned out differently.
 
 ## The goal
 
-Every Caja executable can answer questions about its own rules, from the command line, over MCP and over HTTP. An agent doesn't need the source code, which may run in a container that the agent can't look into.
+Every Caja executable can answer questions about its own rules from the command line, and over MCP and HTTP if its designer exposes them. An agent doesn't need the source code, which may run in a container that the agent can't look into.
 
 There are four questions:
 
@@ -228,8 +228,8 @@ let rules = fn(items: [Rule]) -> Section { return Rules { items: items } }
 | `./accounting verify BalanceSheet '{...}'` | Checks data against the rules |
 | `./accounting run netWorthOf '{...}'` | Runs an action and returns its result |
 | `./accounting generate BalanceSheet --invalid` | Creates sample data |
-| `./accounting mcp` | Offers these four over MCP |
-| `./accounting serve` | Offers these four over HTTP |
+| `./accounting mcp` | Offers these four over MCP. Will be replaced by `exposeMCP` |
+| `./accounting serve` | Offers these four over HTTP. Will be replaced by `exposeHTTP` |
 
 The first four exist once, and MCP and HTTP only pass questions on to them. So all three give the same answers. `./accounting` alone runs the program as it does today.
 
@@ -238,6 +238,40 @@ The first four exist once, and MCP and HTTP only pass questions on to them. So a
 Finding the domains means running the program's top-level code. If that code also logged something or started a server, a question would do so too, and printed text would break MCP over standard output.
 
 So these commands **refuse a program that can log, start a server or use the network**, with a message that names the line. `caja check` already finds these lines. It looks at everything the program can reach, so a rule or action that logs is refused too, not only top-level code. `./accounting` alone still runs any program.
+
+### Exposing a domain
+
+At first, every executable with domains had an MCP and an HTTP server. But opening a connection is a decision about the product, so the designer makes it, in the code:
+
+```
+exposeMCP(finance)
+```
+
+```
+exposeHTTP(finance, port: 8080)
+```
+
+`./accounting` then starts it, without another word on the command line. Without such a line, nothing is exposed. A domain brings its subdomains along, and a subdomain can be exposed alone.
+
+| | `exposeMCP` | `exposeHTTP` |
+|---|---|---|
+| Way | Standard input and output | A port |
+| For | An agent that starts its own copy, such as with `docker run -i` | Apps, websites, and agents that share one server |
+| Offers | The MCP tools | `/describe`, `/verify`, `/run`, `/generate`, and the MCP tools at `/mcp` |
+
+**`/mcp` comes with HTTP.** The other addresses are for programs whose authors know them. `/mcp` is how an agent finds out by itself what there is. It has the same messages as standard input and output.
+
+**Each question is a task,** as each request of `http.serve` is. Questions take turns, on several threads, so slow ones don't keep the others waiting. Standard input is a single channel, but each message has an id, and an answer names the id of its question. So answers can come in any order.
+
+**The program runs once,** and not for each question. That's faster, but `const today = date.today()` at the top level then stays the day on which the server started. Inside of a function, it is right.
+
+**Only the domain has to be free of effects.** A program that exposes something uses the network, so it can't be refused for that any more. Rules, actions and generators may still not log or use the network, and that's checked before the program runs. While `exposeMCP` uses standard output, `log` writes to standard error.
+
+**Protection stays as it is:** only this machine by default. `host: "0.0.0.0"` needs the token in `CAJA_ORACLE_TOKEN`, or `isPublic: true`. Other websites are refused.
+
+**`caja ask` stays,** with `caja ask ... mcp`, for trying a model while writing it. It never starts what the program exposes.
+
+`exposeMCP` and `exposeHTTP` are functions of `@caja/domain`. The compiler doesn't know them. Below them is a built-in module `mcp`, which offers any functions as tools, also without domains.
 
 ### MCP tools
 
@@ -272,7 +306,10 @@ Reading is strict, because an oracle shouldn't guess what someone meant. A missi
 | A library | `domain ... at ...` as syntax | General features help every library |
 | `::name` | `shapeof`, `@name` | Short, and it leaves `@` for annotations |
 | One operator for types and functions | `shapeof` and `nameof` | The name is part of the shape |
-| Automatic exposure | `domain.expose(accounting)` | Domains have no other use |
+| The designer exposes a domain | Automatic exposure, which we had first | What a program offers, and to whom, is part of its design |
+| `exposeMCP` in the library | `mcp.expose` as a built-in | A built-in would have to know what a domain is |
+| `/mcp` as a part of `exposeHTTP` | Only the other addresses | Agents find the tools by themselves |
+| A task for each question | A thread for each | Slow questions can't use up all threads |
 | `@description` | Comments, or a line in the block | Deliberate, and the same everywhere |
 | Annotations are functions | A fixed list of annotations | Users can create their own |
 | Refusing programs with effects | Running them anyway | A question must only answer |

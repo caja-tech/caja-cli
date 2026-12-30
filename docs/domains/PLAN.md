@@ -2,7 +2,7 @@
 
 This plan builds what [DESIGN.md](DESIGN.md) describes: Caja programs that answer questions about their own rules, from the command line, over MCP and over HTTP.
 
-**Status:** all 10 phases are implemented.
+**Status:** phases 1 to 10 are implemented. Phases 11 to 14 came later, and replace parts of phases 8 and 9.
 
 ## Rules
 
@@ -28,6 +28,10 @@ The rules of the [runtime's plan](../runtime/PLAN.md) apply here too:
 | 8. MCP | `./accounting mcp` | 7 | Medium |
 | 9. HTTP | `./accounting serve` | 8 | Medium |
 | 10. Real models | Three complete models, and what they show | 7 to 9 | Medium |
+| 11. Stopping a task | A time limit for one task, and cancelling it | - | Medium |
+| 12. MCP for any program | The built-in module `mcp` | 11 | Large |
+| 13. `exposeMCP` | The designer decides, and `./accounting mcp` is gone | 12 | Medium |
+| 14. `exposeHTTP` | The same for HTTP, with `/mcp` | 13 | Large |
 
 Phases 1 to 5 are general language features, useful without domains. Phase 7 is the first one where a program answers a question.
 
@@ -268,6 +272,49 @@ What came up while building it:
 - **The trial:** Claude Code with nothing but the MCP server answered all 32 questions correctly. Three of them aren't covered by a model, and it said so.
 - **Rules about parts were missing.** `verify` for an order said that it's valid, although a rule about its items was broken, and nothing mentioned that rule. It isn't checked now either, but listed as not checked. The same goes for rules about a union that the concept belongs to. For this, `Shape` has `parts`.
 - **What a rule needs** is now part of the list of rules that weren't checked, so that nobody has to look it up.
+
+## Phase 11: Stopping a task
+
+Today, a time limit or a cancelled question ends the whole run of a program. Once many questions share one program, only that question may end.
+
+- A task can have a time limit, and can be cancelled from outside. The tasks and streams that it started end with it.
+- It also ends while it waits, for another task or for `time.sleep`, and while a helper thread computes for it.
+- Whether Caja programs get this too, or only the runtime uses it, is decided in this phase. It would need a design of its own.
+
+**Done when** a task that never ends, one that waits, and one with tasks of its own are stopped, while others go on and give the same results as without it.
+
+## Phase 12: MCP for any program
+
+A built-in module `mcp` offers functions as tools. It knows nothing about domains.
+
+- A tool has a name, a description, a JSON Schema for its arguments, and a function from JSON to a result. A `FunctionShape` already has all of these.
+- `mcp.listen` answers on standard input and output, until the input ends. Each call is a task, on the threads and in the way of `http.serve`.
+- The protocol stays in `mcp.rs`: versions, handshake, cancelling. Its tests stay too.
+- While it runs, `log` writes to standard error.
+- `caja check` and `--trace` have to know it. Whether a server for MCP can be recorded and replayed is decided here.
+
+**Done when** a program without domains has a tool that Claude Code can call, and with `CAJA_THREADS=1`, a quick question is answered while slow ones run.
+
+## Phase 13: `exposeMCP`
+
+- `exposeMCP(finance)` in `@caja/domain` makes the tools for a domain, and calls `mcp.listen`.
+- The check for effects moves from the program to the rules, actions and generators.
+- `./accounting mcp` is gone. `caja ask ... mcp` stays, and loads the program again after a change. Questions that are running finish with the old one.
+- A question from the command line runs the top-level code, and must not start what it exposes.
+
+**Done when** the tests of phase 8 pass with `exposeMCP`, a program without it offers nothing, and an action that logs is refused with its line.
+
+## Phase 14: `exposeHTTP`
+
+- `exposeHTTP(finance, port: 8080)` makes the routes of phase 9 with `http.router`, as ordinary Caja code.
+- `/mcp` is back. The commit `36ab008` still has its code for headers, versions and status codes.
+- `http.listen` gets an address, since it's open to everybody today.
+- The checks of the token, `Origin` and `Host` move to where a program can use them, and run before the body is read.
+- `./accounting serve` and `caja ask ... serve` are gone. `caja run --watch` starts a server again after a change.
+- A program can expose both ways. If standard input ends, HTTP goes on.
+- The three models expose their domains, and the trial of phase 10 is repeated over both ways.
+
+**Done when** the command line, `exposeMCP`, the HTTP addresses and `/mcp` give the same answers to the same 100 random questions, and each protection has a test.
 
 ## Proposed answers to the open questions
 
