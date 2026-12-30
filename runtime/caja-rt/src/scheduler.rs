@@ -11,6 +11,7 @@ use std::time;
 use crate::errands::{Away, Size};
 use crate::http::Response;
 use crate::interpreter::Frame;
+use crate::jobs::Job;
 use crate::program::Register;
 use crate::value::{Array, Closure, Task, TaskState, Value};
 
@@ -31,6 +32,8 @@ pub struct Context<'a> {
     pub number: u64,
     /// The request that it works for, or 0.
     pub request: u64,
+    /// What it belongs to, if that can end before the program does.
+    pub job: Option<Rc<Job>>,
     /// How often it was interrupted.
     pub turns: u32,
     /// From which turn on a helper may be asked to go on with it.
@@ -60,6 +63,10 @@ pub enum Role {
 }
 
 impl Context<'_> {
+    pub fn belongs_to(&self, job: &Rc<Job>) -> bool {
+        self.job.as_ref().is_some_and(|own| Rc::ptr_eq(own, job))
+    }
+
     /// What it uses of the program's limits.
     #[inline]
     pub fn size(&self) -> Size {
@@ -221,6 +228,34 @@ impl<'a> Scheduler<'a> {
                 return Some(context);
             }
         }
+    }
+
+    /// Takes out all tasks that belong to a job, wherever they wait.
+    pub fn remove(&mut self, job: &Rc<Job>) -> Vec<Context<'a>> {
+        let is_out = |context: &mut Context| context.belongs_to(job);
+        let mut removed = Vec::new();
+        for context in std::mem::take(&mut self.ready) {
+            match context.belongs_to(job) {
+                true => removed.push(context),
+                false => self.ready.push_back(context),
+            }
+        }
+        for contexts in self.waiting.values_mut() {
+            removed.extend(contexts.extract_if(.., is_out));
+        }
+        self.waiting.retain(|_, contexts| !contexts.is_empty());
+        let sleepers = std::mem::take(&mut self.sleepers);
+        for (deadline, sleeper) in sleepers {
+            match sleeper.context.belongs_to(job) {
+                true => removed.push(sleeper.context),
+                false => drop(self.sleepers.insert(deadline, sleeper)),
+            }
+        }
+        for size in removed.iter().map(Context::size) {
+            self.frames -= size.frames;
+            self.registers -= size.registers;
+        }
+        removed
     }
 
     /// Finds the task of the program itself among those that wait.

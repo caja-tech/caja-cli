@@ -2,7 +2,7 @@
 
 This plan builds what [DESIGN.md](DESIGN.md) describes: Caja programs that answer questions about their own rules, from the command line, over MCP and over HTTP.
 
-**Status:** phases 1 to 10 are implemented. Phases 11 to 14 came later, and replace parts of phases 8 and 9.
+**Status:** phases 1 to 11 are implemented. Phases 11 to 14 came later, and replace parts of phases 8 and 9.
 
 ## Rules
 
@@ -282,6 +282,14 @@ Today, a time limit or a cancelled question ends the whole run of a program. Onc
 - Whether Caja programs get this too, or only the runtime uses it, is decided in this phase. It would need a design of its own.
 
 **Done when** a task that never ends, one that waits, and one with tasks of its own are stopped, while others go on and give the same results as without it.
+
+What came up while building it:
+
+- **One mechanism, not two.** The time limit of a question from the command line was one of the whole program. It is now that of its main task, with everything that it starts.
+- **Only the runtime uses it.** For Caja programs, it would need words for a limit and for cancelling, and a rule for what the waiting task gets. Nothing in this plan needs that.
+- **When the task of a question is done,** whatever it started and left behind ends too.
+- **Another task can wait for a part of what ends,** for example with a task from a memo function. It gets the failure, so that it doesn't wait forever.
+- **One long instruction can't be stopped,** such as joining a very large array. The runtime looks after at most 10,000 jumps and calls, or 10 milliseconds of waiting.
 
 ## Phase 12: MCP for any program
 

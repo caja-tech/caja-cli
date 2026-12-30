@@ -4,8 +4,9 @@
 use std::ffi::OsString;
 use std::io::{self, Read, Write};
 
-use crate::host::{End, Host};
+use crate::host::Host;
 use crate::interpreter::{self, Limits};
+use crate::jobs::End;
 use crate::json;
 use crate::mcp::{self, Source};
 use crate::program::Program;
@@ -111,8 +112,15 @@ pub fn answer(program: &Program, question: &Question, end: Option<End>) -> Resul
         return Err(trap(&problem));
     }
     let mut output = io::sink();
-    let host = Host::new(&mut output).with_end(end);
-    let result = interpreter::ask(program, oracle, &question.json(), host, Limits::default())?;
+    let host = Host::new(&mut output);
+    let result = interpreter::ask(
+        program,
+        oracle,
+        &question.json(),
+        host,
+        Limits::default(),
+        end,
+    )?;
     let Some(Value::Struct(result)) = result else {
         unreachable!("the verifier checks what the oracle returns");
     };

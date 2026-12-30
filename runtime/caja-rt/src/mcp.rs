@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use crate::ask::{self, Question};
-use crate::host::End;
+use crate::jobs::End;
 use crate::json;
 use crate::program::Program;
 use crate::value::Value;

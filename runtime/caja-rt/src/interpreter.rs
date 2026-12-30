@@ -7,7 +7,7 @@ use std::io::Write;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use crate::builtins::{map_key, position};
 use crate::errands::{Errand, Helpers, Turn};
@@ -18,6 +18,7 @@ use crate::http::routes::Routes;
 use crate::http::server::{self, Desk};
 use crate::http::{Event, Network, Request, Response};
 use crate::http_values;
+use crate::jobs::{End, Jobs, STEP};
 use crate::json;
 use crate::number::Number;
 use crate::program::{
@@ -170,6 +171,7 @@ fn new_context(function: &Function, mut registers: Vec<Value>, role: Role) -> Co
         role,
         number: 0,
         request: 0,
+        job: None,
         turns: 0,
         next_offer: 0,
         away: None,
@@ -215,22 +217,27 @@ struct Server {
 }
 
 /// Runs the program, and then its function for questions with one question.
-/// Until the end, it can't do anything outside.
+/// Until the end, it can't do anything outside. Both parts together have to be
+/// done before the end, if there is one.
 pub fn ask<'a>(
     program: &'a Program,
     oracle: usize,
     question: &str,
     host: Host<'a>,
     limits: Limits,
+    end: Option<End>,
 ) -> Result<Option<Value>, Trap> {
     let mut machine = Machine::new(program, host, limits);
     machine.is_answering = true;
+    let job = end.map(|end| machine.jobs.start(machine.now.number, end));
+    machine.now.job = job.clone();
     if let Some(threads) = machine.host.threads.clone() {
         machine.helpers = Some(Helpers::new(threads, limits));
     }
     machine.run().map_err(Failure::into_trap)?;
     let question = vec![Value::String(question.into())];
     machine.now = new_context(&program.functions[oracle], question, Role::Main);
+    machine.now.job = job;
     machine.run().map_err(Failure::into_trap)
 }
 
@@ -248,6 +255,8 @@ struct Machine<'a> {
     /// What writes the trace, if somebody wants one.
     tracer: Option<Box<Tracer<'a>>>,
     others: Scheduler<'a>,
+    /// What can end before the program does.
+    jobs: Jobs,
     /// The jumps and calls left until it is another task's turn.
     turn: u64,
     /// The jumps and calls of the whole run.
@@ -303,6 +312,7 @@ impl<'a> Machine<'a> {
             contexts: 0,
             tracer: None,
             others,
+            jobs: Jobs::default(),
             turn: TURN,
             transfers: 0,
             raised: None,
@@ -407,51 +417,123 @@ impl<'a> Machine<'a> {
             };
             match result {
                 Ok(Stop::Parked) => {}
-                Ok(Stop::Finished(result)) => match self.now.role.clone() {
-                    Role::Main => {
-                        // Those of requests come last, whenever they happened.
-                        let ends = self.workers.iter_mut().map(Workers::finish);
-                        let failure = ends.fold(None, Option::or);
-                        let failure = self.forgotten_failure().or(failure);
-                        return failure.map_or(Ok(result), Err);
-                    }
-                    Role::Task(task) => {
-                        task.settle(TaskState::Done(result));
-                        self.others.wake(task.number);
-                    }
-                    Role::Stage(stream, stage) => {
-                        stream.finish_stage(stage, result.unwrap_or(Value::Nil));
-                        self.advance(&stream);
-                    }
-                    Role::Request(reply) => self.reply(&reply, result),
-                },
-                Err(message) => {
-                    self.trace(|tracer, now| tracer.failed(now, &message));
-                    let failure = self.describe_failure(message);
-                    if self.replay_problem().is_some() {
-                        return Err(failure);
-                    }
-                    let task = match &self.now.role {
-                        Role::Main => return Err(failure),
-                        Role::Task(task) => task.clone(),
-                        Role::Stage(stream, _) => stream.task.clone(),
-                        Role::Request(reply) => {
-                            // One bad request must not end the server.
-                            let reply = reply.clone();
-                            // What it holds, such as its place in a limiter, is
-                            // free before the client can send another request.
-                            drop(self.pause());
-                            self.refuse(&reply, failure);
-                            self.go_on()?;
-                            continue;
+                Ok(Stop::Finished(result)) => {
+                    match self.now.role.clone() {
+                        Role::Main => {
+                            // Those of requests come last, whenever they happened.
+                            let ends = self.workers.iter_mut().map(Workers::finish);
+                            let failure = ends.fold(None, Option::or);
+                            let failure = self.forgotten_failure().or(failure);
+                            return failure.map_or(Ok(result), Err);
                         }
-                    };
-                    task.settle(TaskState::Failed(Rc::new(failure)));
-                    self.others.wake(task.number);
-                    self.failed.push(task);
+                        Role::Task(task) => {
+                            task.settle(TaskState::Done(result));
+                            self.others.wake(task.number);
+                        }
+                        Role::Stage(stream, stage) => {
+                            stream.finish_stage(stage, result.unwrap_or(Value::Nil));
+                            self.advance(&stream);
+                        }
+                        Role::Request(reply) => self.reply(&reply, result),
+                    }
+                    self.leave_job();
+                }
+                Err(message) => {
+                    self.fail(message)?;
                 }
             }
             self.go_on()?;
+        }
+    }
+
+    /// Ends the running task with a failure. That is one of the program if
+    /// nothing can go on.
+    fn fail(&mut self, message: String) -> Result<(), Failure> {
+        self.trace(|tracer, now| tracer.failed(now, &message));
+        let failure = self.describe_failure(message);
+        if self.replay_problem().is_some() {
+            return Err(failure);
+        }
+        let task = match &self.now.role {
+            Role::Main => return Err(failure),
+            Role::Task(task) => task.clone(),
+            Role::Stage(stream, _) => stream.task.clone(),
+            Role::Request(reply) => {
+                // One bad request must not end the server.
+                let reply = reply.clone();
+                self.leave_job();
+                // What it holds, such as its place in a limiter, is free
+                // before the client can send another request.
+                drop(self.pause());
+                self.refuse(&reply, failure);
+                return Ok(());
+            }
+        };
+        task.settle(TaskState::Failed(Rc::new(failure)));
+        self.others.wake(task.number);
+        self.failed.push(task);
+        self.leave_job();
+        Ok(())
+    }
+
+    /// If a job ends with the running task, ends the others that belong to it.
+    fn leave_job(&mut self) {
+        let Some(job) = self.now.job.clone() else {
+            return;
+        };
+        if job.root == self.now.number {
+            self.jobs.remove(&job);
+            for context in self.others.remove(&job) {
+                self.abandon(context, "it ended with the task that started it");
+            }
+        }
+    }
+
+    /// Ends a task that nobody of its job needs any more. Others could still
+    /// wait for it, such as those that got it from a memo function.
+    fn abandon(&mut self, context: Context<'a>, reason: &str) {
+        let task = match &context.role {
+            Role::Task(task) => task.clone(),
+            Role::Stage(stream, _) => stream.task.clone(),
+            Role::Main | Role::Request(_) => return,
+        };
+        if task.is_running() {
+            let message = reason.to_string();
+            let calls = Calls::default();
+            let failure = Failure { message, calls };
+            task.settle(TaskState::Failed(Rc::new(failure)));
+            self.others.wake(task.number);
+        }
+    }
+
+    /// Ends the jobs that have to end. Their own tasks fail, and the rest is
+    /// just gone.
+    fn end_jobs(&mut self) -> Result<(), Failure> {
+        self.jobs.look();
+        while let Some((job, reason)) = self.jobs.next_ended() {
+            let mut root = None;
+            for context in self.others.remove(&job) {
+                if context.number == job.root {
+                    root = Some(context);
+                } else {
+                    self.abandon(context, &reason);
+                }
+            }
+            if let Some(root) = root {
+                self.now = root;
+                self.pass_wait();
+                self.fail(reason)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// A task that waits for another looks at the same instruction again. For
+    /// a failure, it is the one that is running.
+    fn pass_wait(&mut self) {
+        let frame = &mut self.now.frame;
+        if let Some(Op::Wait(..)) = frame.function.code.get(frame.position) {
+            frame.position += 1;
         }
     }
 
@@ -463,11 +545,14 @@ impl<'a> Machine<'a> {
             if let Some(failure) = self.given_up.take() {
                 return Err(failure);
             }
-            if let Some(reason) = self.sleep_until_end() {
-                return Err(self.describe_end(reason));
-            }
+            self.end_jobs()?;
             let uses_network = self.uses_network();
-            if uses_network && self.wait() {
+            let has_waited = if uses_network {
+                self.wait()
+            } else {
+                self.rest()
+            };
+            if has_waited {
                 continue;
             }
             if let Some(next) = self.others.next(self.transfers) {
@@ -490,34 +575,22 @@ impl<'a> Machine<'a> {
         Err(self.describe_failure(message.to_string()))
     }
 
-    /// Sleeps until a task can go on, but not for longer than the program may
-    /// run. Returns why it has to end, if it has to.
-    fn sleep_until_end(&self) -> Option<String> {
-        const STEP: Duration = Duration::from_millis(10);
-        self.host.end.as_ref()?;
-        loop {
-            let reason = self.host.reason_to_end();
-            let left = self.others.time_to_wait(self.transfers);
-            match left.filter(|left| reason.is_none() && !left.is_zero()) {
-                Some(left) => std::thread::sleep(left.min(STEP)),
-                None => return reason,
-            }
+    /// Sleeps for a moment if no task can go on yet, and something may have to
+    /// end before one can. True if it did.
+    fn rest(&self) -> bool {
+        if self.jobs.is_empty() {
+            return false;
         }
-    }
-
-    /// The failure of a program that ends while none of its tasks runs.
-    fn describe_end(&mut self, message: String) -> Failure {
-        let Some(main) = self.others.take_main() else {
-            let calls = Calls::default();
-            return Failure { message, calls };
+        let left = self.others.time_to_wait(self.transfers);
+        let Some(left) = left.filter(|left| !left.is_zero()) else {
+            return false;
         };
-        self.now = main;
-        self.now.frame.position += 1;
-        self.describe_failure(message)
+        std::thread::sleep(left.min(STEP));
+        true
     }
 
     /// Waits until a task can go on, or something arrives. True if something
-    /// did.
+    /// did, or it is time to look whether something has to end.
     fn wait(&mut self) -> bool {
         if let Some(Tape::Replay(replayer)) = &mut self.host.tape {
             let is_idle = !self.others.has_ready(self.transfers);
@@ -531,6 +604,8 @@ impl<'a> Machine<'a> {
         if limit.is_some_and(|limit| limit.is_zero()) {
             return false;
         }
+        let is_short = !self.jobs.is_empty() && limit.is_none_or(|limit| limit > STEP);
+        let limit = if is_short { Some(STEP) } else { limit };
         let start = Instant::now();
         self.network.wait(limit);
         let waited = start.elapsed();
@@ -539,7 +614,7 @@ impl<'a> Machine<'a> {
         if let Some(Tape::Record(recorder)) = &mut self.host.tape {
             recorder.waited(waited, arrived);
         }
-        arrived
+        arrived || is_short
     }
 
     /// Takes the next thing that came from the network, or from a recording.
@@ -706,6 +781,7 @@ impl<'a> Machine<'a> {
             role: Role::Main,
             number: 0,
             request: 0,
+            job: None,
             turns: 0,
             next_offer: 0,
             away: None,
@@ -730,6 +806,10 @@ impl<'a> Machine<'a> {
         context.request = match &context.role {
             Role::Request(reply) => reply.number,
             _ => self.now.request,
+        };
+        context.job = match &context.role {
+            Role::Request(_) => None,
+            _ => self.now.job.clone(),
         };
         self.trace(|tracer, now| tracer.started(now, &context));
         self.others.add(context);
@@ -787,9 +867,6 @@ impl<'a> Machine<'a> {
                     }
                     self.others.add(context);
                     return Ok(Stop::Parked);
-                }
-                if let Some(reason) = self.host.reason_to_end() {
-                    return Err(reason);
                 }
                 self.turn = TURN;
             }
@@ -1178,6 +1255,8 @@ impl<'a> Machine<'a> {
 
     /// Whether the running task has to let others go on after its last jump or
     /// call.
+    // As a part of the loop over the instructions, it makes calls 20% slower.
+    #[inline(never)]
     fn is_turn_over(&mut self) -> Result<bool, String> {
         if let Some(errand) = &self.errand {
             return match errand.report(self.now.size()) {
@@ -1185,12 +1264,18 @@ impl<'a> Machine<'a> {
                 false => Err("nobody wants the result".to_string()),
             };
         }
+        let must_end = self.jobs.look();
         if self.again > 0 {
+            let job = self.now.job.as_ref();
+            if must_end && job.is_some_and(|job| self.jobs.has_ended(job)) {
+                self.again = 0;
+                return Ok(true);
+            }
             self.again -= 1;
             return Ok(false);
         }
         self.receive(true);
-        Ok(self.given_up.is_some() || self.others.has_ready(self.transfers))
+        Ok(must_end || self.given_up.is_some() || self.others.has_ready(self.transfers))
     }
 
     /// Lets the running task have its turn, if a helper goes on with it. `None`
@@ -1212,7 +1297,9 @@ impl<'a> Machine<'a> {
                 Turn::Full => {
                     self.transfers += TURN;
                     self.receive(true);
-                    if self.given_up.is_some() || self.others.has_ready(self.transfers) {
+                    let must_end = self.jobs.look();
+                    if must_end || self.given_up.is_some() || self.others.has_ready(self.transfers)
+                    {
                         let context = self.pause();
                         self.others.add(context);
                         return Some(Stop::Parked);
@@ -1881,5 +1968,205 @@ fn array_index(index: Number, length: usize) -> Result<usize, String> {
             Err(format!("index out of range: {index} of {length} {items}"))
         }
         place => Ok(place),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+
+    use super::*;
+    use crate::verify::load;
+
+    /// `main` sleeps for 300 milliseconds, while the tests' own tasks run.
+    const PROGRAM: &str = ".il 1
+.file 0 \"t.caja\"
+.needs log, time
+.entry @main
+.func @spin(%n: Number) -> Number
+  .loc 0 2
+again:
+  jmp again
+.end
+.func @nap(%n: Number) -> Number
+  .reg %d: Duration
+  .loc 0 4
+  native %d, time.milliseconds(%n)
+  .loc 0 5
+  sys _, time.sleep(%d)
+  ret %n
+.end
+.func @wait_for(%t: Task<Number>) -> Number
+  .reg %n: Number
+  .loc 0 7
+  result %n, %t
+  ret %n
+.end
+.func @start(%n: Number) -> Number
+  .reg %t: Task<Number>
+  .reg %f: fn(Number) -> Number
+  .reg %ns: [Number]
+  .reg %st: Task<[Number]>
+  spawn %t, @spin(%n)
+  spawn %t, @nap(%n)
+  array %ns, [%n, %n, %n]
+  closure %f, @nap []
+  stream %st, %ns, [%f, %f]
+  ret %n
+.end
+.func @family(%n: Number) -> Number
+  .reg %t: Task<Number>
+  .loc 0 9
+  call %n, @start(%n)
+  .loc 0 10
+  spawn %t, @spin(%n)
+  .loc 0 11
+  result %n, %t
+  ret %n
+.end
+.func @count(%n: Number) -> Number
+  .reg %i: Number
+  .reg %one: Number
+  .reg %more: Boolean
+  const %i, 0
+  const %one, 1
+again:
+  add %i, %i, %one
+  lt %more, %i, %n
+  brtrue %more, again
+  ret %i
+.end
+.func @main() -> Number
+  .reg %n: Number
+  const %n, 300
+  call %n, @nap(%n)
+  ret %n
+.end
+";
+    const HOUR: Duration = Duration::from_secs(3600);
+    const HOUR_IN_MILLISECONDS: i128 = 3_600_000;
+    const SHORT: Duration = Duration::from_millis(50);
+
+    fn end(limit: Duration) -> End {
+        End::new(limit, Arc::default())
+    }
+
+    impl Machine<'_> {
+        /// Starts a task by the name of its function, as a part of what is
+        /// running, or as a job.
+        fn begin(&mut self, name: &str, argument: Value, end: Option<End>) -> Rc<Task> {
+            let mut functions = self.program.functions.iter();
+            let index = functions.position(|f| f.name.trim_start_matches('@') == name);
+            let outer = self.now.job.clone();
+            if let Some(end) = end {
+                self.now.job = Some(self.jobs.start(self.contexts + 1, end));
+            }
+            let task = self.spawn(index.unwrap(), vec![argument]);
+            self.now.job = outer;
+            match task {
+                Ok(Value::Task(task)) => task,
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+
+    fn number_value(number: i128) -> Value {
+        Value::Number(Number::from(number))
+    }
+
+    /// Runs the program with one thread, and with helpers. Nothing may be left
+    /// of what the test starts.
+    fn with_machine(test: impl Fn(&mut Machine) -> Box<dyn Fn()>) {
+        let program = load(PROGRAM).unwrap();
+        for count in [1, 4] {
+            let mut output = std::io::empty();
+            let mut machine = Machine::new(&program, Host::new(&mut output), Limits::default());
+            if count > 1 {
+                let text = PROGRAM.into();
+                machine.helpers = Some(Helpers::new(Threads { count, text }, machine.limits));
+            }
+            let check = test(&mut machine);
+            // Failures of the tests' tasks are also those of the program.
+            let _ = machine.run();
+            check();
+            assert_eq!((machine.others.frames, machine.others.registers), (0, 0));
+            assert!(machine.jobs.is_empty());
+        }
+    }
+
+    fn describe(task: &Task) -> String {
+        match task.state() {
+            TaskState::Running => "running".to_string(),
+            TaskState::Done(result) => result.map_or(String::new(), |r| r.to_string()),
+            TaskState::Failed(failure) => (*failure).clone().into_trap().to_string(),
+        }
+    }
+
+    #[test]
+    fn a_job_ends_with_everything_it_started() {
+        for (name, place) in [
+            ("spin", "spin (t.caja:2)"),
+            ("nap", "nap (t.caja:5)"),
+            ("family", "family (t.caja:11)"),
+        ] {
+            with_machine(|machine| {
+                let hour = number_value(HOUR_IN_MILLISECONDS);
+                let slow = machine.begin(name, hour, Some(end(SHORT)));
+                let other = machine.begin("count", number_value(200_000), Some(end(HOUR)));
+                let plain = machine.begin("count", number_value(100_000), None);
+                Box::new(move || {
+                    let message = "it took longer than the time limit of 0.05 seconds";
+                    assert_eq!(describe(&slow), format!("error: {message}\n    at {place}"));
+                    assert_eq!(describe(&other), "200000");
+                    assert_eq!(describe(&plain), "100000");
+                })
+            });
+        }
+    }
+
+    #[test]
+    fn a_job_can_be_cancelled() {
+        with_machine(|machine| {
+            let is_cancelled = Arc::new(AtomicBool::new(false));
+            let end = End::new(HOUR, is_cancelled.clone());
+            let hour = number_value(HOUR_IN_MILLISECONDS);
+            let task = machine.begin("family", hour, Some(end));
+            std::thread::spawn(move || {
+                std::thread::sleep(SHORT);
+                is_cancelled.store(true, Ordering::Relaxed);
+            });
+            Box::new(move || {
+                let want = "error: it was cancelled\n    at family (t.caja:11)";
+                assert_eq!(describe(&task), want);
+            })
+        });
+    }
+
+    #[test]
+    fn nothing_goes_on_after_the_task_of_a_job() {
+        with_machine(|machine| {
+            let hour = number_value(HOUR_IN_MILLISECONDS);
+            let task = machine.begin("start", hour, Some(end(HOUR)));
+            Box::new(move || assert_eq!(describe(&task), HOUR_IN_MILLISECONDS.to_string()))
+        });
+    }
+
+    #[test]
+    fn nobody_waits_forever_for_a_part_of_a_job() {
+        with_machine(|machine| {
+            let hour = number_value(HOUR_IN_MILLISECONDS);
+            let job = machine.jobs.start(machine.contexts + 1, end(SHORT));
+            machine.now.job = Some(job);
+            machine.begin("nap", hour.clone(), None);
+            let part = machine.begin("nap", hour, None);
+            machine.now.job = None;
+            let other = machine.begin("wait_for", Value::Task(part), None);
+            Box::new(move || {
+                let message = "it took longer than the time limit of 0.05 seconds";
+                let want = format!("error: {message}\n    at wait_for (t.caja:7)");
+                assert_eq!(describe(&other), want);
+            })
+        });
     }
 }
