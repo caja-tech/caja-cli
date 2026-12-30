@@ -161,7 +161,7 @@ func Children(n Node) []Node {
 
 	// --- type annotations ---
 	case *Parameter:
-		add(n.Type)
+		add(n.Type, n.Default)
 	case *TypeExpr:
 		for _, ref := range n.Refs {
 			add(ref)

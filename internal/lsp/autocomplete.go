@@ -401,7 +401,7 @@ func ufcsMethodItems(state *DocumentState, receiver symbol.Symbol) []lsp.Complet
 		item := lsp.CompletionItem{
 			Label:  method.Name,
 			Kind:   kindPtr(lsp.CompletionItemKindMethod),
-			Detail: method.Fn.String(),
+			Detail: method.Fn.Signature(method.Defaults),
 		}
 		// Say where it came from, since the same name can be reachable through more than
 		// one module and the qualified form is the disambiguation the analyzer suggests.

@@ -77,6 +77,14 @@ max(1, 2)`,
 			expectedString: "add(x: Number, y: Number) -> Number",
 		},
 		{
+			name:           "Default Values",
+			uri:            "file:///test_default_values.caja",
+			input:          "let add = fn(x: Number, y: Number = x) -> Number { return x + y }\nadd(1)",
+			queryLine:      1,
+			queryChar:      1,
+			expectedString: "add(x: Number, y: Number = x) -> Number",
+		},
+		{
 			name:           "Undeclared Variable",
 			uri:            "file:///test_undeclared.caja",
 			input:          "let x = 10\ny",
@@ -237,6 +245,16 @@ max(1, 2)`,
 			expectedNil:  false,
 			expectedLine: 0,
 			expectedCol:  4,
+		},
+		{
+			name:         "Parameter in a Default Value",
+			uri:          "file:///test_def_default.caja",
+			input:        "let add = fn(x: Number, y: Number = x) -> Number { return x + y }",
+			queryLine:    0,
+			queryChar:    36,
+			expectedLine: 0,
+			// Where the function starts, as for any use of a parameter.
+			expectedCol: 10,
 		},
 		{
 			name:        "Built-in Function",
@@ -497,6 +515,26 @@ let x = sum { 1 }`,
 			line:          1,
 			col:           14,
 			expectedLabel: "sum(items: [Number]) -> Number",
+			expectedParam: 0,
+		},
+		{
+			name: "Default values",
+			text: `let greet = fn(name: String, greeting: String = "Hello") -> String { return name }
+let x = greet("Ana", `,
+			line:          1,
+			col:           21,
+			expectedLabel: `greet(name: String, greeting: String = "Hello") -> String`,
+			expectedParam: 1,
+		},
+		{
+			name: "Default values of a function inside another",
+			text: `let f = fn(k: Number) -> Number {
+	let g = fn(a: Number, b: Number = k + 1) -> Number { return a }
+	return g(1)
+}`,
+			line:          2,
+			col:           10,
+			expectedLabel: "g(a: Number, b: Number = (k + 1)) -> Number",
 			expectedParam: 0,
 		},
 		{

@@ -1,0 +1,16 @@
+import "log"
+let add = fn(n: Number, by: Number = 1) -> Number { return n + by }
+let task = async add(4)
+let result = unwrap task
+log.info("async", result)
+let one = [1, 2] |>> add |>> add(5)
+log.info("stream", [one[0], one[1]])
+let both = [1, 2] |>> (add & add) |>> add
+log.info("join", [both[0], both[1]])
+let inside = fn(k: Number) -> Number {
+	let plus = fn(a: Number, b: Number = k) -> Number { return a + b }
+	let later = async plus(1)
+	let got = unwrap later
+	return got
+}
+log.info("captured", inside(4))

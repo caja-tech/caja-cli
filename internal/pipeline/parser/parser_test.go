@@ -1559,6 +1559,30 @@ func TestTrailingBlockCallParsing(t *testing.T) {
 // TestTrailingBlockCallErrors verifies that non-expression statements inside
 // a trailing block are rejected, and that the pre-existing struct-literal
 // error path for invalid left-hand sides is unaffected.
+func TestDefaultValues(t *testing.T) {
+	p := New(lexer.New(`let f = fn<T>(a: T, b: Number = 1 + 2, c: [T] = [a]) -> T { return a }`))
+	program := p.Parse()
+	if p.HasErrors() {
+		t.Fatal(p.Errors())
+	}
+	function := program.Statements[0].(*ast.LetStatement).Value.(*ast.FunctionLiteral)
+	for i, want := range []string{"a: T", "b: Number = (1 + 2)", "c: [T] = [a]"} {
+		if got := function.Parameters[i].String(); got != want {
+			t.Errorf("parameter %d is %q, want %q", i, got, want)
+		}
+	}
+	defaults := ast.Defaults(function)
+	if len(defaults) != 2 {
+		t.Fatalf("got %d defaults, want 2", len(defaults))
+	}
+	for i, want := range []string{"f.b", "f.c"} {
+		computed := defaults[i].Value.(*ast.FunctionLiteral)
+		if defaults[i].Name.Value != want || len(computed.Parameters) != i+1 || len(computed.TypeParameters) != 1 {
+			t.Errorf("default %d is %s with %d parameters", i, defaults[i].Name.Value, len(computed.Parameters))
+		}
+	}
+}
+
 func TestTrailingBlockCallErrors(t *testing.T) {
 	tests := []string{
 		"foo() {\nlet x = 1\n}", // let statement inside block

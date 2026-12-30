@@ -134,13 +134,25 @@ func (fs *FunctionSymbol) ReturnType() Symbol {
 }
 
 // String returns the string representation of the function type.
-func (fs *FunctionSymbol) String() string {
-	var params []string
+func (fs *FunctionSymbol) String() string { return fs.Signature(nil) }
+
+// Default is the default value of a parameter, as in the source. Value is empty
+// if it has none.
+type Default struct {
+	Parameter string
+	Value     string
+}
+
+// Signature is String with the default values of the parameters, if any.
+func (fs *FunctionSymbol) Signature(defaults []Default) string {
+	params := make([]string, len(fs.paramTypes))
 	for i, p := range fs.paramTypes {
+		params[i] = p.String()
 		if i < len(fs.ParamNames) && fs.ParamNames[i] != "" {
-			params = append(params, fmt.Sprintf("%s: %s", fs.ParamNames[i], p.String()))
-		} else {
-			params = append(params, p.String())
+			params[i] = fs.ParamNames[i] + ": " + params[i]
+		}
+		if i < len(defaults) && defaults[i].Value != "" {
+			params[i] += " = " + defaults[i].Value
 		}
 	}
 	ret := "Nothing"

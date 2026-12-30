@@ -1,0 +1,6 @@
+import "log"
+import "./lib/defaults" as lib
+import { add } from "./lib/defaults"
+# The defaults use what the module keeps private.
+log.info("named import", [add(1), add(1, 2), add(1, c: 3)])
+log.info("module", [lib.add(2), lib.add(a: 2, c: 0)])

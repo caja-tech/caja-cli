@@ -17,6 +17,10 @@ type ScopeEntry struct {
 	IsMoved         bool
 	// IsParameter tells a parameter from other constants, for messages.
 	IsParameter bool
+	// Defaults has one for each parameter of a function, or is nil if none
+	// has a default value. A copy of the function has none either, because its
+	// type doesn't say so.
+	Defaults []symbol.Default
 	// IsImplied marks the name of a module that the source doesn't ask for: in
 	// `import { a } from "./m"`, m can be used too. Members win over it.
 	IsImplied bool
@@ -163,6 +167,14 @@ func (a *Analyzer) declare(name string, sym symbol.Symbol, isConstant bool, defT
 		filePath = a.globalEnv.FileName
 	}
 	a.scopes[last][name] = ScopeEntry{Sym: sym, IsConstant: isConstant, FunctionDepth: a.functionDepth, DefinitionToken: defToken, FilePath: filePath}
+}
+
+// setDefaults notes the default values of the function just declared.
+func (a *Analyzer) setDefaults(name string, defaults []symbol.Default) {
+	last := len(a.scopes) - 1
+	entry := a.scopes[last][name]
+	entry.Defaults = defaults
+	a.scopes[last][name] = entry
 }
 
 // markParameter notes that the name just declared is a parameter.

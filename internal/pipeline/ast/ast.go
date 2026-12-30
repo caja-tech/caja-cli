@@ -2,6 +2,7 @@ package ast
 
 import (
 	"caja-cli/internal/pipeline/lexer"
+	"slices"
 	"strings"
 )
 
@@ -169,12 +170,101 @@ type Parameter struct {
 	Token lexer.Token // The token for the parameter name
 	Name  string
 	Type  *TypeExpr
+	// Default is the value of an argument that a call leaves out, or nil.
+	Default      Expression
+	DefaultToken lexer.Token // The first token of Default
+
+	// computed declares the function that computes Default from the parameters
+	// before this one. For the parameter b of
+	// "let f = fn(a: Number, b: Number = a + 1) ...", that is
+	// "const f.b = fn(a: Number) -> Number { return a + 1 }". No name in the
+	// source has a dot. The name is empty if the function has none itself.
+	computed *ConstStatement
 }
+
+// DefaultFunction returns the function that computes the default value.
+func (p *Parameter) DefaultFunction() *FunctionLiteral { return p.computed.Value.(*FunctionLiteral) }
+
+// PrepareDefaults makes the functions for the default values, when all
+// parameters are known.
+func (fl *FunctionLiteral) PrepareDefaults() {
+	var before []*Parameter
+	for _, p := range fl.Parameters {
+		if p.Default != nil {
+			p.computed = &ConstStatement{
+				Token: p.DefaultToken,
+				Name:  &Identifier{Token: p.Token},
+				Value: &FunctionLiteral{
+					Token:          fl.Token,
+					TypeParameters: fl.TypeParameters,
+					Parameters:     slices.Clone(before),
+					ReturnType:     p.Type,
+					DefaultOf:      p.Name,
+					Body: &BlockStatement{
+						Token:      p.DefaultToken,
+						Statements: []Statement{&ReturnStatement{Token: p.DefaultToken, ReturnValue: p.Default}},
+					},
+				},
+			}
+		}
+		before = append(before, &Parameter{Token: p.Token, Name: p.Name, Type: p.Type})
+	}
+}
+
+// NameDefaults names the functions for the default values of a function that a
+// variable is declared with.
+func NameDefaults(name *Identifier, value Expression) {
+	literal, ok := value.(*FunctionLiteral)
+	if !ok {
+		return
+	}
+	for _, p := range literal.Parameters {
+		if p.computed != nil {
+			p.computed.Name.Value = DefaultName(name.Value, p.Name)
+		}
+	}
+}
+
+// Defaults returns the declarations of the functions for the default values of
+// a function, which have to come before its own. It returns nil for any other
+// value, and for a function without a name.
+func Defaults(value Expression) []*ConstStatement {
+	literal, ok := value.(*FunctionLiteral)
+	if !ok {
+		return nil
+	}
+	var defaults []*ConstStatement
+	for _, p := range literal.Parameters {
+		if p.computed != nil && p.computed.Name.Value != "" {
+			defaults = append(defaults, p.computed)
+		}
+	}
+	return defaults
+}
+
+// DefaultName is the name of the function that computes a default value.
+func DefaultName(function, parameter string) string { return function + "." + parameter }
+
+// DefaultArgument stands for an argument that a call leaves out. The analyzer
+// makes it, so it is never a part of the tree.
+type DefaultArgument struct {
+	// Function is what the call has before the arguments.
+	Function  Expression
+	Parameter string
+}
+
+func (d *DefaultArgument) expressionNode()      {}
+func (d *DefaultArgument) TokenLiteral() string { return "" }
+func (d *DefaultArgument) String() string       { return d.Parameter }
 
 func (p *Parameter) TokenLiteral() string { return p.Token.Literal }
 
 func (p *Parameter) String() string {
-	return p.Name + ": " + p.Type.Text()
+	text := p.Name + ": " + p.Type.Text()
+	if p.Default != nil {
+		text += " = " + p.Default.String()
+	}
+	return text
 }
 
 // FunctionLiteral is an expression node that represents a function definition.
@@ -186,6 +276,8 @@ type FunctionLiteral struct {
 	ReturnType     *TypeExpr
 	Body           *BlockStatement
 	IsMemo         bool
+	// DefaultOf is the parameter whose default value this computes, if any.
+	DefaultOf string
 }
 
 func (fl *FunctionLiteral) expressionNode()      {}

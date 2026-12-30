@@ -17,6 +17,9 @@ type ModuleSymbol struct {
 	constants   map[string]bool
 	Definitions map[string]lexer.Token
 	FilePath    string
+	// Defaults has the default values of the parameters by function, as in a
+	// ScopeEntry of the analyzer.
+	Defaults map[string][]Default
 }
 
 // NewModuleSymbol creates and returns a new ModuleSymbol with the specified name and exported scope.

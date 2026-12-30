@@ -72,6 +72,7 @@ var nonNodeHelpers = map[string]string{
 	"StructField":               "field declarations have no token of their own; Children yields the field-name identifier",
 	"StructDefinition":          "a struct body is addressed through its owning TypeAliasStatement",
 	"FunctionSignature":         "a function type carries no token; Children reaches through to its parameter and return annotations",
+	"DefaultArgument":           "the analyzer makes it for an argument that a call leaves out, so it isn't in the source",
 	"DiagnosticError":           "a positioned error message, not a syntax node",
 }
 

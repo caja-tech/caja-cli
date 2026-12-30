@@ -19,6 +19,12 @@ type ufcsCandidate struct {
 	// which is the same answer `math.abs` already gives.
 	defToken lexer.Token
 	defFile  string
+	defaults []symbol.Default // see ScopeEntry
+}
+
+// takes tells whether the function can be called with this many arguments.
+func (c ufcsCandidate) takes(arguments int) bool {
+	return arguments == c.fn.Arity() || arguments < len(c.defaults) && c.defaults[arguments].Value != ""
 }
 
 // resolveUFCS attempts to resolve n (a property expression in call position,
@@ -52,6 +58,7 @@ func (a *Analyzer) resolveUFCS(n *ast.PropertyExpression, receiverType symbol.Sy
 		c := candidates[0]
 		a.nodeSymbols[n.Property] = c.fn
 		a.ufcsMatches[n] = c.modulePath
+		a.noteDefaults(n.Property, c.defaults)
 		a.recordUFCSDefinition(n, c)
 		return c.fn, true
 	default:
@@ -75,7 +82,7 @@ func (a *Analyzer) ufcsCandidates(methodName string, receiverType symbol.Symbol)
 	var candidates []ufcsCandidate
 	seen := make(map[*symbol.FunctionSymbol]bool)
 
-	addCandidate := func(modulePath, moduleAlias string, fnSym *symbol.FunctionSymbol, defToken lexer.Token, defFile string) {
+	addCandidate := func(modulePath, moduleAlias string, fnSym *symbol.FunctionSymbol, defToken lexer.Token, defFile string, defaults []symbol.Default) {
 		if len(fnSym.ParamTypes()) == 0 || seen[fnSym] {
 			return
 		}
@@ -89,6 +96,7 @@ func (a *Analyzer) ufcsCandidates(methodName string, receiverType symbol.Symbol)
 			fn:          fnSym,
 			defToken:    defToken,
 			defFile:     defFile,
+			defaults:    defaults,
 		})
 	}
 
@@ -102,7 +110,7 @@ func (a *Analyzer) ufcsCandidates(methodName string, receiverType symbol.Symbol)
 			if propSym, ok := modSym.GetSymbol(methodName); ok {
 				if fnSym, ok := propSym.(*symbol.FunctionSymbol); ok {
 					addCandidate(modSym.FilePath, name, fnSym,
-						modSym.Definitions[methodName], modSym.FilePath)
+						modSym.Definitions[methodName], modSym.FilePath, modSym.Defaults[methodName])
 				}
 			}
 			continue
@@ -124,7 +132,7 @@ func (a *Analyzer) ufcsCandidates(methodName string, receiverType symbol.Symbol)
 			}
 			// A same-file declaration's own token is where go-to-definition should land;
 			// leaving defFile empty makes GetDefinition fall back to this file.
-			addCandidate(modulePath, "", fnSym, entry.DefinitionToken, modulePath)
+			addCandidate(modulePath, "", fnSym, entry.DefinitionToken, modulePath, entry.Defaults)
 		}
 	}
 
@@ -235,8 +243,11 @@ func (a *Analyzer) structUFCSCandidates(methodName string, receiverType symbol.S
 // would bind a stray generic freely and claim a match that isn't there.
 // inferTypes/substituteTypes are pure and report nothing, so this is
 // side-effect free.
-func callMatches(fn *symbol.FunctionSymbol, argSymbols []symbol.Symbol) bool {
+func callMatches(fn *symbol.FunctionSymbol, argSymbols []symbol.Symbol, defaults []symbol.Default) bool {
 	params := fn.ParamTypes()
+	if given := len(argSymbols); given < len(defaults) && defaults[given].Value != "" {
+		params = params[:given]
+	}
 	if len(argSymbols) != len(params) {
 		return false
 	}
@@ -420,7 +431,7 @@ func (a *Analyzer) resolveStructOverload(n *ast.CallExpression, prop *ast.Proper
 
 	viable := make([]ufcsCandidate, 0, len(p.candidates))
 	for _, c := range p.candidates {
-		if c.fn.Arity() == explicitN+1 {
+		if c.takes(explicitN + 1) {
 			viable = append(viable, c)
 		}
 	}
@@ -471,14 +482,14 @@ func (a *Analyzer) resolveStructOverload(n *ast.CallExpression, prop *ast.Proper
 	receiverArgs := append([]symbol.Symbol{p.receiver}, argSymbols...)
 	matches := make([]ufcsCandidate, 0, len(viable))
 	for _, c := range viable {
-		if callMatches(c.fn, receiverArgs) {
+		if callMatches(c.fn, receiverArgs, c.defaults) {
 			matches = append(matches, c)
 		}
 	}
 	// When the field rejects these arguments the contest is the function
 	// side's alone — including the "neither accepts them" case, where falling
 	// back to the field gets precise per-argument type errors.
-	if !callMatches(p.field, argSymbols) {
+	if !callMatches(p.field, argSymbols, nil) {
 		return a.decideWithoutField(prop, methodName, p.field, matches), argSymbols
 	}
 	if len(matches) == 0 {
@@ -510,6 +521,7 @@ func (a *Analyzer) decideWithoutField(prop *ast.PropertyExpression, methodName s
 // hover and signature help.
 func (a *Analyzer) winUFCS(prop *ast.PropertyExpression, c ufcsCandidate) symbol.Symbol {
 	a.ufcsMatches[prop] = c.modulePath
+	a.noteDefaults(prop.Property, c.defaults)
 	a.nodeSymbols[prop.Property] = c.fn
 	a.nodeSymbols[prop] = c.fn
 	a.recordUFCSDefinition(prop, c)
@@ -552,6 +564,7 @@ type UFCSMethod struct {
 	Name        string
 	ModuleAlias string // the module it came through, or "" for a function declared in this file
 	Fn          *symbol.FunctionSymbol
+	Defaults    []symbol.Default // see ScopeEntry
 }
 
 // UFCSMethodsFor lists every function callable as `receiver.name(...)` for a receiver of
@@ -578,7 +591,7 @@ func (a *Analyzer) UFCSMethodsFor(receiverType symbol.Symbol) []UFCSMethod {
 	var methods []UFCSMethod
 	seen := make(map[*symbol.FunctionSymbol]bool)
 
-	add := func(name, moduleAlias string, fnSym *symbol.FunctionSymbol) {
+	add := func(name, moduleAlias string, fnSym *symbol.FunctionSymbol, defaults []symbol.Default) {
 		if fnSym == nil || len(fnSym.ParamTypes()) == 0 || seen[fnSym] {
 			return
 		}
@@ -586,7 +599,7 @@ func (a *Analyzer) UFCSMethodsFor(receiverType symbol.Symbol) []UFCSMethod {
 			return
 		}
 		seen[fnSym] = true
-		methods = append(methods, UFCSMethod{Name: name, ModuleAlias: moduleAlias, Fn: fnSym})
+		methods = append(methods, UFCSMethod{Name: name, ModuleAlias: moduleAlias, Fn: fnSym, Defaults: defaults})
 	}
 
 	for _, scopeName := range names {
@@ -608,14 +621,14 @@ func (a *Analyzer) UFCSMethodsFor(receiverType symbol.Symbol) []UFCSMethod {
 					continue
 				}
 				if fnSym, ok := propSym.(*symbol.FunctionSymbol); ok {
-					add(exportName, scopeName, fnSym)
+					add(exportName, scopeName, fnSym, modSym.Defaults[exportName])
 				}
 			}
 			continue
 		}
 
 		if fnSym, ok := entry.Sym.(*symbol.FunctionSymbol); ok {
-			add(scopeName, "", fnSym)
+			add(scopeName, "", fnSym, entry.Defaults)
 		}
 	}
 

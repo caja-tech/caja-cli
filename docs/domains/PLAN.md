@@ -2,7 +2,7 @@
 
 This plan builds what [DESIGN.md](DESIGN.md) describes: Caja programs that answer questions about their own rules, from the command line, over MCP and over HTTP.
 
-**Status:** phase 1 is implemented.
+**Status:** phases 1 and 2 are implemented.
 
 ## Rules
 

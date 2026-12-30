@@ -309,11 +309,17 @@ func (g *generator) newRegister(name string, typ Type) string {
 		b.temporaries++
 		name = fmt.Sprint(b.temporaries)
 	} else {
-		name = unique(b.registerNames, name)
+		name = uniqueRegister(b.registerNames, name)
 	}
 	b.function.Registers = append(b.function.Registers, Variable{Name: name, Type: typ})
 	b.types[name] = typ
 	return name
+}
+
+// uniqueRegister is unique for a register, where only the number has a dot. The
+// functions for default values have one in their names.
+func uniqueRegister(taken map[string]int, name string) string {
+	return unique(taken, strings.ReplaceAll(name, ".", "_"))
 }
 
 func unique(taken map[string]int, name string) string {
@@ -386,7 +392,7 @@ func (g *generator) findFrom(b *body, name string) (binding, bool) {
 
 // capture adds a capture to the function and returns its register.
 func (b *body) capture(name string, typ Type, value Operand) string {
-	register := unique(b.registerNames, name)
+	register := uniqueRegister(b.registerNames, name)
 	b.function.Captures = append(b.function.Captures, Variable{Name: register, Type: typ})
 	b.types[register] = typ
 	b.captured = append(b.captured, value)
@@ -825,9 +831,11 @@ func (g *generator) statement(statement ast.Statement) {
 			g.declareActive(s.Name, s.Value)
 			return
 		}
+		g.declareDefaults(s.Value)
 		g.declare(s.Name, s.Value)
 	case *ast.ConstStatement:
 		g.at(s.Token.Line)
+		g.declareDefaults(s.Value)
 		g.declare(s.Name, s.Value)
 	case *ast.AssignStatement:
 		g.at(s.Token.Line)
@@ -861,6 +869,14 @@ func (g *generator) statement(statement ast.Statement) {
 		g.await(s)
 	default:
 		g.unsupported(fmt.Sprintf("the statement '%s'", statement.TokenLiteral()))
+	}
+}
+
+// declareDefaults declares the functions that compute the default values of
+// another one.
+func (g *generator) declareDefaults(value ast.Expression) {
+	for _, declaration := range ast.Defaults(value) {
+		g.declare(declaration.Name, declaration.Value)
 	}
 }
 
@@ -1020,7 +1036,7 @@ func (g *generator) functionName(name string) string {
 
 // parameter adds a parameter to the current function.
 func (g *generator) parameter(name string, typ Type) string {
-	register := unique(g.current.registerNames, name)
+	register := uniqueRegister(g.current.registerNames, name)
 	g.current.function.Parameters = append(g.current.function.Parameters, Variable{Name: register, Type: typ})
 	g.current.types[register] = typ
 	return register
@@ -1892,24 +1908,51 @@ func (g *generator) infix(n *ast.InfixExpression, target func(Type) string) stri
 	return register
 }
 
-// arguments evaluates a call's arguments for a function of the given type.
+// arguments evaluates a call's arguments for a function of the given type. The
+// default values come last, because they can use the others.
 func (g *generator) arguments(arguments []ast.Expression, signature *symbol.FunctionSymbol, typ Callable) []string {
 	registers := make([]string, len(arguments))
 	for i, argument := range arguments {
-		registers[i] = g.ensure(g.evaluateAs(argument, signature.ParamTypes()[i], ""), typ.Parameters()[i])
+		if _, isMissing := argument.(*ast.DefaultArgument); !isMissing {
+			registers[i] = g.ensure(g.evaluateAs(argument, signature.ParamTypes()[i], ""), typ.Parameters()[i])
+		}
+	}
+	for i, argument := range arguments {
+		if missing, ok := argument.(*ast.DefaultArgument); ok {
+			registers[i] = g.ensure(g.defaultValue(missing, registers[:i]), typ.Parameters()[i])
+		}
 	}
 	return registers
+}
+
+// defaultValue computes a missing argument from the ones before it.
+func (g *generator) defaultValue(missing *ast.DefaultArgument, before []string) string {
+	name, module, isLocal := defaultOf(missing, g.analyzer)
+	var function *Function
+	if isLocal {
+		function = g.direct(name)
+	} else {
+		function = g.exported(module, name).function
+	}
+	if function != nil {
+		return g.emitCall("call", Call("@"+function.Name, before), function.Result, g.temporary)
+	}
+	if !isLocal {
+		g.unsupported("the default value of '" + missing.Parameter + "'")
+	}
+	// It uses variables around it, so it is a value.
+	callee := g.variable(name, g.temporary)
+	return g.emitCall("callv", Call("%"+callee, before), g.typeIn(callee).(Callable).Result, g.temporary)
 }
 
 // resolve returns a call's arguments in the order of the parameters, and the
 // function it names, if that is known here.
 func (g *generator) resolve(n *ast.CallExpression) (*Function, []ast.Expression) {
 	arguments := n.Arguments
-	if len(n.NamedArguments) > 0 {
-		var ok bool
-		if arguments, ok = g.analyzer.GetResolvedCallArguments(n); !ok {
-			g.unsupported("these named arguments")
-		}
+	if resolved, ok := g.analyzer.GetResolvedCallArguments(n); ok {
+		arguments = resolved
+	} else if len(n.NamedArguments) > 0 {
+		g.unsupported("these named arguments")
 	}
 	if i := slices.Index(arguments, nil); i >= 0 {
 		// This call takes the results of a join.

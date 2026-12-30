@@ -475,6 +475,7 @@ func (p *Parser) parseFunctionLiteral() ast.Expression {
 	}
 
 	lit.Parameters = p.parseFunctionParameters()
+	lit.PrepareDefaults()
 
 	if p.peekToken.Type == lexer.LBRACE {
 		lit.ReturnType = implicitNothingType()
@@ -578,6 +579,13 @@ func (p *Parser) parseFunctionParameters() []*ast.Parameter {
 		param.Type = p.parseTypeExpr()
 		if param.Type.Text() == "" {
 			return nil
+		}
+
+		if p.peekToken.Type == lexer.ASSIGN {
+			p.nextToken() // Move to '='
+			p.nextToken()
+			param.DefaultToken = p.currToken
+			param.Default = p.parseExpression(lexer.LOWEST_PRECEDENCE)
 		}
 
 		return param
@@ -1036,6 +1044,7 @@ func (p *Parser) parseLetStatement() *ast.LetStatement {
 
 	p.nextToken()
 	statement.Value = p.parseExpression(lexer.LOWEST_PRECEDENCE)
+	ast.NameDefaults(statement.Name, statement.Value)
 
 	return statement
 }
@@ -1067,6 +1076,7 @@ func (p *Parser) parseConstStatement() *ast.ConstStatement {
 
 	p.nextToken()
 	statement.Value = p.parseExpression(lexer.LOWEST_PRECEDENCE)
+	ast.NameDefaults(statement.Name, statement.Value)
 
 	return statement
 }

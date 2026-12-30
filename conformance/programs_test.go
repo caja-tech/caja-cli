@@ -101,6 +101,17 @@ func TestRefusedPrograms(t *testing.T) {
 		"a function that takes one variant": {"let f: fn(E) -> Number = fn(a: A) -> Number { return a.n }", "type error: cannot assign fn(a: A) -> Number to fn(E) -> Number"},
 		"a function that isn't checked":     {"let f: fn(Number) -> P? = fn(n: Number) -> Number { return n }", "type error: cannot assign fn(n: Number) -> Number to fn(Number) -> P?"},
 		"changing a parameter":              {"let f = fn(a: A) -> A {\n\ta.n = 5\n\treturn a\n}", "[Line 8, Column 6] semantic error: cannot change the parameter 'a'. Suggestion: return a new value, or change a copy: let copy = a"},
+		"a default of another type":         {"let f = fn(n: Number = \"x\") -> Number { return n }", "[Line 7, Column 24] type error: parameter 'n' is of type Number, but its default value is String"},
+		"a default for any type":            {"let f = fn<T>(a: [T], b: T = 1) -> T { return b }", "type error: parameter 'b' is of type T, but its default value is Number"},
+		"a default before a required one":   {"let f = fn(a: Number = 1, b: Number) -> Number { return b }", "[Line 7, Column 27] semantic error: parameter 'b' needs a default value too, because 'a' before it has one"},
+		"a default with a later parameter":  {"let f = fn(a: Number = b, b: Number = 1) -> Number { return a }", "undeclared variable 'b'"},
+		"a default with its own function":   {"let f = fn(a: Number = f()) -> Number { return a }", "undeclared variable 'f'"},
+		"a default with a variable":         {"let n = 1\nlet f = fn(a: Number = n) -> Number { return a }", "pure functions cannot capture global/module variable 'n'"},
+		"a default without a name":          {"let f = [fn(a: Number = 1) -> Number { return a }]", "[Line 7, Column 13] semantic error: parameter 'a' can't have a default value, because only calls to a function declared with 'let' or 'const' can leave it out"},
+		"a missing required argument":       {"let f = fn(a: Number, b: Number = 1) -> Number { return a }\nlet x = f(b: 2)", "arity error: missing argument for parameter 'a'"},
+		"more arguments than parameters":    {"let f = fn(a: Number, b: Number = 1) -> Number { return a }\nlet x = f(1, 2, 3)", "arity error: expected 1 to 2 arguments, got 3"},
+		"a default of a copy":               {"let f = fn(a: Number = 1) -> Number { return a }\nlet g = f\nlet x = g()", "[Line 9, Column 10] arity error: expected 1 arguments, got 0"},
+		"a default in a parameter":          {"let f = fn(a: Number = 1) -> Number { return a }\nlet g = fn(h: fn(Number) -> Number) -> Number { return h() }\nlet x = g(f)", "[Line 8, Column 57] arity error: expected 1 arguments, got 0"},
 		"a variable of the module":          {"let f = fn() -> Boolean { return yes }", "semantic error: pure functions cannot capture global/module variable 'yes'. Suggestion: declare it with 'const', or pass it as a parameter"},
 	} {
 		t.Run(name, func(t *testing.T) {

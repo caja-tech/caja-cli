@@ -1,0 +1,5 @@
+private const base = 10
+private let next = fn(n: Number) -> Number { return n + 1 }
+let add = fn(a: Number, b: Number = base, c: Number = next(a)) -> Number {
+	return a * 100 + b * 10 + c
+}

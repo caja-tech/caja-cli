@@ -1,0 +1,62 @@
+import "log"
+import "array"
+const greet = fn(name: String, greeting: String = "Hello", mark: String = "") -> String {
+	return "${greeting} ${name}${mark}"
+}
+log.info("by place", [greet("Ana"), greet("Ana", "Hi"), greet("Ana", "Hi", "!")])
+log.info("by name", [greet(name: "Ana"), greet("Ana", mark: "!"), greet(name: "Ana", mark: "?")])
+log.info("method", ["Ana".greet(), "Ana".greet("Hey")])
+log.info("pipe", ["Ana" |> greet, "Ana" |> greet("Yo"), "Ana" |> greet(mark: "!")])
+
+# A block is always the last argument.
+let sum = fn(name: String, extra: Number = 1, items: [Number] = []) -> String {
+	return "${name} ${extra} ${array.len(items)}"
+}
+let none = fn(items: [Number] = []) -> Number { return array.len(items) }
+log.info("block", [sum("a") { 7
+8 }, sum("b", 5) { 7 }, sum("c"), sum("d", 5)])
+log.info("only a block", [none { 7 }, none()])
+
+# A default can use the parameters before it, also of a generic function.
+let pick = fn<T>(items: [T], fallback: T = items[0], other: T = fallback) -> T { return other }
+log.info("generic", [pick([7, 9]), pick([7, 9], 8), pick([7, 9], other: 6)])
+log.info("generic text", pick(["x"]))
+let apply = fn(n: Number, change: fn(Number) -> Number = fn(x: Number) -> Number { return x * 2 }) -> Number {
+	return change(n)
+}
+log.info("function", [apply(4), apply(4, n => n + 1)])
+let run = fn(times: Number = 2, work: fn() -> Number = fn() -> Number { return 1 }) -> Number {
+	return times * work()
+}
+log.info("lambda after", [run(), run(3), run() => { return 5 }, run(3) => { return 5 }])
+
+# It is worked out at each call that needs it, after the given arguments.
+let noisy = fn(name: String, n: Number) -> Number {
+	log.info(name, n)
+	return n
+}
+let show = fn(a: Number, b: Number = noisy("default", a + 1), c: Number = b + 1) -> Number { return a + b + c }
+log.info("sum", show(noisy("given", 1)))
+log.info("sum", show(1, 2))
+log.info("sum", show(1, c: noisy("last", 5)))
+
+# It can use the variables around its function.
+let outer = fn(k: Number) -> [Number] {
+	let inner = fn(a: Number, b: Number = k, c: Number = b + k) -> Number { return a + b + c }
+	let through = fn(n: Number) -> Number { return inner(n) }
+	return [inner(1), inner(1, 2), through(1)]
+}
+log.info("captured", outer(10))
+
+let count = fn(n: Number, total: Number = 0) -> Number {
+	if (n == 0) { return total }
+	return count(n - 1, total + n)
+}
+log.info("recursion", count(50000))
+let twice = memo fn(a: Number, b: Number = 2) -> Number { return a * noisy("times", b) }
+log.info("memo", [twice(3), twice(3), twice(3, 2), twice(3, 5)])
+
+let typed: fn(Number, Number) -> Number = fn(a: Number, b: Number = 3) -> Number { return a * b }
+log.info("typed", [typed(2), typed(2, 2)])
+let plain = greet
+log.info("as a value", plain("Ana", "Hi", "."))

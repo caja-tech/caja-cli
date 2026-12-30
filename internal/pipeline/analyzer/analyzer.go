@@ -15,6 +15,7 @@ import (
 
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -51,6 +52,9 @@ type Analyzer struct {
 	memoBindingAllowed bool
 	topLevelAwaitAsync map[ast.Node]bool
 	resolvedCallArgs   map[*ast.CallExpression][]callArgSource
+	// nodeDefaults has the default values of the function that a name stands
+	// for, as in its ScopeEntry.
+	nodeDefaults map[ast.Node][]symbol.Default
 	// typeDeclarations remembers where each named type was declared, giving
 	// go-to-definition on a type reference something to point at. Keyed by name
 	// rather than threaded through declareType because generic parameters and
@@ -117,6 +121,7 @@ func New(globalEnv *environment.Environment) *Analyzer {
 		streamStageTypes:       make(map[*ast.StreamPipeExpression]symbol.Symbol),
 		topLevelAwaitAsync:     make(map[ast.Node]bool),
 		resolvedCallArgs:       make(map[*ast.CallExpression][]callArgSource),
+		nodeDefaults:           make(map[ast.Node][]symbol.Default),
 		typeDeclarations:       make(map[string]typeDeclSite),
 		wildcardTypes:          make(map[string][]string),
 		importedTypes:          make(map[string]bool),
@@ -263,6 +268,8 @@ func (a *Analyzer) GetResolvedCallArguments(n *ast.CallExpression) ([]ast.Expres
 	args := make([]ast.Expression, len(plan))
 	for slot, src := range plan {
 		switch {
+		case src.parameter != "":
+			args[slot] = &ast.DefaultArgument{Function: n.Function, Parameter: src.parameter}
 		case src.namedIndex >= 0 && src.namedIndex < len(n.NamedArguments):
 			args[slot] = n.NamedArguments[src.namedIndex].Value
 		case src.positionalIndex >= 0 && src.positionalIndex < len(n.Arguments):
@@ -546,6 +553,7 @@ func (a *Analyzer) buildModuleSymbol() symbol.Symbol {
 	privates := make(map[string]bool)
 	constants := make(map[string]bool)
 	definitions := make(map[string]lexer.Token)
+	defaults := make(map[string][]symbol.Default)
 
 	// Assuming top-level declarations are in the first scope (index 0)
 	if len(a.scopes) > 0 {
@@ -555,6 +563,9 @@ func (a *Analyzer) buildModuleSymbol() symbol.Symbol {
 			}
 			exports[name] = entry.Sym
 			definitions[name] = entry.DefinitionToken
+			if entry.Defaults != nil {
+				defaults[name] = entry.Defaults
+			}
 			if a.privates[name] {
 				privates[name] = true
 			}
@@ -573,7 +584,9 @@ func (a *Analyzer) buildModuleSymbol() symbol.Symbol {
 		}
 	}
 
-	return symbol.NewModuleSymbol("module", exports, types, privates, constants, definitions, a.globalEnv.FileName)
+	module := symbol.NewModuleSymbol("module", exports, types, privates, constants, definitions, a.globalEnv.FileName)
+	module.Defaults = defaults
+	return module
 }
 
 // isImportedBinding reports whether a top-level name reached this module's
@@ -802,7 +815,11 @@ func (a *Analyzer) analyzeFunctionLiteral(n *ast.FunctionLiteral) symbol.Symbol 
 
 	var paramTypes []symbol.Symbol
 
+	isNamed := len(ast.Defaults(n)) > 0
 	for i, param := range n.Parameters {
+		if param.Default != nil && !isNamed {
+			a.reportError(param.Token, fmt.Sprintf("semantic error: parameter '%s' can't have a default value, because only calls to a function declared with 'let' or 'const' can leave it out", param.Name))
+		}
 		var paramSymbol symbol.Symbol
 		if param.Type.Text() == "" {
 			if expectedFnType != nil && i < len(expectedFnType.ParamTypes()) {
@@ -868,7 +885,7 @@ func (a *Analyzer) analyzeFunctionLiteral(n *ast.FunctionLiteral) symbol.Symbol 
 			a.reportError(n.Token, "semantic error: function is missing a guaranteed return statement. All code paths must return a value.")
 		}
 
-		isWrong := a.checkReturns(returned, expectedReturnSymbol, isNothing)
+		isWrong := a.checkReturns(returned, expectedReturnSymbol, isNothing, n.DefaultOf)
 
 		// If it's Nothing, and we returned Any (empty return) or Nothing, it's fine.
 		// If it's Nothing, and we returned something else, it's an error.
@@ -914,14 +931,17 @@ func isOpen(result symbol.Symbol) bool {
 }
 
 // checkReturns reports each return statement that gives another type than the
-// function, and whether there is one.
-func (a *Analyzer) checkReturns(found []returned, expected symbol.Symbol, isNothing bool) bool {
+// function, and whether there is one. defaultOf is the parameter whose default
+// value the function computes, if any.
+func (a *Analyzer) checkReturns(found []returned, expected symbol.Symbol, isNothing bool, defaultOf string) bool {
 	isWrong := false
 	for _, r := range found {
 		isEmpty := r.value.Type() == environment.RETURN_VALUE_OBJ
 		switch {
 		case isEmpty && isNothing, !isEmpty && expected.Equals(r.value):
 			continue
+		case defaultOf != "":
+			a.reportError(r.token, fmt.Sprintf("type error: parameter '%s' is of type %s, but its default value is %s", defaultOf, expected, r.value))
 		case isEmpty:
 			a.reportError(r.token, fmt.Sprintf("type error: function declared to return %s, but this returns nothing", expected))
 		default:
@@ -1084,6 +1104,7 @@ func isReactiveCallExpression(expr ast.Expression) bool {
 // newly declared variable in the current scope with its analyzed type.
 func (a *Analyzer) analyzeLetStatement(n *ast.LetStatement) symbol.Symbol {
 	a.checkNameAvailable(n.Token, n.Name.Value)
+	defaults := a.analyzeDefaults(n.Value)
 
 	var valType symbol.Symbol
 	var hasExplicitType bool
@@ -1146,6 +1167,7 @@ func (a *Analyzer) analyzeLetStatement(n *ast.LetStatement) symbol.Symbol {
 		}
 		fnSymbol := symbol.NewFunctionSymbol("", n.Name.Value, paramNames, fnNode.TypeParameters, len(fnNode.Parameters), paramTypes, returnType)
 		a.declare(n.Name.Value, fnSymbol, false, n.Name.Token)
+		a.setDefaults(n.Name.Value, defaults)
 
 		if ast.GuaranteesRecursiveCall(fnNode.Body, n.Name.Value) {
 			a.reportError(n.Token, fmt.Sprintf("semantic error: function '%s' contains unconditional recursion and will infinitely loop", n.Name.Value))
@@ -1200,7 +1222,9 @@ func (a *Analyzer) analyzeLetStatement(n *ast.LetStatement) symbol.Symbol {
 	}
 
 	a.declare(n.Name.Value, valType, false, n.Name.Token)
+	a.setDefaults(n.Name.Value, defaults)
 	a.recordDeclarationName(n.Name, valType)
+	a.noteDefaults(n.Name, defaults)
 
 	if n.IsPrivate {
 		if len(a.scopes) > 1 {
@@ -1217,6 +1241,7 @@ func (a *Analyzer) analyzeLetStatement(n *ast.LetStatement) symbol.Symbol {
 // newly declared constant in the current scope with its analyzed type.
 func (a *Analyzer) analyzeConstStatement(n *ast.ConstStatement) symbol.Symbol {
 	a.checkNameAvailable(n.Token, n.Name.Value)
+	defaults := a.analyzeDefaults(n.Value)
 
 	var expectedFnType *symbol.FunctionSymbol
 	if n.ValueType.Text() != "" {
@@ -1262,6 +1287,7 @@ func (a *Analyzer) analyzeConstStatement(n *ast.ConstStatement) symbol.Symbol {
 		}
 		fnSymbol := symbol.NewFunctionSymbol("", n.Name.Value, paramNames, fnNode.TypeParameters, len(fnNode.Parameters), paramTypes, returnType)
 		a.declare(n.Name.Value, fnSymbol, true, n.Name.Token)
+		a.setDefaults(n.Name.Value, defaults)
 
 		if ast.GuaranteesRecursiveCall(fnNode.Body, n.Name.Value) {
 			a.reportError(n.Token, fmt.Sprintf("semantic error: function '%s' contains unconditional recursion and will infinitely loop", n.Name.Value))
@@ -1314,7 +1340,9 @@ func (a *Analyzer) analyzeConstStatement(n *ast.ConstStatement) symbol.Symbol {
 	}
 
 	a.declare(n.Name.Value, valType, true, n.Name.Token)
+	a.setDefaults(n.Name.Value, defaults)
 	a.recordDeclarationName(n.Name, valType)
+	a.noteDefaults(n.Name, defaults)
 
 	if n.IsPrivate {
 		if len(a.scopes) > 1 {
@@ -1520,6 +1548,7 @@ func (a *Analyzer) bindNamedImport(named *ast.Identifier, modSym *symbol.ModuleS
 			a.reportError(named.Token, fmt.Sprintf("import conflict: variable '%s' is already declared. Suggestion: create an alias for the module", named.Value))
 		} else {
 			a.declareImport(named.Value, sym, true, named.Token, modID)
+			a.setDefaults(named.Value, modSym.Defaults[named.Value])
 		}
 	}
 
@@ -1538,6 +1567,7 @@ func (a *Analyzer) bindNamedImport(named *ast.Identifier, modSym *symbol.ModuleS
 func (a *Analyzer) recordImportedNodeOrigin(named *ast.Identifier, modSym *symbol.ModuleSymbol) {
 	if defTok, ok := modSym.Definitions[named.Value]; ok {
 		a.nodeDefinitions[named] = defTok
+		a.noteDefaults(named, modSym.Defaults[named.Value])
 	}
 	if modSym.FilePath == "" {
 		return
@@ -1592,6 +1622,7 @@ func (a *Analyzer) bindWildcardImport(n *ast.ImportStatement, modSym *symbol.Mod
 				defTok = tok
 			}
 			a.declareWildcardImport(name, sym, defTok, modID, modName)
+			a.setDefaults(name, modSym.Defaults[name])
 		}
 	}
 
@@ -2066,6 +2097,7 @@ func (a *Analyzer) analyzeIdentifier(n *ast.Identifier) symbol.Symbol {
 			}
 		}
 		a.nodeDefinitions[n] = entry.DefinitionToken
+		a.noteDefaults(n, entry.Defaults)
 		if entry.IsImport && entry.FilePath != "" {
 			// Both maps need this use-site node: GetImportedModule
 			// (nodeImportedFiles) says which built-in a bare call like
@@ -2457,11 +2489,12 @@ func (a *Analyzer) analyzeCallExpression(n *ast.CallExpression) symbol.Symbol {
 	if propFn != nil {
 		_, isUFCS = a.ufcsMatches[propFn]
 	}
+	defaults := a.DefaultsOf(n.Function)
 
 	// A UFCS call never supports named arguments, regardless of whether the
 	// matched function is a builtin/real module's or a plain local function
 	// (which would otherwise legitimately support them on a normal call) —
-	// resolveNamedCallArguments has no concept of "argument 0 is implicit",
+	// resolveCallArguments has no concept of "argument 0 is implicit",
 	// so rather than silently dropping named args for a local-function UFCS
 	// call, reject uniformly up front.
 	if isUFCS && len(n.NamedArguments) > 0 {
@@ -2481,19 +2514,13 @@ func (a *Analyzer) analyzeCallExpression(n *ast.CallExpression) symbol.Symbol {
 	}
 
 	var argsToCheck []ast.Expression
+	receivers := 0
+	if isUFCS {
+		receivers = 1
+	}
 	switch {
-	case isUFCS:
-		if fnSymbol.Type() != environment.ANY_OBJ && len(n.Arguments)+1 != fnSymbol.Arity() {
-			a.reportError(n.Token, fmt.Sprintf("arity error: expected %d arguments, got %d", fnSymbol.Arity()-1, len(n.Arguments)))
-		}
-		argsToCheck = append([]ast.Expression{propFn.Object}, n.Arguments...)
-	case len(n.NamedArguments) == 0:
-		if fnSymbol.Type() != environment.ANY_OBJ && len(n.Arguments) != fnSymbol.Arity() {
-			a.reportError(n.Token, fmt.Sprintf("arity error: expected %d arguments, got %d", fnSymbol.Arity(), len(n.Arguments)))
-		}
-		argsToCheck = n.Arguments
-	default:
-		plan, ok := a.resolveNamedCallArguments(n, fnSymbol)
+	case len(n.NamedArguments) > 0 || defaults != nil && receivers+len(n.Arguments) < fnSymbol.Arity():
+		plan, ok := a.resolveCallArguments(n, fnSymbol, receivers, defaults)
 		if !ok {
 			return symbol.AnySymbol()
 		}
@@ -2502,6 +2529,19 @@ func (a *Analyzer) analyzeCallExpression(n *ast.CallExpression) symbol.Symbol {
 		if !ok {
 			return symbol.AnySymbol()
 		}
+		if isUFCS {
+			argsToCheck = append([]ast.Expression{propFn.Object}, argsToCheck...)
+		}
+	case isUFCS:
+		if fnSymbol.Type() != environment.ANY_OBJ && len(n.Arguments)+1 != fnSymbol.Arity() {
+			a.reportError(n.Token, fmt.Sprintf("arity error: expected %s arguments, got %d", argumentCount(fnSymbol.Arity(), 1, defaults), len(n.Arguments)))
+		}
+		argsToCheck = append([]ast.Expression{propFn.Object}, n.Arguments...)
+	default:
+		if fnSymbol.Type() != environment.ANY_OBJ && len(n.Arguments) != fnSymbol.Arity() {
+			a.reportError(n.Token, fmt.Sprintf("arity error: expected %s arguments, got %d", argumentCount(fnSymbol.Arity(), 0, defaults), len(n.Arguments)))
+		}
+		argsToCheck = n.Arguments
 	}
 
 	inferredTypes := make(map[string]symbol.Symbol)
@@ -2512,6 +2552,11 @@ func (a *Analyzer) analyzeCallExpression(n *ast.CallExpression) symbol.Symbol {
 	argSymbols := make([]symbol.Symbol, len(argsToCheck))
 
 	for i, arg := range argsToCheck {
+		if isDefault(arg) {
+			// It was checked where the function is declared.
+			argSymbols[i] = fnSymbol.ParamTypes()[i]
+			continue
+		}
 		var expectedArgType symbol.Symbol
 		if fnSymbol != nil && i < len(fnSymbol.ParamTypes()) {
 			expectedArgType = fnSymbol.ParamTypes()[i]
@@ -2521,7 +2566,7 @@ func (a *Analyzer) analyzeCallExpression(n *ast.CallExpression) symbol.Symbol {
 				known := maps.Clone(inferredTypes)
 				if !hasTypeArguments {
 					for j, before := range argsToCheck[:i] {
-						if !isEmptyLiteral(before) {
+						if !isEmptyLiteral(before) && !isDefault(before) {
 							// A conflict is reported below.
 							_ = inferTypes(fnSymbol.ParamTypes()[j], argSymbols[j], known)
 						}
@@ -2569,7 +2614,7 @@ func (a *Analyzer) analyzeCallExpression(n *ast.CallExpression) symbol.Symbol {
 		} else {
 			for i := range argsToCheck {
 				// An empty literal says nothing about the types.
-				if i < len(fnSymbol.ParamTypes()) && !isEmptyLiteral(argsToCheck[i]) {
+				if i < len(fnSymbol.ParamTypes()) && !isEmptyLiteral(argsToCheck[i]) && !isDefault(argsToCheck[i]) {
 					expectedType := fnSymbol.ParamTypes()[i]
 					err := inferTypes(expectedType, argSymbols[i], inferredTypes)
 					if err != nil {
@@ -2590,7 +2635,7 @@ func (a *Analyzer) analyzeCallExpression(n *ast.CallExpression) symbol.Symbol {
 	for i := range argsToCheck {
 		argSymbol := argSymbols[i]
 
-		if i < len(fnSymbol.ParamTypes()) {
+		if i < len(fnSymbol.ParamTypes()) && !isDefault(argsToCheck[i]) {
 			expectedType := fnSymbol.ParamTypes()[i]
 			if !instantiate(expectedType, fnSymbol, inferredTypes).Equals(argSymbol) {
 				finalExpected := substituteTypes(expectedType, inferredTypes)
@@ -2604,6 +2649,61 @@ func (a *Analyzer) analyzeCallExpression(n *ast.CallExpression) symbol.Symbol {
 	}
 
 	return symbol.AnySymbol()
+}
+
+// analyzeDefaults checks the default values of a function that is about to be
+// declared, and returns what its ScopeEntry has to know about them.
+func (a *Analyzer) analyzeDefaults(value ast.Expression) []symbol.Default {
+	literal, ok := value.(*ast.FunctionLiteral)
+	if !ok || len(ast.Defaults(value)) == 0 {
+		return nil
+	}
+	defaults := make([]symbol.Default, len(literal.Parameters))
+	optional := ""
+	for i, parameter := range literal.Parameters {
+		if parameter.Default == nil {
+			if optional != "" {
+				a.reportError(parameter.Token, fmt.Sprintf("semantic error: parameter '%s' needs a default value too, because '%s' before it has one", parameter.Name, optional))
+			}
+			continue
+		}
+		optional = parameter.Name
+		a.analyze(parameter.DefaultFunction())
+		defaults[i] = symbol.Default{Parameter: parameter.Name, Value: parameter.Default.String()}
+	}
+	return defaults
+}
+
+// DefaultsOf returns the default values of the function that a name stands for,
+// as in its ScopeEntry.
+func (a *Analyzer) DefaultsOf(name ast.Node) []symbol.Default {
+	if property, ok := name.(*ast.PropertyExpression); ok {
+		name = property.Property
+	}
+	return a.nodeDefaults[name]
+}
+
+func (a *Analyzer) noteDefaults(name *ast.Identifier, defaults []symbol.Default) {
+	if defaults != nil {
+		a.nodeDefaults[name] = defaults
+	}
+}
+
+// argumentCount says how many arguments a call takes after the receivers.
+func argumentCount(arity, receivers int, defaults []symbol.Default) string {
+	required := arity
+	for required > receivers && required <= len(defaults) && defaults[required-1].Value != "" {
+		required--
+	}
+	if required < arity {
+		return fmt.Sprintf("%d to %d", required-receivers, arity-receivers)
+	}
+	return strconv.Itoa(arity - receivers)
+}
+
+func isDefault(argument ast.Expression) bool {
+	_, ok := argument.(*ast.DefaultArgument)
+	return ok
 }
 
 // isEmptyLiteral reports whether expr is an array or a map without items, or
@@ -2654,11 +2754,15 @@ func (a *Analyzer) typeEmptyLiteral(expr ast.Expression, wanted symbol.Symbol) s
 type callArgSource struct {
 	positionalIndex int // -1 when this slot came from a named argument
 	namedIndex      int // -1 when this slot came from a positional argument
+	// parameter is set if the call leaves this out, and gets the default.
+	parameter string
 }
 
-// resolveNamedCallArguments maps a call's positional and named arguments onto
+// resolveCallArguments maps a call's positional and named arguments onto
 // fnSymbol's parameter slots, for a call that used at least one named
-// argument. Positional arguments fill parameters left-to-right; named
+// argument, or leaves out some that have a default value. The first parameters
+// are for the receivers of a method call, which the result leaves out.
+// Positional arguments fill parameters left-to-right; named
 // arguments name the remaining ones and must still appear in the function's
 // declared parameter order, so a call always reads in the same order the
 // function was defined. Reports every applicable error (unknown parameter
@@ -2666,8 +2770,10 @@ type callArgSource struct {
 // name, a duplicate, too many positional arguments, or a still-missing
 // parameter) and returns (nil, false) if any occurred -- the caller must not
 // type-check a partially-resolved list.
-func (a *Analyzer) resolveNamedCallArguments(n *ast.CallExpression, fnSymbol *symbol.FunctionSymbol) ([]callArgSource, bool) {
-	arity := fnSymbol.Arity()
+func (a *Analyzer) resolveCallArguments(n *ast.CallExpression, fnSymbol *symbol.FunctionSymbol, receivers int, defaults []symbol.Default) ([]callArgSource, bool) {
+	arity := fnSymbol.Arity() - receivers
+	paramNames := fnSymbol.ParamNames[min(receivers, len(fnSymbol.ParamNames)):]
+	defaults = defaults[min(receivers, len(defaults)):]
 	plan := make([]callArgSource, arity)
 	for i := range plan {
 		plan[i] = callArgSource{positionalIndex: -1, namedIndex: -1}
@@ -2711,7 +2817,7 @@ func (a *Analyzer) resolveNamedCallArguments(n *ast.CallExpression, fnSymbol *sy
 	lastName := ""
 	for idx, na := range n.NamedArguments {
 		pos := -1
-		for i, name := range fnSymbol.ParamNames {
+		for i, name := range paramNames {
 			if name == na.Name.Value {
 				pos = i
 				break
@@ -2754,9 +2860,13 @@ func (a *Analyzer) resolveNamedCallArguments(n *ast.CallExpression, fnSymbol *sy
 
 	for i, f := range filled {
 		if !f {
+			if i < len(defaults) && defaults[i].Value != "" {
+				plan[i].parameter = defaults[i].Parameter
+				continue
+			}
 			name := "?"
-			if i < len(fnSymbol.ParamNames) {
-				name = fnSymbol.ParamNames[i]
+			if i < len(paramNames) {
+				name = paramNames[i]
 			}
 			a.reportError(n.Token, fmt.Sprintf("arity error: missing argument for parameter '%s'", name))
 			ok = false
@@ -2959,6 +3069,7 @@ func (a *Analyzer) analyzePropertyExpression(n *ast.PropertyExpression) symbol.S
 			}
 			propType = propertySymbol
 			a.nodeSymbols[n.Property] = propertySymbol
+			a.noteDefaults(n.Property, modSymbol.Defaults[n.Property.Value])
 			if defToken, ok := modSymbol.Definitions[n.Property.Value]; ok {
 				a.nodeDefinitions[n.Property] = defToken
 				a.nodeDefinitionFiles[n.Property] = modSymbol.FilePath

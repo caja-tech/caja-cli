@@ -1,0 +1,15 @@
+import "log"
+type Pet struct {
+	name String
+	call fn(Number) -> String
+}
+let call = fn(p: Pet, greeting: String = "Hello", times: Number = 1) -> String {
+	return "${greeting} ${p.name} ${times}"
+}
+let pet = Pet { name: "Rex", call: fn(n: Number) -> String { return "field" } }
+log.info("calls", [pet.call(1), pet.call("Hey"), pet.call(), pet.call("Hey", 2)])
+let note = fn(n: Number, text: String? = nil) -> String {
+	if (text == nil) { return "none" }
+	return text
+}
+log.info("nil", [note(1), note(1, "x")])
