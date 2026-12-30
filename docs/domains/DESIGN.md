@@ -2,7 +2,7 @@
 
 A Caja program holds business rules. This design lets people and agents ask a program about them: what is a valid balance sheet, is this one valid, and can you give me an example?
 
-**Status:** a design, nothing here is implemented. It says what we want and why. It isn't an implementation plan.
+**Status:** a design, nothing here is implemented. It says what we want and why. [PLAN.md](PLAN.md) is the implementation plan.
 
 ## The goal
 
@@ -25,7 +25,7 @@ Two limits are part of the design:
 ## An example
 
 ```
-import { description, domain, subdomain, concepts, concept, rules, rule, actions, action, generators, generator } from "domain"
+import { description, domain, subdomain, concepts, concept, rules, rule, actions, action, generators, generator } from "@caja/domain"
 
 @description("What a company owns and owes on one day")
 type BalanceSheet struct {
@@ -92,7 +92,7 @@ A domain only says what belongs together. Its parts stay ordinary types and func
 | `generators` | Functions that make a concept from a seed | Generate |
 
 - **Rules run only when someone verifies.** Invalid data can exist, so it can be explained and generated.
-- **A domain is a library written in Caja.** `domain`, `rules`, `rule` and the others are ordinary functions, and the language knows nothing about domains. So `domain` isn't a keyword.
+- **Domains are a library written in Caja,** the package `@caja/domain`. `domain`, `rules`, `rule` and the others are ordinary functions, and the language knows nothing about domains. So `domain` isn't a keyword.
 - **Domains are exposed automatically.** The program offers every constant that holds a domain, because domains have no other use.
 - **The designer writes the generators.** Caja doesn't invent samples. A concept without a generator gets the answer that there is none.
 - **The rules decide whether a sample is valid,** not its generator. The same seed always gives the same sample.
@@ -271,7 +271,7 @@ A version of the library runs on today's Caja, with names and shapes written by 
 
 ## Still open
 
-These came up while writing this down, or were mentioned but never decided.
+These came up while writing this down, or were mentioned but never decided. [PLAN.md](PLAN.md) proposes an answer to each.
 
 1. **Which domains count.** Only those of the main file, or also those of the modules it imports? `private` could hide one.
 2. **`call` and `read` give `nil`** when the JSON doesn't fit, but a strict message needs the reason. They need a result that carries it.

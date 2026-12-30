@@ -1,0 +1,226 @@
+# Domains: implementation plan
+
+This plan builds what [DESIGN.md](DESIGN.md) describes: Caja programs that answer questions about their own rules, from the command line, over MCP and over HTTP.
+
+**Status:** nothing is implemented yet.
+
+## Rules
+
+The rules of the [runtime's plan](../runtime/PLAN.md) apply here too:
+
+1. One phase at a time on `feature/mcp-server`, each with its own commit.
+2. A phase is done when its "Done when" list passes, with all Go and Rust tests.
+3. Changes to `IL.md`, `builtins.txt` and the package's `CLAUDE.md` go in the same commit.
+4. Expected results are written by hand. Every new built-in is called by a conformance program.
+5. A language feature is only done when the editor knows it too: `internal/lsp` and the VS Code grammar.
+
+## Overview
+
+| Phase | Result | Depends on | Size |
+|---|---|---|---|
+| 1. Blocks and imports | `rules { ... }`, and `import { domain } from "@caja/domain"` | - | Small |
+| 2. Default values | `greeting: String = "Hello"` | - | Medium |
+| 3. Shapes | `::BalanceSheet` and `::balances` | - | Medium |
+| 4. Strict JSON | Shapes read values, or say what is wrong | 3 | Large |
+| 5. Annotations | `@description("...")` | 3 | Medium |
+| 6. Watching | `caja run --watch` | - | Small |
+| 7. Domains | The library, and four commands in every executable | 1 to 6 | Large |
+| 8. MCP | `./accounting mcp` | 7 | Medium |
+| 9. HTTP | `./accounting serve`, also with MCP | 8 | Medium |
+| 10. Real models | Three complete models, and what they show | 7 to 9 | Medium |
+
+Phases 1 to 5 are general language features, useful without domains. Phase 7 is the first one where a program answers a question.
+
+## How the parts fit together
+
+```
+./accounting verify ...  ─┐
+./accounting mcp         ─┼─→  caja-rt  ─→  the oracle function  ─→  the domain library
+./accounting serve       ─┘    (Rust)       (made by the compiler)     (Caja)
+```
+
+- **The library, in Caja, answers.** It gets a question as text and returns the answer as text, both JSON. So all three ways give the same answers.
+- **The compiler connects them.** If a program has constants of the type `Domain` from `@caja/domain`, it adds one function that passes them to the library, and names it in the IL with `.oracle @accounting.oracle`. This is a job of the tools: the parser and the analyzer still know nothing about domains.
+- **The runtime carries questions.** It runs the program's top-level code once, then calls that function for each question. Top-level constants are already globals in IL, so the function can read them.
+
+The runtime hands no arguments to programs today, so the commands can't clash with anything. A program without domains behaves as before.
+
+## Phase 1: Blocks and imports
+
+**Blocks.** A lowercase name before `{` becomes a call: `rules { ... }` and `ui.column { ... }`. A name with a capital stays a struct. The parser decides this in `parseBraceInfixExpression`, which already handles both cases.
+
+**Imports.** `import { domain } from "./domain"` fails today, because the import also declares the module's own name, and the two clash. The example in the design would fail like that. The name in the braces should win. `import { other } from "./domain"` still gives access to `domain.other`, as it does now.
+
+**Done when** nested blocks work with and without parentheses, struct literals are unchanged, and the UI packages give the same pages when written without parentheses.
+
+## Phase 2: Default values
+
+- Parameters with a default come last. Giving one before a required parameter is an error.
+- A default may use constants, functions and the parameters before it. It's checked against the parameter's type, and worked out at each call that needs it.
+- Named arguments may skip parameters with a default.
+- A trailing block always goes to the **last** parameter, and those skipped before it get their defaults.
+- Defaults belong to the declared function. A function passed around as a value needs all its arguments, because its type doesn't mention them.
+- The compiler makes a function for each default and calls it. The IL needs nothing new.
+
+**Done when** there are conformance programs for each rule above, also with generics, UFCS, pipes and `memo`, and the editor shows defaults in signatures.
+
+## Phase 3: Shapes
+
+`::` before a declared name gives its shape. This phase covers everything but reading JSON.
+
+- The built-in module `reflection` has `Shape<T>`, `FunctionShape<R>` and `Field`.
+- `::T`, a function without a name, a parameter and a variable are errors, each with a message that says what to do instead.
+- A line in a block can start with `::name`. `::<` stays the turbofish.
+- **`schema`:** both shapes get a JSON Schema, as text. It describes nested structs, arrays, maps, enums and unions, which a list of fields can't. MCP needs exactly this for a tool's parameters.
+- **`result`:** a function's shape gets the name of its result type, so a generator knows which concept it makes.
+- Go to definition, find references and rename in the editor include `::name`.
+
+**Done when** the shape of every kind of type has a hand-written schema in a conformance program, and each error has a test.
+
+## Phase 4: Strict JSON
+
+`Shape.read` and `FunctionShape.call` take JSON. The design has them return `nil` for data that doesn't fit, but then the reason is lost. They return this instead:
+
+```
+type Reading<T> struct {
+	value T?
+	problem String?     # "netWorth is missing", "lines[2].price: expected a Number, got a String"
+}
+```
+
+- **Refused:** missing, unknown and repeated fields, wrong types, values that an enum doesn't have, and dates that don't exist. A field with a type like `Number?` must be there, and may be `null`.
+- **Numbers stay exact.** `0.1` is read from its digits, and never becomes a binary fraction.
+- **Constrained types** are checked while reading. Data that breaks one can't exist, so it's a problem and not a broken rule.
+- **Unions** need a way to say which type is meant. Proposed: read the one type that fits, and refuse the data if none or several do.
+- A shape that can't be read, such as a struct that holds a function, is a compile error only when something needs to read it.
+
+The IL erases enums and constraints, so a type in the IL isn't enough to read one. A new directive, `.shape`, keeps what is needed: fields, enum values and the function that checks a constraint. A new instruction, `decode`, reads text with it.
+
+**Done when** each reason for refusing has a hand-written message, and random values of every kind come back unchanged after writing and reading them.
+
+Main risk: this is the largest addition to the IL. Nested constraints inside arrays, maps and unions are where mistakes will hide, so the random test has to include them.
+
+## Phase 5: Annotations
+
+- `@name(...)`, also `@module.name(...)`, above types, fields, functions and top-level constants.
+- The arguments are fixed values. The function must be pure, which the compiler checks with the same list of effects as `caja check`.
+- One annotation of each type per item.
+- `reflection.annotation::<Description>(shape)` returns it or `nil`. It accepts both kinds of shape, and a `Field`.
+- An annotation's function runs when a shape is made, so annotations that nobody reads cost nothing.
+- Fields get their descriptions into the JSON Schema in phase 7, because `description` belongs to the domain library, not to the language.
+
+**Done when** a user-made annotation works on every place it's allowed, a wrong one is a compile error, and a program with annotations gives the same result without them.
+
+## Phase 6: Watching
+
+`caja run --watch` and `caja listen --watch` start the program again when a file changes: the main file, or a module that it imports.
+
+- **It starts from the beginning** and keeps no old values. A server loses what it has in memory, such as the counts of its rate limits.
+- **It's an option,** because a program can write files or send requests, and that shouldn't repeat unless somebody asked for it.
+- **Broken code:** the error is shown. `listen` keeps the last working server.
+- A file that is missing for a moment, as when an editor replaces it, isn't an error. Several changes at once cause one new start.
+- `--record` and `--replay` can't be used with it.
+
+**Done when** tests change the main file, change an imported module, add an import, and break and repair the code, and no process is left behind after Ctrl+C.
+
+## Phase 7: Domains
+
+**The library.** `domain`, `subdomain`, the four sections and `description`, written in Caja. It's an ordinary npm package, `@caja/domain`, in its own folder next to `ui`. Nothing in it is built in, which also shows that others could write such a library.
+
+The compiler only relies on two things in it: the type `Domain`, and `answer(domains, question)`, which the oracle function calls. If the installed version doesn't have them in the expected form, that's a compile error that says which version to install.
+
+The compiler checks that a rule returns a `Boolean`. The library checks the rest when the program starts: two parts with the same name, or a generator for a concept that the domain doesn't have.
+
+**The commands.** `describe`, `verify`, `run` and `generate`, as text for people, or with `--json`. Data comes from the argument, from a file with `--file`, or from standard input with `-`.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Answered, and the data is valid |
+| 1 | The program failed |
+| 2 | Wrong usage, unreadable data or an unknown name |
+| 4 | The data breaks a rule |
+
+Code 3 already means that a replay was different.
+
+- **`verify`** lists broken rules, and rules that weren't checked because they need more concepts.
+- **`generate`** takes `--count`, `--seed` and `--invalid`, and `--breaks balances` for a sample that breaks that rule. It tries 1,000 seeds for each sample, then says that it found none.
+- **Names** can be short, `BalanceSheet`, or full, `Finance.Accounting.BalanceSheet`. A short name that two domains have is refused, with both full names.
+
+**Refusing effects.** The compiler already finds each line that can log, write or read files, or use the network. It writes them next to `.oracle`, so the commands can name the line. The runtime also refuses those calls while it answers, in case one was missed.
+
+**Before building:** `caja ask -f accounting.caja verify BalanceSheet '{...}'`. The commands can't be directly in `caja`, because `caja run` and `caja serve` already mean something else. With `--watch`, it asks the same question again after each change.
+
+**Done when** the example in the design gives hand-written answers to all four questions, both with `caja ask` and as an executable, and a program that logs is refused with its line.
+
+## Phase 8: MCP
+
+`./accounting mcp` speaks MCP over standard input and output.
+
+- **Tools:** `describe`, `verify`, `generate`, and one for each action, with its description and JSON Schema. An action's tool is called `run_netWorthOf`, so that it can't clash with the other three.
+- **Versions:** we implement [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/changelog), the current one. It has no opening handshake and no sessions: each request stands alone, which fits an oracle. Many clients will still use older versions, so we also answer `initialize`.
+- **Answers** are structured data, together with the same text that the command line prints.
+- **Broken rules are a normal answer,** not an error. Data that can't be read is a tool error with the reason, so the agent can correct it.
+- **A failure** such as a division by zero ends that question only.
+- **Time limit:** a question may take 10 seconds, `--timeout` changes it. The interpreter can already count jumps and calls, so it can also look at the clock there.
+
+**Done when** a test client goes through every tool in both versions, and Claude Code answers questions about the example without seeing its source.
+
+**`caja ask ... mcp`** loads the model again when a file changes, so an agent stays connected while somebody writes it. That needs no option. While the code is broken, every question gets the compile error as its answer: answering from the old rules would hide that the change isn't in effect. An executable never loads anything again.
+
+## Phase 9: HTTP
+
+`./accounting serve` offers the same over HTTP, for programs in a container.
+
+| Request | Answers |
+|---|---|
+| `GET /describe` | What the program contains |
+| `POST /verify/BalanceSheet` | Valid or not, with the rules |
+| `POST /run/netWorthOf` | The result |
+| `POST /generate/BalanceSheet` | Samples |
+| `POST /mcp` | MCP. An agent outside of the container can't use standard input |
+
+- **Only this machine by default.** The server of the runtime listens on every address today, so this needs an option. `--host 0.0.0.0` opens it.
+- **A token for others:** `CAJA_ORACLE_TOKEN` sets it. Without one, `--host` with an outside address is refused, unless `--no-token` says that this is intended.
+- **Browsers:** requests from other websites are refused, by their `Origin`.
+- It uses the runtime's own server with its threads and limits, plus the time limit of phase 8.
+
+`caja ask ... serve` loads the model again after a change, as with MCP.
+
+**Done when** command line, MCP and HTTP give the same answer to the same 100 random questions, and each protection has a test.
+
+## Phase 10: Real models
+
+Three complete models, and fixes for what they show. Writing real programs found more mistakes in the runtime than any test did.
+
+1. **Trips** for a travel platform: dates, travelers, prices, cancellation.
+2. **Accounting**, with rules across several concepts and domains.
+3. **An order workflow**, with enums and unions for its states.
+
+For each, an agent gets only the MCP server and a list of questions with known answers.
+
+**Done when** the agent answers them correctly, or says that the model doesn't cover the question.
+
+## Proposed answers to the open questions
+
+[DESIGN.md](DESIGN.md) left seven questions open. This plan assumes:
+
+| Question | Proposed |
+|---|---|
+| Which domains count | Those in the main file and in files of the project that it imports. Not those in packages, and not `private` ones |
+| Reasons when JSON doesn't fit | `Reading<T>`, phase 4 |
+| More about shapes | `schema` and `result`, phase 3 |
+| Constrained types | A problem while reading, phase 4 |
+| Protection | Local by default, a token, a time limit, phases 7 and 9 |
+| Commands before building | `caja ask`, phase 7 |
+| Dates and random values | Allowed. `describe` marks an action or rule that uses them, because its answer can change |
+
+## Not in this plan
+
+- Annotations that Caja itself reads, searching for counterexamples, and an MCP server in `caja` for writing programs. See "Later" in the design.
+- **Lines that start with `-` in a block.** They're joined to the line above, so `x` followed by `-x` is one item, `x - x`. That's an existing problem of every block, and deserves its own fix.
+
+## Risks
+
+- **The refactoring branch.** `refactor/project-structure` may move the files that phases 1 to 5 change. Merging it first, or between two phases, is easier than at the end.
+- **Generic code in the library.** Generics are erased in the IL. The prototype shows that lists of different rules work, but not yet with shapes made by the compiler.
+- **A changing protocol.** MCP changed a lot this year. Its code stays in one Rust module, apart from the questions and answers.
