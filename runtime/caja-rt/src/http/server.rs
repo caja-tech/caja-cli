@@ -83,7 +83,12 @@ impl Desk {
     }
 }
 
+/// Decides about a request by its headers, before anything else happens. An
+/// answer refuses it.
+pub type Guard = Box<dyn Fn(&super::Headers) -> Option<Answer> + Send + Sync>;
+
 struct Server {
+    guard: Option<Guard>,
     routes: Routes,
     desk: Desk,
     trusts_proxy: bool,
@@ -142,7 +147,20 @@ pub fn listen(
             _ => TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)),
         })
         .map_err(|error| format!("cannot listen on port {port}: {error}"))?;
+    listen_on(listener, None, routes, desk, index, events)
+}
+
+/// The same for a listener that is there already, maybe with a guard.
+pub fn listen_on(
+    listener: TcpListener,
+    guard: Option<Guard>,
+    routes: Routes,
+    desk: Desk,
+    index: usize,
+    events: Sender<Event>,
+) -> Result<(), String> {
     let server = Arc::new(Server {
+        guard,
         routes,
         desk,
         trusts_proxy: std::env::var_os(TRUST_PROXY_VARIABLE).is_some_and(|v| !v.is_empty()),
@@ -151,10 +169,12 @@ pub fn listen(
     });
     let cannot_start = |error| format!("cannot start the server: {error}");
     let mut address = listener.local_addr().map_err(cannot_start)?;
-    address.set_ip(match address {
-        SocketAddr::V4(_) => Ipv4Addr::LOCALHOST.into(),
-        SocketAddr::V6(_) => Ipv6Addr::LOCALHOST.into(),
-    });
+    if address.ip().is_unspecified() {
+        address.set_ip(match address {
+            SocketAddr::V4(_) => Ipv4Addr::LOCALHOST.into(),
+            SocketAddr::V6(_) => Ipv6Addr::LOCALHOST.into(),
+        });
+    }
     stop::prepare()?;
     let stopping = server.clone();
     std::thread::Builder::new()
@@ -298,6 +318,10 @@ fn read(
     let body_framing = framing(&head.headers)?;
     if version == "HTTP/1.0" && body_framing == Some(Framing::Chunked) {
         return Err(invalid);
+    }
+    if let Some(refused) = server.guard.as_ref().and_then(|guard| guard(&head.headers)) {
+        // Nobody reads the body, so the connection can't go on.
+        return Ok((refused, method == "HEAD", false));
     }
     connection.deadline = Instant::now() + BODY_TIME;
     if version == "HTTP/1.1"

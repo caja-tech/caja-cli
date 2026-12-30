@@ -85,6 +85,8 @@ claude mcp add accounting -- caja ask -f /path/to/accounting.caja mcp
 
 It notices when you change the script. An executable has `./accounting mcp`.
 
+`caja ask -f <file.caja> serve`, or `./accounting serve`, answers over HTTP on port 8080. The [package's README](domain/README.md) has the requests, and how to open it for others.
+
 ### 4. Build a Program
 Compile a script to a single executable. It needs neither Caja nor anything else on the machine it runs on.
 

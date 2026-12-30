@@ -71,6 +71,24 @@ A question must change nothing. `.refuse` has an effect (section 9), a file and 
 
 `mcp` instead of a question makes the runtime a server for agents, on standard input and output. It speaks [MCP](https://modelcontextprotocol.io) in the version 2026-07-28, and in the older ones that start with `initialize`. Each call of a tool is a question, for which the program runs from its beginning, and ends after 10 seconds, or `--timeout`. `caja-rt --reload shop.cajail mcp` reads the file again before a message if it has changed. A file that doesn't start with `.il` says why there is no program, and is the answer to everything.
 
+`serve` answers over HTTP, with the server of section 9 and its limits. It listens on `127.0.0.1:8080`, or on `--host` and `--port`, and writes the address to stderr.
+
+| Request | Question | Body |
+|---|---|---|
+| `GET /describe` | `describe` | |
+| `POST /verify/Order` | `verify` | The data |
+| `POST /run/totalOf` | `run` | An object with the arguments, or nothing |
+| `POST /generate/Order` | `generate` | `count`, `seed`, `invalid` and `breaks` in an object, or nothing |
+| `POST /mcp` | As with `mcp` | A message |
+
+The answer is the field `data`. Its status is 200 for the codes 0 and 4, 400 for 2, and 500 for 1 or a trap. These requests get no answer, but status 401 or 403:
+
+- One without `Authorization: Bearer` and the token in `CAJA_ORACLE_TOKEN`, if that is set. An address that others can reach needs a token of at least 16 characters, or `--no-token`.
+- One with an `Origin` that isn't the server itself.
+- One whose `Host` isn't this machine, if the server is local and has no token.
+
+With `--reload`, the runtime writes the line `check` to stdout before each answer, and reads its file when a line comes back on stdin. It ends when stdin does.
+
 ### Names
 
 Symbols are qualified by module: `@pricing.discount`. The compiler gives each module a unique name, because two files may share a base name. Functions with no name of their own are numbered under their parent: `@pricing.discount.fn1`.

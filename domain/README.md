@@ -51,6 +51,28 @@ The tools are `describe`, `verify`, `generate`, and one for each action, such as
 - **While you write a model,** use `caja ask -f travel.caja mcp` instead. It always answers from the current code. If that has errors, every question gets them as its answer.
 - **A question may take 10 seconds.** `--timeout 60` after `mcp` changes that.
 
+## Over HTTP
+
+`./travel serve` answers on `http://127.0.0.1:8080`, or on another `--port`:
+
+```bash
+curl localhost:8080/describe
+curl localhost:8080/verify/Trip -d '{"days": 0, "price": 10}'
+curl localhost:8080/run/pricePerDay -d '{"trip": {"days": 2, "price": 10}}'
+curl localhost:8080/generate/Trip -d '{"count": 3, "invalid": true}'
+```
+
+The answers are what `--json` gives. The status is 200 also for data that breaks a rule, 400 for a question that can't be answered, and 500 for a failure. Agents use `http://127.0.0.1:8080/mcp`.
+
+**For others,** such as from outside of a container, open it and give them a token:
+
+```bash
+CAJA_ORACLE_TOKEN=<at least 16 characters> ./travel serve --host 0.0.0.0
+curl http://<address>:8080/describe -H 'Authorization: Bearer <token>'
+```
+
+The server has no HTTPS. In a public network, put a proxy with HTTPS in front of it, or somebody could read the token on the way. `--no-token` lets everybody ask. Requests from other websites are always refused.
+
 ## The four sections
 
 | Section | Holds | What for |

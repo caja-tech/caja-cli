@@ -9,6 +9,7 @@ use crate::interpreter::{self, Limits};
 use crate::json;
 use crate::mcp::{self, Source};
 use crate::program::Program;
+use crate::serve::{self, Origin};
 use crate::trap::Trap;
 use crate::value::Value;
 
@@ -27,6 +28,7 @@ Ask this program about its domains:
   run <action> <data>               what an action gives
   generate <concept>                sample data
   mcp                               answers agents over MCP, until its input ends
+  serve                             answers over HTTP, and agents at /mcp
 
 <data> is JSON, or - to read it from standard input.
   --file <path>     read the data from a file instead
@@ -36,8 +38,13 @@ For generate:
   --seed <n>        where to start (1). The same seed gives the same sample
   --invalid         samples that break a rule
   --breaks <rule>   samples that break this rule
-For mcp:
+For mcp and serve:
   --timeout <s>     how many seconds a question may take (10)
+For serve:
+  --port <n>        where to listen (8080)
+  --host <address>  who can reach it (127.0.0.1, only this machine). 0.0.0.0 is
+                    for everybody, who then need the token in CAJA_ORACLE_TOKEN
+  --no-token        let everybody ask without one
 
 The exit code is 0 for an answer, 1 for a failure, 2 for a question that can't
 be answered, and 4 for data that breaks a rule.";
@@ -149,7 +156,7 @@ pub(crate) fn refusal(program: &Program) -> Option<String> {
 pub fn is_question(program: &Program, arguments: &[OsString]) -> bool {
     let is_command = |a: &OsString| {
         a.to_str()
-            .is_some_and(|a| ["describe", "verify", "run", "generate", "mcp"].contains(&a))
+            .is_some_and(|a| ["describe", "verify", "run", "generate", "mcp", "serve"].contains(&a))
     };
     match arguments.first() {
         Some(first) => program.oracle.is_some() || is_command(first),
@@ -157,8 +164,9 @@ pub fn is_question(program: &Program, arguments: &[OsString]) -> bool {
     }
 }
 
-/// Answers a question from the command line, and returns the exit code.
-pub fn answer_command(program: &Program, arguments: Vec<String>) -> u8 {
+/// Answers a question from the command line, and returns the exit code. The text
+/// is that of the program.
+pub fn answer_command(program: &Program, text: &str, arguments: Vec<String>) -> u8 {
     if matches!(arguments[0].as_str(), "help" | "--help" | "-h") {
         let _ = writeln!(io::stdout(), "{USAGE}");
         return 0;
@@ -173,6 +181,9 @@ pub fn answer_command(program: &Program, arguments: Vec<String>) -> u8 {
     }
     if arguments[0] == "mcp" {
         return mcp::serve(Source::Program(program), &arguments[1..]);
+    }
+    if arguments[0] == "serve" {
+        return serve::run(Origin::Text(text.into()), &arguments[1..]);
     }
     let read = read_command(arguments, &mut io::stdin());
     let (question, wants_json) = match read {

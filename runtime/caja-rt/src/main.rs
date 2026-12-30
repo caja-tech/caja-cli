@@ -12,10 +12,11 @@ use caja_rt::interpreter::{self, Limits};
 use caja_rt::mcp::{self, Source};
 use caja_rt::program::Program;
 use caja_rt::recording::{Recorder, Replayer, Tape};
+use caja_rt::serve::{self, Origin};
 use caja_rt::syntax::IL_VERSION;
 use caja_rt::trace::{Format, Tracer};
 use caja_rt::verify;
-use caja_rt::workers::Threads;
+use caja_rt::workers::{self, Threads};
 
 /// Exit code when no program ran: wrong usage, or a file that is missing or
 /// invalid. Code 1 is for programs that trap.
@@ -27,11 +28,6 @@ const EXIT_DIFFERENT: u8 = 3;
 /// Names the CSV file for `log.export`. `caja run --export` sets it.
 const EXPORT_VARIABLE: &str = "CAJA_EXPORT_PATH";
 
-/// How many threads a server may use for its requests. Without it, as many as
-/// the machine can run at the same time.
-const THREADS_VARIABLE: &str = "CAJA_THREADS";
-const MOST_THREADS: usize = 256;
-
 const USAGE: &str = "usage: caja-rt [options] <file.cajail> | --version
 options:
   --trace, --trace=json   write down what the program does
@@ -42,8 +38,8 @@ options:
   --trace-limit=<count>   how many events at most
   --record=<path>         keep what the program learns from outside
   --replay=<path>         run with what was recorded instead
-  --reload                with 'mcp' after the file: read it again when it
-                          changes. If it holds no IL, its text says why";
+  --reload                with 'mcp' or 'serve' after the file: read it again
+                          when it changes. If it holds no IL, its text says why";
 
 /// What the options ask for.
 #[derive(Default)]
@@ -142,17 +138,7 @@ impl Options {
 }
 
 fn threads(text: &str) -> Result<Option<Threads>, String> {
-    let count = match std::env::var(THREADS_VARIABLE) {
-        Ok(chosen) if !chosen.is_empty() => {
-            let count = chosen.parse().ok();
-            count
-                .filter(|count| (1..=MOST_THREADS).contains(count))
-                .ok_or_else(|| {
-                    format!("{THREADS_VARIABLE} has to be from 1 to {MOST_THREADS}: '{chosen}'")
-                })?
-        }
-        _ => std::thread::available_parallelism().map_or(1, |count| count.get().min(MOST_THREADS)),
-    };
+    let count = workers::thread_count()?;
     let text = || Threads {
         count,
         text: text.into(),
@@ -201,12 +187,16 @@ fn main() -> ExitCode {
         let arguments: Vec<_> = arguments
             .map(|a| a.to_string_lossy().into_owned())
             .collect();
-        let Some(("mcp", rest)) = arguments.split_first().map(|(a, rest)| (a.as_str(), rest))
-        else {
-            eprintln!("error: --reload is only for 'mcp'");
-            return ExitCode::from(EXIT_NOT_RUN);
+        let command = arguments.first().map(String::as_str);
+        let code = match command {
+            Some("mcp") => mcp::serve(Source::File(first.into()), &arguments[1..]),
+            Some("serve") => serve::run(Origin::File(first.into()), &arguments[1..]),
+            _ => {
+                eprintln!("error: --reload is only for 'mcp' and 'serve'");
+                EXIT_NOT_RUN
+            }
         };
-        return ExitCode::from(mcp::serve(Source::File(first.into()), rest));
+        return ExitCode::from(code);
     }
     match std::fs::read_to_string(&first) {
         Ok(text) => {
@@ -235,7 +225,7 @@ fn start(name: &str, text: &str, options: &Options, arguments: Vec<OsString>) ->
     };
     if ask::is_question(&program, &arguments) {
         let arguments = arguments.iter().map(|a| a.to_string_lossy().into_owned());
-        return ExitCode::from(ask::answer_command(&program, arguments.collect()));
+        return ExitCode::from(ask::answer_command(&program, text, arguments.collect()));
     }
     let opened = options
         .tracer(&program)

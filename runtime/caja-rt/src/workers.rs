@@ -24,6 +24,29 @@ pub struct Threads {
     pub text: Arc<str>,
 }
 
+/// How many threads a server may use for its requests. Without it, as many as
+/// the machine can run at the same time.
+const THREADS_VARIABLE: &str = "CAJA_THREADS";
+const MOST_THREADS: usize = 256;
+
+/// How many threads a server gets.
+pub fn thread_count() -> Result<usize, String> {
+    match std::env::var(THREADS_VARIABLE) {
+        Ok(chosen) if !chosen.is_empty() => {
+            let count = chosen.parse().ok();
+            count
+                .filter(|count| (1..=MOST_THREADS).contains(count))
+                .ok_or_else(|| {
+                    format!("{THREADS_VARIABLE} has to be from 1 to {MOST_THREADS}: '{chosen}'")
+                })
+        }
+        _ => {
+            let count = std::thread::available_parallelism();
+            Ok(count.map_or(1, |count| count.get().min(MOST_THREADS)))
+        }
+    }
+}
+
 /// What a thread needs to answer requests.
 pub struct Order {
     parcel: Parcel,

@@ -28,6 +28,7 @@ mod parcel;
 pub mod program;
 pub mod recording;
 mod scheduler;
+pub mod serve;
 pub mod syntax;
 pub mod time;
 pub mod trace;

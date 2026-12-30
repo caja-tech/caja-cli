@@ -2,7 +2,7 @@
 
 A Caja program holds business rules. This design lets people and agents ask a program about them: what is a valid balance sheet, is this one valid, and can you give me an example?
 
-**Status:** implemented, except for HTTP. It says what we want and why. [PLAN.md](PLAN.md) has the phases, and what turned out differently.
+**Status:** implemented. It says what we want and why. [PLAN.md](PLAN.md) has the phases, and what turned out differently.
 
 ## The goal
 

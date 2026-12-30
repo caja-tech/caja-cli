@@ -2,7 +2,7 @@
 
 This plan builds what [DESIGN.md](DESIGN.md) describes: Caja programs that answer questions about their own rules, from the command line, over MCP and over HTTP.
 
-**Status:** phases 1 to 8 are implemented.
+**Status:** phases 1 to 9 are implemented.
 
 ## Rules
 
@@ -239,6 +239,17 @@ What came up while building it:
 `caja ask ... serve` loads the model again after a change, as with MCP.
 
 **Done when** command line, MCP and HTTP give the same answer to the same 100 random questions, and each protection has a test.
+
+What came up while building it:
+
+- **A fourth protection:** without a token, only requests for `localhost` or an address such as `127.0.0.1` are answered. A website can give its own name the address of this machine, and then the browser sends no `Origin` that shows it.
+- **`Origin`** has to be the server itself. A page on another port of this machine is another website too.
+- **A token has at least 16 characters,** so that nobody finds it by trying. It's a fixed one, and not the login with OAuth that MCP describes, so a client needs a way to set a header.
+- **No HTTPS.** Outside of a private network, a proxy has to add it, or the token can be read on the way.
+- **Status codes:** 200 also for data that breaks a rule, since that's an answer. 400 is for what the exit code 2 means, and 500 for 1.
+- **MCP over HTTP** needs no session in any version. Headers that say something else than the body are refused, as the current version demands.
+- **`caja ask ... serve`** also compares the files before each answer, not some time later: the runtime asks `caja`, and waits.
+- Each thread has the whole program, so several questions are answered at the same time.
 
 ## Phase 10: Real models
 
