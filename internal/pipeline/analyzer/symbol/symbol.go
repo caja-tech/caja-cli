@@ -164,6 +164,8 @@ func GetStandardModule(moduleName string) (map[string]Symbol, map[string]Symbol,
 		return mcpModule()
 	case OptionsModule:
 		return optionsModule()
+	case RestartModule:
+		return restartModule()
 	case SharedModule:
 		return sharedModule()
 	case ReflectionModule:

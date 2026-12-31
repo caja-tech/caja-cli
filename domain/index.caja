@@ -4,6 +4,7 @@ import "map"
 import "mcp"
 import "options" as startOptions
 import "reflection"
+import "restart"
 import "shared"
 import "string"
 
@@ -1164,6 +1165,13 @@ private type Checked struct {
 }
 private const refused = fn(answer: Answer) -> Checked { return Checked { groups: [], laws: [], unchecked: [], refusal: answer } }
 
+# The laws that only take concepts that are there.
+private const lawsWithin = fn(model: Model) -> [Rule] {
+	return keep(model.allLaws, fn(law: Rule) -> Boolean {
+		return array.len(keep(law.parameters, fn(parameter: reflection.Field) -> Boolean { return !takesAll(parameter, model.concepts) })) == 0
+	})
+}
+
 # Everything that has nothing to do with other instances: first whether each
 # fits, then the rules about it and about what is inside.
 private const checkInstances = fn(model: Model, text: String, first: String) -> Checked {
@@ -1182,9 +1190,7 @@ private const checkInstances = fn(model: Model, text: String, first: String) -> 
 	let problems = joinAll(groups |>> fn(group: Group) -> [String] { return group.problems })
 	if (array.len(problems) > 0) { return refused(failure(2, "this universe has data that doesn't fit:\n${someLines(problems)}")) }
 
-	let laws = keep(model.allLaws, fn(law: Rule) -> Boolean {
-		return array.len(keep(law.parameters, fn(parameter: reflection.Field) -> Boolean { return !takesAll(parameter, model.concepts) })) == 0
-	})
+	let laws = lawsWithin(model)
 	let never = uncheckedRules(model, laws)
 	let findings = checkGroups(groups, Findings { broken: [], skipped: [], problem: nil })
 	if (findings.problem != nil) { return refused(failure(1, "${findings.problem}")) }
@@ -1233,17 +1239,239 @@ private const checkUniverse = fn(model: Model, data: String?, name: String?) -> 
 
 # --- the universe of a program ---
 
+# An instance that isn't valid any more since the code changed.
+type Left struct {
+	concept String
+	json String
+	reason String
+}
+
 type Universes struct {
 	# By the domain that is exposed. Whoever asks about the same one shares it.
 	byDomain map[String]Universe
+	# What the changed code left out, and why the universe is empty, if it is
+	# because of that.
+	left map[String][Left]
+	emptied map[String]String
 	# What came of the last addition. Whoever made that one finds it here.
 	last Outcome
 }
 
-private const universes = shared.new(Universes { byDomain: {}, last: noOutcome })
+private const universes = shared.new(Universes { byDomain: {}, left: {}, emptied: {}, last: noOutcome })
 
 private const universeOf = fn(all: Universes, root: String) -> Universe {
 	return if (map.containsKey(all.byDomain, root)) { all.byDomain[root] } else { emptyUniverse }
+}
+
+# --- after a change of the code ---
+
+# With caja run --watch, each program notes every addition for the next one. A
+# note has instances in the format of the file. There are two kinds: what is in
+# the universe, and what a changed code left out. That may be valid again after
+# the next change.
+private type Note struct {
+	isLeft Boolean
+	lists map[String][reflection.JSON]
+}
+private const knownDomains = "domains"
+private const notesOf = fn(root: String) -> String { return "universe of ${root}" }
+private const noteText = fn(isLeft: Boolean, lists: map[String][String]) -> String {
+	let pairs = map.keys(lists) |>> fn(name: String) -> String { return pair(name, list(lists[name])) }
+	return object([pair("isLeft", http.toJSON(isLeft)), pair("lists", object(pairs))])
+}
+
+private const addedTexts = fn(universe: Universe, added: map[String]Number, names: [String], made: map[String][String] = {}) -> map[String][String] {
+	if (array.len(names) == 0) { return made }
+	let next = made
+	let texts = collectionOf(universe, names[0]).texts
+	next[names[0]] = array.slice(texts, array.len(texts) - added[names[0]], array.len(texts))
+	return addedTexts(universe, added, array.tail(names), next)
+}
+
+private const leftTexts = fn(left: [Left], made: map[String][String] = {}) -> map[String][String] {
+	if (array.len(left) == 0) { return made }
+	let item = left[0]
+	let next = made
+	let texts: [String] = if (map.containsKey(next, item.concept)) { next[item.concept] } else { [] }
+	# Emptied first, since a list that is in two places would be copied.
+	next[item.concept] = []
+	next[item.concept] = array.push(texts, item.json)
+	return leftTexts(array.tail(left), next)
+}
+
+private const addLists = fn(names: [String], lists: map[String][reflection.JSON], made: map[String][String]) -> map[String][String] {
+	if (array.len(names) == 0) { return made }
+	let name = names[0]
+	let next = made
+	let before: [String] = if (map.containsKey(next, name)) { next[name] } else { [] }
+	next[name] = []
+	next[name] = array.join(before, lists[name] |>> fn(item: reflection.JSON) -> String { return item.text })
+	return addLists(array.tail(names), lists, next)
+}
+private const gather = fn(notes: [Note], made: map[String][String] = {}) -> map[String][String] {
+	if (array.len(notes) == 0) { return made }
+	return gather(array.tail(notes), addLists(map.keys(notes[0].lists), notes[0].lists, made))
+}
+
+private const readNotes = fn(texts: [String]) -> [Note] {
+	return texts |>> fn(text: String) -> Note {
+		let note = (::Note).read(text).value
+		return if (note == nil) { Note { isLeft: false, lists: {} } } else { note }
+	}
+}
+
+# The instances of a concept that are still valid on their own, and the others.
+private type Sorted struct {
+	group Group
+	left [Left]
+}
+
+private const reasonText = fn(item: Break) -> String {
+	let what = if (item.where == nil or item.where == "") { "breaks ${item.name}" } else { "${string.substring("${item.where}", 1, string.len("${item.where}"))} breaks ${item.name}" }
+	return withDescription(what, item.description)
+}
+
+private const sortItems = fn(kind: Kind, texts: [String], items: [Placed], left: [Left]) -> Sorted {
+	if (array.len(texts) == 0) { return Sorted { group: Group { kind: kind, items: items, problems: [], repeated: [] }, left: left } }
+	let name = fullName(kind.concept.label)
+	let instance = kind.concept.read(texts[0])
+	let held = instance.held
+	if (held == nil) {
+		return sortItems(kind, array.tail(texts), items, array.push(left, Left { concept: name, json: texts[0], reason: "${instance.problem}" }))
+	}
+	let item = Placed { where: "", json: instance.json, parts: instance.parts, held: held }
+	let findings = checkItems(kind, [item], Findings { broken: [], skipped: [], problem: nil })
+	if (findings.problem != nil or array.len(findings.broken) > 0) {
+		let reason = if (findings.problem != nil) { "${findings.problem}" } else { string.join(findings.broken |>> reasonText, ", ") }
+		return sortItems(kind, array.tail(texts), items, array.push(left, Left { concept: name, json: texts[0], reason: reason }))
+	}
+	return sortItems(kind, array.tail(texts), array.push(items, item), left)
+}
+
+private const sortLists = fn(model: Model, lists: map[String][String]) -> [Sorted] {
+	return model.concepts |>> kindOf(model) |>> fn(kind: Kind) -> Sorted {
+		let name = fullName(kind.concept.label)
+		let texts: [String] = if (map.containsKey(lists, name)) { lists[name] } else { [] }
+		return sortItems(kind, texts, [], [])
+	}
+}
+
+# Instances of concepts that are gone.
+private const homeless = fn(model: Model, lists: map[String][String]) -> [Left] {
+	let names = model.concepts |>> conceptLabel |>> fullName
+	let gone = keep(map.keys(lists), fn(name: String) -> Boolean { return !contains(names, name) })
+	return joinAll(gone |>> fn(name: String) -> [Left] {
+		return lists[name] |>> fn(json: String) -> Left {
+			return Left { concept: name, json: json, reason: "there is no concept with this full name any more" }
+		}
+	})
+}
+
+private const groupOf = fn(sorted: Sorted) -> Group { return sorted.group }
+private const leftOf = fn(sorted: Sorted) -> [Left] { return sorted.left }
+private const leaveOut = fn(groups: [Group], reason: String) -> [Left] {
+	return joinAll(groups |>> fn(group: Group) -> [Left] {
+		return group.items |>> fn(item: Placed) -> Left { return Left { concept: fullName(group.kind.concept.label), json: item.json, reason: reason } }
+	})
+}
+private const lawText = fn(item: Break) -> String { return withDescription("the law ${item.name}", item.description) }
+private const outcomeText = fn(outcome: Outcome) -> String {
+	return if (outcome.problem != nil) { "${outcome.problem}" } else { string.join(outcome.broken |>> lawText, ", ") }
+}
+
+private const leftLine = fn(item: Left) -> String {
+	let json = if (string.len(item.json) > 200) { string.substring(item.json, 0, 200) + "..." } else { item.json }
+	return "${item.concept} ${json}: ${item.reason}"
+}
+
+private type Resumed struct {
+	universe Universe
+	left [Left]
+	emptied String?
+	messages [String]
+	# Whether the notes for the next program are different now.
+	hasChanged Boolean
+}
+
+private const withoutKnown = fn(left: [Left], universe: Universe) -> [Left] {
+	return keep(left, fn(item: Left) -> Boolean { return !map.containsKey(collectionOf(universe, item.concept).known, item.json) })
+}
+
+private const isAccepted = fn(outcome: Outcome) -> Boolean { return outcome.problem == nil and array.len(outcome.broken) == 0 }
+private const itemCount = fn(group: Group) -> Number { return array.len(group.items) }
+
+# Checks everything again with the code as it is now. What was left out before
+# comes back if it's valid again, and breaks no law together with the rest.
+private const resume = fn(model: Model, notes: [Note]) -> Resumed {
+	let current = gather(keep(notes, fn(note: Note) -> Boolean { return !note.isLeft }))
+	let before = gather(keep(notes, fn(note: Note) -> Boolean { return note.isLeft }))
+	let laws = lawsWithin(model)
+	let sorted = sortLists(model, current)
+	let again = sortLists(model, before)
+	let groups = sorted |>> groupOf
+	let returning = again |>> groupOf
+	let newlyLeft = array.join(joinAll(sorted |>> leftOf), homeless(model, current))
+	let stillLeft = array.join(joinAll(again |>> leftOf), homeless(model, before))
+	let leftMessage = if (array.len(newlyLeft) == 0) { [] } else {
+		["The changed code refuses ${counted(array.len(newlyLeft), "instance")} of the universe. Left out:\n${someLines(newlyLeft |>> leftLine)}"]
+	}
+	let all = extend(model, laws, emptyUniverse, array.join(groups, returning))
+	let hadLeft = array.len(map.keys(before)) > 0
+	if (isAccepted(all.outcome)) {
+		let alone = sum(groups |>> itemCount)
+		let returned = all.universe.count - alone
+		return Resumed {
+			universe: all.universe,
+			left: withoutKnown(array.join(newlyLeft, stillLeft), all.universe),
+			emptied: nil,
+			messages: array.join(leftMessage, if (returned > 0) { ["The changed code accepts ${counted(returned, "instance")} again. Back in the universe."] } else { [] }),
+			hasChanged: hadLeft or array.len(newlyLeft) > 0,
+		}
+	}
+	let own = extend(model, laws, emptyUniverse, groups)
+	if (isAccepted(own.outcome)) {
+		let reason = "together with the others, it breaks ${outcomeText(all.outcome)}"
+		return Resumed {
+			universe: own.universe,
+			left: withoutKnown(joinAll([newlyLeft, stillLeft, leaveOut(returning, reason)]), own.universe),
+			emptied: nil,
+			messages: leftMessage,
+			hasChanged: true,
+		}
+	}
+	let reason = "what is still valid breaks ${outcomeText(own.outcome)}"
+	let emptied = "The universe is empty since the code changed, because ${reason}"
+	return Resumed {
+		universe: emptyUniverse,
+		left: joinAll([newlyLeft, stillLeft, leaveOut(array.join(groups, returning), reason)]),
+		emptied: emptied,
+		messages: array.join(leftMessage, [emptied + "\nIt comes back if a change makes it valid again."]),
+		hasChanged: true,
+	}
+}
+
+private const tellAll = fn(messages: [String]) -> Nothing {
+	if (array.len(messages) == 0) { return }
+	restart.tell(messages[0])
+	tellAll(array.tail(messages))
+}
+
+private const countsIn = fn(universe: Universe, names: [String], made: map[String]Number = {}) -> map[String]Number {
+	if (array.len(names) == 0) { return made }
+	let next = made
+	next[names[0]] = array.len(universe.collections[names[0]].texts)
+	return countsIn(universe, array.tail(names), next)
+}
+private const textsIn = fn(universe: Universe) -> map[String][String] {
+	return addedTexts(universe, countsIn(universe, map.keys(universe.collections)), map.keys(universe.collections))
+}
+
+# What a changed code left out, for whoever asks for the universe.
+private const leftText = fn(all: Universes, root: String) -> [String] {
+	let why = if (map.containsKey(all.emptied, root)) { [all.emptied[root]] } else { [] }
+	let left: [Left] = if (map.containsKey(all.left, root)) { all.left[root] } else { [] }
+	if (array.len(left) == 0) { return why }
+	return array.push(why, "Left out since the code changed, and not in the universe any more:\n${someLines(left |>> leftLine)}")
 }
 
 private const addInstances = fn(model: Model, data: String) -> Answer {
@@ -1257,6 +1485,11 @@ private const addInstances = fn(model: Model, data: String) -> Answer {
 		let next = old
 		next.byDomain[model.root] = step.universe
 		next.last = step.outcome
+		let names = map.keys(step.outcome.added)
+		if (array.len(names) > 0) {
+			restart.keep(notesOf(model.root), noteText(false, addedTexts(step.universe, step.outcome.added, names)))
+			if (map.containsKey(old.left, model.root)) { next.left[model.root] = withoutKnown(old.left[model.root], step.universe) }
+		}
 		return next
 	})
 	let outcome = changed.last
@@ -1324,15 +1557,16 @@ private const showPart = fn(model: Model, name: String?, from: Number, count: Nu
 		let some = if (array.len(part.texts) == 0) { "none of them" } else { "${from} to ${end - 1}" }
 		return "${part.name} has ${part.total}, and this shows ${some}.${more}"
 	}
+	let left = leftText(shared.read(universes), model.root)
 	let text = "{${string.join(parts |>> fn(part: Part) -> String { return listText(part.name, part.texts) }, ",")}\n}"
 	return Answer {
 		code: 0,
-		text: string.join(array.join([text], notes), "\n"),
-		data: object([
+		text: string.join(array.join([string.join(array.join([text], notes), "\n")], left), "\n\n"),
+		data: object(array.join([
 			pair("universe", object(parts |>> fn(part: Part) -> String { return pair(part.name, list(part.texts)) })),
 			pair("from", http.toJSON(from)),
 			pair("total", object(parts |>> fn(part: Part) -> String { return pair(part.name, http.toJSON(part.total)) })),
-		]),
+		], if (array.len(left) == 0) { [] } else { [pair("leftOut", http.toJSON(string.join(left, "\n\n")))] })),
 		notes: nil,
 	}
 }
@@ -1521,8 +1755,52 @@ private const domainsWith = fn(domain: Domain) -> [Exposed] {
 	return if (array.len(same) > 0) { all } else { array.join([Exposed { domain: domain, description: nil }], all) }
 }
 
-# Begins with the file in --universe, or ends the program if that is wrong.
+# Tells about the universes of domains that are gone, such as after a new name.
+private const tellGone = fn(model: Model, before: [String]) -> Nothing {
+	let names = reflection.constants::<Domain>() |>> exposedBy |>> fn(other: Exposed) -> String { return other.domain.name }
+	let gone = keep(before, fn(root: String) -> Boolean {
+		return root != model.root and !contains(names, root) and array.len(restart.kept(notesOf(root))) > 0
+	})
+	let messages = gone |>> fn(root: String) -> String {
+		return "The universe of ${root} isn't used, because there is no domain with this name any more. It comes back with the name."
+	}
+	if (array.len(messages) == 0) { return }
+	shared.update(universes, fn(old: Universes) -> Universes {
+		if (map.containsKey(old.emptied, model.root)) { return old }
+		let next = old
+		next.emptied[model.root] = string.join(messages, "\n")
+		tellAll(messages)
+		return next
+	})
+}
+
+# Begins with what the program before this one had, if the code has changed.
+# Otherwise with the file in --universe, or ends the program if that is wrong.
 private const startUniverse = fn(model: Model) -> Nothing {
+	let before = restart.kept(knownDomains)
+	if (!contains(before, model.root)) {
+		restart.keep(knownDomains, model.root)
+		tellGone(model, before)
+	}
+	let notes = readNotes(restart.kept(notesOf(model.root)))
+	if (array.len(notes) > 0) {
+		shared.update(universes, fn(old: Universes) -> Universes {
+			# Somebody else may expose the same domain, and was first.
+			if (map.containsKey(old.byDomain, model.root)) { return old }
+			let resumed = resume(model, notes)
+			let next = old
+			next.byDomain[model.root] = resumed.universe
+			next.left[model.root] = resumed.left
+			let emptied = resumed.emptied
+			if (emptied != nil) { next.emptied[model.root] = emptied }
+			if (resumed.hasChanged) {
+				restart.replace(notesOf(model.root), [noteText(false, textsIn(resumed.universe)), noteText(true, leftTexts(resumed.left))])
+			}
+			tellAll(resumed.messages)
+			return next
+		})
+		return
+	}
 	let file = startOptions.file("universe")
 	if (file == nil) { return }
 	let answer = reply(model, about("add", nil, file))

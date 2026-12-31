@@ -276,6 +276,9 @@ mcp.listen([mcp.tool(::slowly, "Slow"), mcp.tool(::quickly, "Quick")], timeoutSe
 	a.expect(6, "2")
 	// Nobody waits for this one any more.
 	_, _ = io.WriteString(a.input, `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":4}}`+"\n")
+	// An answer to this shows that the program has read that.
+	ask(8, `{"name":"quickly","arguments":{}}`)
+	a.expect(8, "2")
 	a.write("main.caja", source(3))
 	ask(7, `{"name":"quickly","arguments":{}}`)
 	a.expect(5, "the program has changed before this had an answer. Ask again")

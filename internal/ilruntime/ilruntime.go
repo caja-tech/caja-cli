@@ -96,8 +96,11 @@ type Options struct {
 	// IsProblem is set, the file says why there is no program, and agents get
 	// that as the answer to every call.
 	IsWatched, IsProblem bool
-	Stdin                io.Reader
-	Stdout, Stderr       io.Writer
+	// KeepPath is a file with what the program before this one kept, and for
+	// what this one keeps for the next, if any.
+	KeepPath       string
+	Stdin          io.Reader
+	Stdout, Stderr io.Writer
 }
 
 // Trace says what to write down about a run. The runtime checks the values.
@@ -136,6 +139,9 @@ func (o Options) arguments() []string {
 	}
 	if o.Replay != "" {
 		arguments = append(arguments, "--replay="+o.Replay)
+	}
+	if o.KeepPath != "" {
+		arguments = append(arguments, "--keep="+o.KeepPath)
 	}
 	for _, option := range []struct {
 		name  string

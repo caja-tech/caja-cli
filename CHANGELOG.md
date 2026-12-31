@@ -40,6 +40,8 @@ All notable changes to the Caja Language and CLI will be documented in this file
 - **Tools for agents**: the new built-in module `mcp` offers any function to agents over MCP, as in `mcp.listen([mcp.tool(::toCelsius, "Converts a temperature")])`. Arguments are read strictly, calls run at the same time, and each may take 30 seconds, or `timeoutSeconds`.
 - **Laws and universes**: `laws { law(::ordersAreUnique) }` in a domain says what has to be true for all instances of its concepts together. `caja ask -f shop.caja universe data.json` checks a whole file of them: each instance and what is inside with the rules, and then all with the laws.
 - **A living universe**: a program with `exposeMCP` or `exposeHTTP` keeps instances while it runs. `add`, or `POST /add`, adds several at once if they break no rule and no law, and otherwise none. `universe`, or `GET /universe`, shows them, in a format that can start another program: `./shop --universe data.json`.
+- **The universe outlives a change of the code**: with `caja run --watch`, the changed program keeps the instances that are still valid, and says which it leaves out and why. They come back when a later change makes them valid again.
+- **Texts for the next program**: with `caja run --watch`, `restart.keep("name", text)`, in the new built-in module `restart`, leaves a text for the program that takes over after a change, which gets it with `restart.kept("name")`.
 - **Values of any type**: `(::Order).hold(order)` gives a `reflection.Value`, and `(::total).callHeld(arguments)` calls a function with such values, without JSON in between.
 - **`inside` in shapes**: `(::Order).inside(order)` lists the values of declared types in a value, with their type, their JSON and where they are.
 - **`@caja/collections`**, a new package: sets, dictionaries with any key, stacks, queues and priority queues, and functions for lists such as `filter`, `sortedBy`, `distinct` and `groupBy`.
@@ -90,6 +92,7 @@ All notable changes to the Caja Language and CLI will be documented in this file
   - WebAssembly output and the `browser` module are gone. Use `@caja/ui` with `@caja/js` for behavior in the page.
 
 ### Fixed
+- With `--watch`, a server whose standard input was closed ended when its program failed. Now it waits for a change.
 - **Recursion after `and` and `or`** isn't refused any more as recursion that never ends: `return isEmpty(list) or (isSmall(list[0]) and areSmall(array.tail(list)))`.
 - **`lines = []` with structs**: an empty list or map could not be assigned to a variable, a field or an item that holds structs, unions or enums.
 - Importing a module and one of its functions separately made a method call such as `3.add(1)` ambiguous.

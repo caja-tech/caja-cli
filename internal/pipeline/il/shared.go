@@ -11,9 +11,9 @@ import (
 const sharedEffect = "shared"
 
 // fitInUpdate are the system calls that a function for shared.update can use.
-// They neither wait nor change anything. The runtime has the same list, in
-// SystemCall::fits_in_update.
-var fitInUpdate = []string{"time.now", "time.since", "date.today", "math.rand"}
+// They don't wait, and what restart notes only counts at the end of the update.
+// The runtime has the same list, in SystemCall::fits_in_update.
+var fitInUpdate = []string{"time.now", "time.since", "date.today", "math.rand", "restart.keep", "restart.replace", "restart.tell"}
 
 // update is a function that computes a shared value, and where the program
 // gives it to shared.update.

@@ -12,6 +12,7 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::http::Event;
+use crate::restart::Pending;
 use crate::value::Value;
 
 pub struct Memory {
@@ -28,7 +29,11 @@ struct Turns {
 
 /// The right to change the value. Dropping it makes it the turn of the next
 /// one, whatever happened to the task that had it.
-pub struct Update(Arc<Memory>);
+pub struct Update {
+    memory: Arc<Memory>,
+    /// What to note for the next program once the value has changed.
+    pub pending: Pending,
+}
 
 /// Nothing can panic while it has the lock.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -56,7 +61,7 @@ impl Memory {
             return None;
         }
         turns.is_taken = true;
-        Some(Update(self.clone()))
+        Some(Update::new(self.clone()))
     }
 }
 
@@ -67,18 +72,23 @@ impl fmt::Debug for Memory {
 }
 
 impl Update {
+    fn new(memory: Arc<Memory>) -> Update {
+        let pending = Pending::default();
+        Update { memory, pending }
+    }
+
     pub fn is_of(&self, memory: &Arc<Memory>) -> bool {
-        Arc::ptr_eq(&self.0, memory)
+        Arc::ptr_eq(&self.memory, memory)
     }
 
     pub fn value(&self) -> Value {
-        self.0.read()
+        self.memory.read()
     }
 
     /// Puts the new value there, and ends the turn.
     pub fn finish(self, value: Value) {
         // The old one can take a while to drop, so that comes after the lock.
-        let old = std::mem::replace(&mut *lock(&self.0.value), value);
+        let old = std::mem::replace(&mut *lock(&self.memory.value), value);
         drop(self);
         drop(old);
     }
@@ -88,7 +98,7 @@ impl Drop for Update {
     fn drop(&mut self) {
         loop {
             let next = {
-                let mut turns = lock(&self.0.turns);
+                let mut turns = lock(&self.memory.turns);
                 let next = turns.waiting.pop_front();
                 turns.is_taken = next.is_some();
                 next
@@ -96,7 +106,7 @@ impl Drop for Update {
             let Some((events, number)) = next else {
                 return;
             };
-            let update = Update(self.0.clone());
+            let update = Update::new(self.memory.clone());
             let Err(unsent) = events.send(Event::Turn { number, update }) else {
                 return;
             };

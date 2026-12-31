@@ -3,6 +3,7 @@ use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use caja_rt::VERSION;
 use caja_rt::ask;
@@ -12,6 +13,7 @@ use caja_rt::interpreter::{self, Limits};
 use caja_rt::mcp;
 use caja_rt::program::Program;
 use caja_rt::recording::{Recorder, Replayer, Tape};
+use caja_rt::restart::{Notes, SharedNotes};
 use caja_rt::syntax::IL_VERSION;
 use caja_rt::trace::{Format, Tracer};
 use caja_rt::verify;
@@ -38,6 +40,8 @@ options:
   --record=<path>         keep what the program learns from outside
   --replay=<path>         run with what was recorded instead
   --watched               tell agents that the tools of the program can change
+  --keep=<path>           take what the program before this one kept in this file,
+                          and keep more there for the next one
   --problem               the file only has a text, which says why there is no
                           program. Give it to every agent that asks";
 
@@ -53,6 +57,7 @@ struct Options {
     replay: Option<PathBuf>,
     watched: bool,
     problem: bool,
+    keep: Option<PathBuf>,
 }
 
 impl Options {
@@ -80,6 +85,7 @@ impl Options {
             ("--trace-only", name) if !name.is_empty() => self.only = Some(name.into()),
             ("--record", path) if !path.is_empty() => self.record = Some(path.into()),
             ("--replay", path) if !path.is_empty() => self.replay = Some(path.into()),
+            ("--keep", path) if !path.is_empty() => self.keep = Some(path.into()),
             ("--watched", "") => self.watched = true,
             ("--problem", "") => self.problem = true,
             ("--trace-limit", count) => match count.parse() {
@@ -89,6 +95,18 @@ impl Options {
             _ => return Err(format!("unknown option '{option}'\n{USAGE}")),
         }
         Ok(())
+    }
+
+    /// Opens the notes of the program before this one. A recording doesn't have
+    /// them, so there can't be both.
+    fn notes(&self) -> Result<SharedNotes, String> {
+        let Some(path) = &self.keep else {
+            return Ok(None);
+        };
+        if self.record.is_some() || self.replay.is_some() {
+            return Err("--keep doesn't work with --record or --replay".to_string());
+        }
+        Notes::open(path).map(|notes| Some(Arc::new(notes)))
     }
 
     /// Opens the recording, if there is one for this text of a program.
@@ -231,10 +249,15 @@ fn start(name: &str, text: &str, options: &Options, arguments: Vec<OsString>) ->
             return ExitCode::from(EXIT_NOT_RUN);
         }
     };
-    let opened = options
-        .tracer(&program)
-        .and_then(|tracer| Ok((tracer, threads(text)?, options.tape(text)?)));
-    let (tracer, threads, mut tape) = match opened {
+    let opened = options.tracer(&program).and_then(|tracer| {
+        Ok((
+            tracer,
+            threads(text)?,
+            options.notes()?,
+            options.tape(text)?,
+        ))
+    });
+    let (tracer, threads, notes, mut tape) = match opened {
         Ok(opened) => opened,
         Err(error) => {
             eprintln!("error: {error}");
@@ -249,7 +272,8 @@ fn start(name: &str, text: &str, options: &Options, arguments: Vec<OsString>) ->
         .with_tape(tape.as_mut())
         .with_threads(threads)
         .with_watch(options.watched)
-        .with_options(given);
+        .with_options(given)
+        .with_notes(notes);
     let result = interpreter::run_traced(&program, host, Limits::default(), tracer);
     let failure = result.err();
     if let Some(trap) = &failure {

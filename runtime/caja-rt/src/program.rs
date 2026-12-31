@@ -135,6 +135,10 @@ pub enum SystemCall {
     Attempt,
     OptionFile,
     RefuseOption,
+    Kept,
+    Keep,
+    ReplaceKept,
+    Tell,
     NewShared,
     ReadShared,
     StartUpdate,
@@ -147,9 +151,9 @@ impl SystemCall {
     /// prepares a server. The server itself doesn't start then.
     pub fn is_harmless(self) -> bool {
         use SystemCall::{
-            AddMiddleware, AddRoute, EndUpdate, Handlers, LimitConcurrency, LimitRate, Middleware,
-            NewRouter, NewShared, Now, OptionFile, Prepare, Random, ReadShared, Since, Sleep,
-            StartUpdate, Today,
+            AddMiddleware, AddRoute, EndUpdate, Handlers, Keep, Kept, LimitConcurrency, LimitRate,
+            Middleware, NewRouter, NewShared, Now, OptionFile, Prepare, Random, ReadShared,
+            ReplaceKept, Since, Sleep, StartUpdate, Tell, Today,
         };
         matches!(
             self,
@@ -166,6 +170,10 @@ impl SystemCall {
                 | LimitConcurrency
                 | Prepare
                 | OptionFile
+                | Kept
+                | Keep
+                | ReplaceKept
+                | Tell
                 | NewShared
                 | ReadShared
                 | StartUpdate
@@ -173,11 +181,14 @@ impl SystemCall {
         )
     }
 
-    /// Whether a function that computes a shared value can do this. It must
-    /// neither wait nor change anything.
+    /// Whether a function that computes a shared value can do this. It must not
+    /// wait, and what it notes for the next program only counts at its end.
     pub fn fits_in_update(self) -> bool {
-        use SystemCall::{EndUpdate, Now, Random, Since, Today};
-        matches!(self, EndUpdate | Now | Today | Since | Random)
+        use SystemCall::{EndUpdate, Keep, Now, Random, ReplaceKept, Since, Tell, Today};
+        matches!(
+            self,
+            EndUpdate | Now | Today | Since | Random | Keep | ReplaceKept | Tell
+        )
     }
 
     /// Whether the task may have to wait for it.

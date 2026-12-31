@@ -310,6 +310,7 @@ A built-in is `native` or `sys`, and never both. The split is what makes a progr
 | `mcp` | `mcp.listen` |
 | `shared` | `shared.new`, `shared.read`, `shared.startUpdate`, `shared.endUpdate` |
 | `options` | `options.file`, `options.refuse` |
+| `restart` | `restart.kept`, `restart.keep`, `restart.replace`, `restart.tell` |
 
 The verifier rejects a `sys` call whose effect isn't listed in `.needs`. `.needs` can list more than the program uses.
 
@@ -340,7 +341,7 @@ A built-in used as a value, as in `let up = string.toUpper`, becomes a function 
 
 - `shared.update(s, change)` in Caja is a `shared.startUpdate`, a call of `change`, and a `shared.endUpdate`. Its result is the new value.
 - **Turns** go to the tasks in the order in which they asked, whatever their thread. So no change gets lost, and no function has to run again because another was faster.
-- **Between the two, a task can only compute.** It can ask for the time and random numbers, and start tasks to help it, but any other `sys` traps. The tasks are held to the same, and so are those that they start. It can only wait for these tasks, and not for one that began before. So nobody waits for a task that waits itself, and two updates can't wait for each other. The compiler already refuses a `change` that names such a function. Only for one that it can't know, such as a parameter, does the program find out while it runs.
+- **Between the two, a task can only compute.** It can ask for the time and random numbers, note something for the next program, and start tasks to help it, but any other `sys` traps. The tasks are held to the same, and so are those that they start. It can only wait for these tasks, and not for one that began before. So nobody waits for a task that waits itself, and two updates can't wait for each other. The compiler already refuses a `change` that names such a function. Only for one that it can't know, such as a parameter, does the program find out while it runs.
 - **If the task ends before** `shared.endUpdate`, by a trap, a time limit or because it was cancelled, the value stays as it was, and it is the next one's turn.
 - An update makes a new value, and whoever has read the old one keeps that. For a list, only the list itself is copied, and not what is in it: about 1 ms for 100,000 elements.
 - In Caja, only a constant at the top level can have this type, and only `shared.read` and `shared.update` can use it. Its value has to be data of a known type: no functions, tasks, routers or `Any`.
@@ -359,6 +360,22 @@ Whoever starts a program can give it files by name, as in `./shop --universe dat
 - The runtime reads the files before the program runs. An unknown option, a missing file and one that can't be read end it with exit code 2, and the message lists the options that there are.
 - A recording has the text of the files, so a replay needs none.
 - With `caja run` and `caja listen`, options of the program come after `--`. `caja start` takes them right after the file.
+
+### The next program
+
+With `caja run --watch`, another program takes over when the source changes. This one can leave texts for it:
+
+| Call | Effect |
+|---|---|
+| `restart.keep(%name, %text)` | Leave a text, after those with the same name |
+| `restart.replace(%name, %texts)` | Leave these, instead of all with this name |
+| `restart.kept(%name)` | Give the texts that the programs before this one left. What this one leaves isn't among them |
+| `restart.tell(%text)` | Write `[watch] text` to standard error |
+
+- They are in the file of `--keep`, an option of the runtime. Without it, `kept` gives an empty array, and the others do nothing.
+- A text is there as soon as the call is done, so it doesn't matter how the program ends.
+- **Between `shared.startUpdate` and `shared.endUpdate`,** they only count once the shared value changes. If the task ends before that, nothing is left. Only the task with the update can do this, and not those that help it.
+- `--keep` doesn't work with `--record` or `--replay`.
 
 ### HTTP
 

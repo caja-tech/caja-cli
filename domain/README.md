@@ -187,6 +187,8 @@ caja run -f travel.caja -- --universe trips.json
 
 If anything in the file is wrong, the program says what, and doesn't start.
 
+**With `caja run --watch`, the universe stays when you change the code.** Everything in it is checked again. What isn't valid any more is left out, and the terminal and the tool `universe` say what and why. It comes back when a later change makes it valid again. If what is left breaks a law, the universe is empty until that is fixed. This also holds for code with errors, and for a program that fails. Only the end of `caja run` ends it.
+
 ## Questions
 
 - **`verify` with a concept** runs every rule that takes only this concept, in whichever domain the rule is. Rules that need something else are listed as not checked: those that also take other data, and those about a part, such as the lines of an order. Laws are listed too. To check one, use its name and an object with all of its parameters. If no rule could be checked, `valid` is `null` in the JSON.

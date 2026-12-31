@@ -102,13 +102,20 @@ math.rand() -> Number needs rand
 math.round(Number) -> Number
 math.sqrt(Number) -> Number
 
-; startUpdate waits until no other task computes the value. Then nobody else can
-; before endUpdate, so the two always come together.
 ; The text of a file that whoever starts the program names, and the end of the
 ; program because of it.
 options.file(String) -> String? needs options
 options.refuse(String, String) -> Nothing needs options
 
+; Texts for the program that takes over when the source changes. In the function
+; of shared.update, they count once the shared value has changed.
+restart.keep(String, String) -> Nothing needs restart
+restart.kept(String) -> [String] needs restart
+restart.replace(String, [String]) -> Nothing needs restart
+restart.tell(String) -> Nothing needs restart
+
+; startUpdate waits until no other task computes the value. Then nobody else can
+; before endUpdate, so the two always come together.
 shared.new(T) -> Shared<T> needs shared
 shared.read(Shared<T>) -> T needs shared
 shared.startUpdate(Shared<T>) -> T needs shared

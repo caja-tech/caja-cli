@@ -2,7 +2,7 @@
 
 A Caja program holds business rules. This design lets people and agents ask a program about them: what is a valid balance sheet, is this one valid, and can you give me an example?
 
-**Status:** implemented, except for a universe that outlives a change of the code, which phase 19 of the plan builds. It says what we want and why. [PLAN.md](PLAN.md) has the phases, and what turned out differently.
+**Status:** implemented. It says what we want and why. [PLAN.md](PLAN.md) has the phases, and what turned out differently.
 
 ## The goal
 
@@ -392,7 +392,7 @@ The file has a list for each concept, by its full name. It's read strictly, and 
 - **`exposeHTTP`:** all who ask share one universe, on all threads. Additions happen one after the other, so two that contradict each other can't both get in.
 - **`exposeMCP`:** each agent starts its own copy of the program, and so has its own universe. A program that exposes both ways has one.
 - **`caja ask`** runs the program for each question, so nothing stays. It can only ask about a file.
-- **`caja run --watch`** passes the universe on to the changed program, which checks it again. It keeps the instances that are still valid, and lists the others: "this change makes 3 invoices invalid". If the rest then breaks a law, it starts empty and says why.
+- **`caja run --watch`** passes the universe on to the changed program, which checks it again. It keeps the instances that are still valid, and lists the others: "this change makes 3 invoices invalid". If the rest then breaks a law, it starts empty and says why. What was left out comes back when a later change makes it valid again.
 
 **Agents that need the same universe connect to the same server,** at `/mcp`. There is no way to share it between programs that agents start for themselves: each is a process of its own, and a universe that belongs to one of them would be gone with its agent. So the designer decides with the line in the code: `exposeMCP` is for trying things out alone, and `exposeHTTP` for working on the same data.
 

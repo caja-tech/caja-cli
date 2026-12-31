@@ -370,3 +370,37 @@ fn a_program_gets_the_files_of_its_options() {
     let out = run_file("no_name.cajail", ".il 1\n.option data\n.entry @main\n");
     assert!(text(&out.stderr).contains("the name of an option"));
 }
+
+#[test]
+fn a_program_leaves_texts_for_the_next_one() {
+    let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let kept = folder.join("kept");
+    let _ = std::fs::remove_file(&kept);
+    let keep = format!("--keep={}", kept.display());
+    let run = |end: &str| {
+        let program = folder.join("restart.cajail");
+        let source = format!(
+            ".il 1\n.file 0 \"t.caja\"\n.needs log, restart, shared\n.entry @main\n.func @main() -> Nothing\n\
+             .reg %name: String\n.reg %texts: [String]\n.reg %s: Shared<String>\n.reg %old: String\n.loc 0 1\n\
+             const %name, \"n\"\nsys %texts, restart.kept(%name)\nsys _, log.info(%name, %texts)\n\
+             sys _, restart.keep(%name, %name)\nsys %s, shared.new(%name)\nsys %old, shared.startUpdate(%s)\n\
+             sys _, restart.keep(%name, %old)\nsys _, restart.tell(%old)\n{end}\n.end\n"
+        );
+        std::fs::write(&program, source).unwrap();
+        let out = caja_rt(&[&keep, program.to_str().unwrap()]);
+        (text(&out.stdout).to_string(), text(&out.stderr).to_string())
+    };
+    // An update that fails leaves nothing, and says nothing.
+    let (stdout, stderr) = run("trap \"no\"");
+    assert_eq!(stdout, "[INFO] n []\n");
+    assert_eq!(stderr, "error: no\n    at main (t.caja:1)\n");
+    let (stdout, stderr) = run("sys _, shared.endUpdate(%s, %old)\nret");
+    assert_eq!(
+        (stdout.as_str(), stderr.as_str()),
+        ("[INFO] n [n]\n", "[watch] n\n")
+    );
+    let (stdout, _) = run("sys _, shared.endUpdate(%s, %old)\nret");
+    assert_eq!(stdout, "[INFO] n [n, n, n]\n");
+    let out = caja_rt(&[&keep, "--record=x", "restart.cajail"]);
+    assert_eq!(out.status.code(), Some(2));
+}

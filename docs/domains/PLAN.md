@@ -2,7 +2,7 @@
 
 This plan builds what [DESIGN.md](DESIGN.md) describes: Caja programs that answer questions about their own rules, from the command line, over MCP and over HTTP.
 
-**Status:** phases 1 to 18 are implemented. Phases 11 to 14 came later, and replace parts of phases 8 and 9. Phases 15 to 20 are for [the universe](DESIGN.md#the-universe), and begin with a library that its laws need.
+**Status:** phases 1 to 19 are implemented. Phases 11 to 14 came later, and replace parts of phases 8 and 9. Phases 15 to 20 are for [the universe](DESIGN.md#the-universe), and begin with a library that its laws need.
 
 ## Rules
 
@@ -39,6 +39,7 @@ The rules of the [runtime's plan](../runtime/PLAN.md) apply here too:
 | 19. Changing the code | `caja run --watch` keeps the universe | 18 | Medium |
 | 20. Real universes | The three models with one, and what they show | 18, 19 | Medium |
 | 21. Comparing texts | `"Ana" < "Ben"` | - | Small |
+| 22. `and` with `or` | Mixing them needs parentheses | - | Small |
 
 Phases 1 to 5 are general language features, useful without domains. Phase 7 is the first one where a program answers a question.
 
@@ -496,6 +497,18 @@ What came up while building it:
 
 **Done when** a changed rule leaves out exactly the instances that break it, a changed concept those that don't fit any more, and nothing is lost by a typing mistake that is fixed later.
 
+What came up while building it:
+
+- **Every addition is noted at once,** in a file that only this user can read, and that is gone when `caja run` ends. Handing over the universe when the program stops would have been simpler, but then a program that fails or is killed loses it. Now that makes no difference: it starts again after the next change, with all that was confirmed.
+- **A module for every program.** `restart.keep("name", text)` leaves a text for the program that takes over, and `restart.kept("name")` gives it to that one. Without `--watch`, nothing is kept. In `shared.update`, a text is kept exactly if the shared value changes.
+- **What was left out comes back** if a later change makes it valid again. A wrong number in a rule compiles, and is as much a typing mistake as a missing bracket. If what comes back breaks a law together with what was added since, that stays, and the old ones stay out.
+- **Starting empty also loses nothing.** Everything counts as left out, and comes back the same way.
+- **`universe` says what was left out as long as it is,** and not only once. Nobody knows which agent asks next. `GET /universe` doesn't say it, because it is the format of the file. There it is on standard error.
+- **After the first start, `--universe` doesn't count any more.** The file is where the universe began, and not what it is now.
+- **Another name for the domain is another universe.** The program says so, and the old one comes back with the name.
+- **A server without standard input ended when it failed,** instead of waiting for a change.
+- With 100,000 instances, a change takes 2 seconds, also if half of them are left out.
+
 ## Phase 20: Real universes
 
 - The three models get laws, such as unique numbers of invoices and orders, and a file to start with.
@@ -516,6 +529,18 @@ It depends on nothing else, and can come at any time. Today, `<`, `<=`, `>` and 
 - A constrained text, such as `define Code constraints String`, can be compared like a text. A text and a number can't.
 
 **Done when** `sortedBy` of `@caja/collections` sorts names, all four operators have programs with capital letters, accents, emoji and empty texts, and comparing a text with something else is a compile error.
+
+## Phase 22: `and` with `or`
+
+It depends on nothing else, and can come at any time. Today, `and` and `or` have the same strength and are read from left to right. So `true or true and false` is `(true or true) and false`, which is `false`. Most other languages read it as `true or (true and false)`, which is `true`. Whoever writes a rule with that in mind gets wrong answers, and nothing says so.
+
+- **Mixing them without parentheses is a compile error.** The message shows both ways to write it: `a or (b and c)` and `(a or b) and c`.
+- `a and b and c` and `a or b or c` stay as they are, because there is only one way to read them.
+- `xor` counts too: mixed with either of the others, it needs parentheses.
+- Giving `and` more strength, as others do, would change what programs mean without a word. An error doesn't.
+- The language server shows it while typing. All programs, templates and packages in this repository are searched for such lines.
+
+**Done when** each mix of two of the three operators is refused in both orders, also over several lines and inside `if`, the suggestions in the message compile, and all programs here still do the same.
 
 ## Proposed answers to the open questions
 

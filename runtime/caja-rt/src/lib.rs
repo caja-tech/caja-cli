@@ -29,6 +29,7 @@ pub mod number;
 mod parcel;
 pub mod program;
 pub mod recording;
+pub mod restart;
 mod scheduler;
 mod slot;
 pub mod syntax;

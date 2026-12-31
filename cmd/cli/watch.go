@@ -79,6 +79,16 @@ func watchScript(filePath string, options ilruntime.Options, compile func(string
 	ticker := time.NewTicker(watchInterval)
 	defer ticker.Stop()
 
+	// Questions from the command line change nothing that could be kept.
+	if len(options.Args) == 0 {
+		// Only this user can read the folder.
+		folder, err := os.MkdirTemp("", "caja-watch-*")
+		if err != nil {
+			return fmt.Errorf("failed to create temp directory: %w", err)
+		}
+		defer os.RemoveAll(folder)
+		options.KeepPath = filepath.Join(folder, "kept")
+	}
 	w := &watcher{filePath: filePath, options: options, compile: compile, source: watch.New(filePath)}
 	defer func() { w.program.stop() }()
 	// A question from the command line isn't for agents. And reading from a
@@ -97,8 +107,14 @@ func watchScript(filePath string, options ilruntime.Options, compile func(string
 			return &ilruntime.ExitError{Code: 128 + int(s.(syscall.Signal))}
 		case result := <-w.program.finished():
 			if w.isAlone {
+				isProblem := w.program.isProblem
 				w.program = nil
-				return result
+				if result == nil || isProblem || !w.isServingDomains {
+					return result
+				}
+				// Others use it over HTTP, and what it has kept is still here.
+				notify("the program failed: %v. Waiting for a change", result)
+				continue
 			}
 			if err := w.finish(result); err != nil {
 				return err

@@ -132,6 +132,7 @@ var offers = []string{
 	"http.newRouter", "http.route", "http.use", "http.handlers", "http.middleware", "http.serve",
 	"http.limitRate", "http.limitConcurrency", "http.admit", "http.refusal", "http.finish", "http.attempt",
 	"mcp.listen", "mcp.prepare", "mcp.respond", "options.file", "options.refuse",
+	"restart.kept", "restart.keep", "restart.replace", "restart.tell",
 }
 
 // findRefusals finds the lines that do more than answer a question from the

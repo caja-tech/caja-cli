@@ -25,7 +25,7 @@ pub fn signatures() -> HashMap<String, Vec<Signature>> {
     found
 }
 
-const SYSTEM_CALLS: [(&str, SystemCall); 35] = [
+const SYSTEM_CALLS: [(&str, SystemCall); 39] = [
     ("log.info", SystemCall::LogInfo),
     ("log.warn", SystemCall::LogWarn),
     ("log.error", SystemCall::LogError),
@@ -57,6 +57,10 @@ const SYSTEM_CALLS: [(&str, SystemCall); 35] = [
     ("mcp.respond", SystemCall::Respond),
     ("options.file", SystemCall::OptionFile),
     ("options.refuse", SystemCall::RefuseOption),
+    ("restart.kept", SystemCall::Kept),
+    ("restart.keep", SystemCall::Keep),
+    ("restart.replace", SystemCall::ReplaceKept),
+    ("restart.tell", SystemCall::Tell),
     ("shared.new", SystemCall::NewShared),
     ("shared.read", SystemCall::ReadShared),
     ("shared.startUpdate", SystemCall::StartUpdate),

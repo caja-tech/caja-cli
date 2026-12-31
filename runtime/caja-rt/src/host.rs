@@ -13,6 +13,7 @@ use crate::json;
 use crate::number::Number;
 use crate::program::Program;
 use crate::recording::Tape;
+use crate::restart::SharedNotes;
 use crate::time::Instant;
 use crate::value::Value;
 use crate::workers::Threads;
@@ -40,6 +41,7 @@ pub struct Shared {
     export_file: ExportFile,
     started: Option<(Instant, time::Instant)>,
     options: Options,
+    notes: SharedNotes,
 }
 
 pub struct Host<'a> {
@@ -61,6 +63,8 @@ pub struct Host<'a> {
     pub(crate) is_watched: bool,
     /// The files that whoever started the program named, by their option.
     pub(crate) options: Options,
+    /// What it leaves for the program that takes over, if there will be one.
+    pub(crate) notes: SharedNotes,
 }
 
 pub type Options = HashMap<String, OptionFile>;
@@ -83,7 +87,12 @@ impl<'a> Host<'a> {
             threads: None,
             is_watched: false,
             options: Options::new(),
+            notes: None,
         }
+    }
+
+    pub fn with_notes(self, notes: SharedNotes) -> Host<'a> {
+        Host { notes, ..self }
     }
 
     pub fn with_options(self, options: Options) -> Host<'a> {
@@ -107,6 +116,7 @@ impl<'a> Host<'a> {
             export_file: shared.export_file,
             started: shared.started,
             options: shared.options,
+            notes: shared.notes,
             ..Host::new(output)
         }
     }
@@ -119,6 +129,7 @@ impl<'a> Host<'a> {
             export_file: self.export_file.clone(),
             started: self.started,
             options: self.options.clone(),
+            notes: self.notes.clone(),
         })
     }
 

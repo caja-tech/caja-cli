@@ -30,6 +30,7 @@ use crate::program::{
     Arithmetic, Comparison, Function, HttpTypes, Op, Program, Register, Source, Step, SystemCall,
 };
 use crate::recording::{Answer, Call, Tape};
+use crate::restart::Pending;
 use crate::scheduler::{Agent, Asker, Context, Reply, Role, Scheduler, Stage, Stream, TURN};
 use crate::slot::Slot;
 use crate::trace::Tracer;
@@ -1939,6 +1940,34 @@ impl<'a> Machine<'a> {
                 let limiter = Limiter::shared(number(get(0)), number(get(1)))?;
                 return Ok(Value::Limiter(limiter));
             }
+            SystemCall::Kept => {
+                let notes = self.host.notes.as_ref();
+                let kept = notes.map(|notes| notes.kept(&get(0).to_string()));
+                return Ok(Value::array(kept.unwrap_or_default()));
+            }
+            SystemCall::Keep | SystemCall::ReplaceKept | SystemCall::Tell => {
+                let first = get(0).clone();
+                let texts = arguments.get(1).map(|_| get(1).clone());
+                let Some(notes) = self.host.notes.clone() else {
+                    return Ok(Value::Nil);
+                };
+                let mut alone = Pending::default();
+                let pending = match &mut self.now.update {
+                    Some(update) => &mut update.pending,
+                    None if self.now.within != 0 => {
+                        let name = crate::builtins::system_name(call);
+                        return Err(format!("{name} isn't allowed in a task of shared.update"));
+                    }
+                    None => &mut alone,
+                };
+                match texts {
+                    Some(texts) => pending.note(&first, &texts)?,
+                    None => pending.tell(&first),
+                }
+                if !alone.is_empty() {
+                    notes.write(&alone)?;
+                }
+            }
             SystemCall::NewShared => return Ok(Value::Shared(Memory::new(get(0).clone()))),
             SystemCall::ReadShared => return Ok(self.memory(arguments[0]).read()),
             SystemCall::EndUpdate => {
@@ -1951,6 +1980,9 @@ impl<'a> Machine<'a> {
                     return Err(message.to_string());
                 }
                 self.now.within = 0;
+                if let Some(notes) = &self.host.notes {
+                    notes.write(&update.pending)?;
+                }
                 update.finish(value);
             }
             SystemCall::Refusal => {
