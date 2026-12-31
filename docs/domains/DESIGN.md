@@ -2,7 +2,7 @@
 
 A Caja program holds business rules. This design lets people and agents ask a program about them: what is a valid balance sheet, is this one valid, and can you give me an example?
 
-**Status:** implemented, except for [the universe](#the-universe), which is a design without a plan so far. It says what we want and why. [PLAN.md](PLAN.md) has the phases, and what turned out differently.
+**Status:** implemented, except for [the universe](#the-universe), which phases 15 to 19 of the plan build. It says what we want and why. [PLAN.md](PLAN.md) has the phases, and what turned out differently.
 
 ## The goal
 
@@ -378,17 +378,18 @@ The file has a list for each concept, by its full name. It's read strictly, and 
 - **`exposeHTTP`:** all who ask share one universe, on all threads. Additions happen one after the other, so two that contradict each other can't both get in.
 - **`exposeMCP`:** each agent starts its own copy of the program, and so has its own universe. A program that exposes both ways has one.
 - **`caja ask`** runs the program for each question, so nothing stays. It can only ask about a file.
-- **`caja run --watch`** should pass the universe on to the changed program, which checks it again. An instance that breaks a changed rule is worth knowing about: "this change makes 3 invoices invalid".
+- **`caja run --watch`** passes the universe on to the changed program, which checks it again. It keeps the instances that are still valid, and lists the others: "this change makes 3 invoices invalid". If the rest then breaks a rule for the whole universe, it starts empty and says why.
+
+**Agents that need the same universe connect to the same server,** at `/mcp`. There is no way to share it between programs that agents start for themselves: each is a process of its own, and a universe that belongs to one of them would be gone with its agent. So the designer decides with the line in the code: `exposeMCP` is for trying things out alone, and `exposeHTTP` for working on the same data.
 
 **Rules, actions and generators don't see the universe,** except for the rules in its own section, which get it as arguments. So their answers still depend only on what they're given.
 
 ### Still open for the universe
 
-1. **After a change of the code,** what happens to instances that aren't valid any more? They could be left out with a message, or the universe could be refused as a whole.
-2. **Changing and removing.** Both need a way to say which invoice is meant, such as a field that identifies a concept. Not in the first version.
-3. **Rules that use the clock.** What was valid when it was added may not be tomorrow. Checking again when someone asks would be exact, but slow.
-4. **A limit.** Every addition runs the rules for the whole universe, and with HTTP others can fill the memory.
-5. **Generators that build on it,** such as one that makes a payment for an invoice that is there.
+1. **Changing and removing.** Both need a way to say which invoice is meant, such as a field that identifies a concept. Not in the first version.
+2. **Rules that use the clock.** What was valid when it was added may not be tomorrow. Checking again when someone asks would be exact, but slow.
+3. **A limit.** Every addition runs the rules for the whole universe, and with HTTP others can fill the memory.
+4. **Generators that build on it,** such as one that makes a payment for an invoice that is there.
 
 ## Decisions, and what we didn't choose
 
@@ -408,6 +409,7 @@ The file has a list for each concept, by its full name. It's read strictly, and 
 | One MCP tool for each action | A single `run` tool | Agents see its description and parameters |
 | Adding to the universe with `add` or `keep` | Adding whatever was verified or generated | Asking changes nothing |
 | Not starting with a universe that isn't valid | Starting with an empty one | Nobody mistakes "refused" for "nothing there" |
+| Sharing a universe over HTTP only | A command that connects standard input to a server, or a shared file | There is one owner, and MCP over HTTP exists already |
 | A section for rules about the universe | Finding them by their parameters | A rule about one invoice can take a list too |
 | Written generators | Samples made by Caja | The designer knows what is realistic |
 
