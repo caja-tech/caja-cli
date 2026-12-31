@@ -2,7 +2,7 @@
 
 A Caja program holds business rules. This design lets people and agents ask a program about them: what is a valid balance sheet, is this one valid, and can you give me an example?
 
-**Status:** implemented. It says what we want and why. [PLAN.md](PLAN.md) has the phases, and what turned out differently.
+**Status:** implemented, except for [the universe](#the-universe), which is a design without a plan so far. It says what we want and why. [PLAN.md](PLAN.md) has the phases, and what turned out differently.
 
 ## The goal
 
@@ -299,6 +299,97 @@ This checks data, not the program. `caja check` is for the program.
 
 Reading is strict, because an oracle shouldn't guess what someone meant. A missing field, an unknown field or a wrong type is refused, with a message that names the field. Data that can't be read is neither valid nor invalid: it isn't a balance sheet.
 
+## The universe
+
+**Not implemented yet.** Today, every question stands alone: `generate` makes an invoice and forgets it. A universe is the memory of a domain: a set of instances of its concepts that are valid, each alone and all together. Agents can fill it, and get consistent data from it at any time.
+
+It lives in memory while the program runs, and is empty at first, unless the program starts with one.
+
+### Asking and adding
+
+| Question | What it does to the universe |
+|---|---|
+| `verify` | Nothing, as today |
+| `generate` | Nothing, unless it's asked to keep the samples: `keep: true` |
+| `add` (new) | Verifies instances and adds them, or says which rules they break |
+| `universe` (new) | Nothing. It returns all instances, or those of one concept |
+
+**Adding is always explicit.** Agents verify data to try something out. If that alone added it, ten variants of one invoice would all stay, and asking would change the next answer. `add` is the only question that is there to change something, and `keep` the only option.
+
+**`add` takes one instance or several, of any concepts.** It adds all or none. A payment and its invoice may only be valid together, so they have to be able to come together.
+
+**It says what it didn't check,** as `verify` does. A rule that takes several concepts, such as `paymentMatches(payment, invoice)`, can't be checked here, because nobody says which payment belongs to which invoice. That's what the next part is for.
+
+### Rules for the whole universe
+
+Valid instances can still contradict each other. Rules about all of them get a section of their own:
+
+```
+const numbersAreUnique = fn(invoices: [Invoice]) -> Boolean { ... }
+const paymentsHaveInvoices = fn(payments: [Payment], invoices: [Invoice]) -> Boolean { ... }
+
+const accounting = subdomain("Accounting", finance) {
+	concepts {
+		concept(::Invoice)
+		concept(::Payment)
+	}
+	universe {
+		rule(::numbersAreUnique)
+		rule(::paymentsHaveInvoices)
+	}
+}
+```
+
+- Each parameter is a list of a concept, and gets all instances of it, with the new ones.
+- They run before something is added. If one is broken, nothing is added.
+- An empty universe has to satisfy them.
+- They're not in `rules`, because a rule there can take a list too, such as the payments of a single invoice. Only the designer knows which of the two is meant.
+
+### A set, without duplicates
+
+The instances of a concept are a set: the same value is there once. Adding it again is no error, and the answer says that it was there already. `generate` with `keep` goes on to the next seed for a sample that is there or doesn't fit.
+
+- **Same means equal in Caja:** every field is equal. The order of the fields in the JSON doesn't matter, and `1.0` is `1`.
+- **A hash set finds a value quickly,** however many there are. Different values can have the same hash. Then the set compares the values themselves, and keeps both. The hash never leaves the runtime: it isn't in the JSON, and nobody can use it as an id.
+- **It doesn't know which things are the same.** Two invoices with the number 7 and different totals are different values. `numbersAreUnique` is what refuses the second one.
+- The instances keep the order in which they were added, so the same steps give the same JSON.
+
+### Starting with a universe
+
+```
+./accounting --universe data.json
+```
+
+```json
+{
+	"Finance.Accounting.Invoice": [{ "number": "7", "total": 100 }],
+	"Finance.Accounting.Payment": [{ "invoice": "7", "amount": 100 }]
+}
+```
+
+The file has a list for each concept, by its full name. It's read strictly, and checked like one large `add`.
+
+**If anything in it is wrong, the program doesn't start.** It lists each instance with the rule that it breaks. With an empty universe instead, an agent would conclude that there are no invoices.
+
+**The domain writes no file.** `universe` answers in the same format, so whoever asks can save it and start with it again.
+
+### Who shares it
+
+- **`exposeHTTP`:** all who ask share one universe, on all threads. Additions happen one after the other, so two that contradict each other can't both get in.
+- **`exposeMCP`:** each agent starts its own copy of the program, and so has its own universe. A program that exposes both ways has one.
+- **`caja ask`** runs the program for each question, so nothing stays. It can only ask about a file.
+- **`caja run --watch`** should pass the universe on to the changed program, which checks it again. An instance that breaks a changed rule is worth knowing about: "this change makes 3 invoices invalid".
+
+**Rules, actions and generators don't see the universe,** except for the rules in its own section, which get it as arguments. So their answers still depend only on what they're given.
+
+### Still open for the universe
+
+1. **After a change of the code,** what happens to instances that aren't valid any more? They could be left out with a message, or the universe could be refused as a whole.
+2. **Changing and removing.** Both need a way to say which invoice is meant, such as a field that identifies a concept. Not in the first version.
+3. **Rules that use the clock.** What was valid when it was added may not be tomorrow. Checking again when someone asks would be exact, but slow.
+4. **A limit.** Every addition runs the rules for the whole universe, and with HTTP others can fill the memory.
+5. **Generators that build on it,** such as one that makes a payment for an invoice that is there.
+
 ## Decisions, and what we didn't choose
 
 | Decision | Instead of | Why |
@@ -315,6 +406,9 @@ Reading is strict, because an oracle shouldn't guess what someone meant. A missi
 | Annotations are functions | A fixed list of annotations | Users can create their own |
 | Refusing programs with effects | Running them anyway | A question must only answer |
 | One MCP tool for each action | A single `run` tool | Agents see its description and parameters |
+| Adding to the universe with `add` or `keep` | Adding whatever was verified or generated | Asking changes nothing |
+| Not starting with a universe that isn't valid | Starting with an empty one | Nobody mistakes "refused" for "nothing there" |
+| A section for rules about the universe | Finding them by their parameters | A rule about one invoice can take a list too |
 | Written generators | Samples made by Caja | The designer knows what is realistic |
 
 ## What we tried
