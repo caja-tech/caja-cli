@@ -1,0 +1,19 @@
+[INFO] size 2
+[INFO] the last one counts Cleo
+[INFO] get nothing true
+[INFO] hasKey [true, false]
+[INFO] put Dan
+[INFO] the old one is as before [false, true, true]
+[INFO] put again Eva
+[INFO] put again keeps the size 3
+[INFO] removeKey [true, true]
+[INFO] values true
+[INFO] keys and entries [2, 2]
+[INFO] keys true
+[INFO] removed all 0
+[INFO] a value that is nil [true, true, false]
+[INFO] indexBy Ben
+[INFO] indexBy keeps the last 3
+[INFO] groupBy [[1, 2], [3], []]
+[INFO] groupBy keeps the order [1, 3]
+[INFO] groupBy nothing [0, 0]

@@ -1,0 +1,23 @@
+[INFO] all [true, false, true]
+[INFO] any [true, false, false]
+[INFO] any stops true
+[INFO] all stops false
+[INFO] find 4
+[INFO] find nothing true
+[INFO] filter [4, 6]
+[INFO] filter nothing []
+[INFO] filter nil [1, 3]
+[INFO] count [2, 0]
+[INFO] contains [true, false, false]
+[INFO] contains a struct true
+[INFO] reversed [3, 2, 1]
+[INFO] reversed nothing []
+[INFO] sorted [1, 2, 3, 3, 5, 7, 9]
+[INFO] sorted few [[], [1], [1, 2]]
+[INFO] equal ones keep their order [Ben, Dan, Eva, Ana, Cleo]
+[INFO] the list is as before [Ana, Ben, Cleo, Dan, Eva]
+[INFO] dates [2025-12-31, 2026-03-01]
+[INFO] distinct [3, 1, 2]
+[INFO] distinct nothing []
+[INFO] allDifferent [true, false, true]
+[INFO] with a dot [4, 2]

@@ -2,7 +2,7 @@
 
 This plan builds what [DESIGN.md](DESIGN.md) describes: Caja programs that answer questions about their own rules, from the command line, over MCP and over HTTP.
 
-**Status:** phases 1 to 14 are implemented. Phases 11 to 14 came later, and replace parts of phases 8 and 9. Phases 15 to 20 are for [the universe](DESIGN.md#the-universe), and begin with a library that its laws need.
+**Status:** phases 1 to 15 are implemented. Phases 11 to 14 came later, and replace parts of phases 8 and 9. Phases 15 to 20 are for [the universe](DESIGN.md#the-universe), and begin with a library that its laws need.
 
 ## Rules
 
@@ -376,14 +376,14 @@ An ordinary library, `@caja/collections`, in a folder of its own next to `domain
 | Part | What it has |
 |---|---|
 | Lists | `all`, `any`, `find`, `filter`, `contains`, `count`, `reversed`, `sortedBy`, `distinct`, `allDifferent`, `groupBy`, `indexBy` |
-| `Set<T>` | `setOf`, `put`, `remove`, `has`, `size`, `items`, `union`, `intersection`, `difference`, `isSubset` |
+| `Set<T>` | `setOf`, `add`, `remove`, `has`, `size`, `items`, `unionOf`, `intersectionOf`, `differenceOf`, `isSubsetOf` |
 | `Dictionary<K, V>` | A map whose keys can be any value, such as a date or a struct. Maps in Caja only take numbers and texts |
-| `Stack<T>` and `Queue<T>` | `push`, `pop` and `peek` |
+| `Stack<T>` and `Queue<T>` | `push`, `pop` and `top`, and `enqueue`, `dequeue` and `front` |
 | `PriorityQueue<T>` | The smallest first, by a function that the program gives |
 
 - **Values, like all in Caja.** `put` gives a new set, and the old one is the same as before. The runtime changes it in place if nobody else has it, so filling a set with 20,000 structs took 13 ms in a trial.
-- **Equal means equal in Caja.** Sets and dictionaries find a value by its text as JSON, and then compare the values with that text. That's needed: two members of a union with the same fields have the same JSON, but aren't equal.
-- **`peek`, `pop` and `find` give `nil`** if there is nothing, instead of stopping the program.
+- **Equal means equal in Caja.** Sets and dictionaries find a value by a text that is the same for equal values only.
+- **`top`, `front`, `get` and `find` give `nil`** if there is nothing, instead of stopping the program.
 - **Only what is common and useful.** Linked lists aren't, because arrays share their memory already. Trees and graphs come when a program needs them.
 - **Every function has a cost,** and the README says what it is for a large collection.
 - It needs nothing from the compiler. If it does after all, that's a change of the language, with a decision of its own.
@@ -392,6 +392,15 @@ An ordinary library, `@caja/collections`, in a folder of its own next to `domain
 **It will move.** This repository has several libraries now: `ui`, `js`, `siriguela`, `domain` and this one. They get a repository of their own later, and are published on npm from there. So its tests are Caja programs with their expected output, inside of its folder, which don't need the Go tests of this repository to make sense.
 
 **Done when** each function has a program with results written by hand, also for empty collections, structs, dates and unions, random operations on a set and a dictionary give the same as slow versions with lists, and 100,000 values take less than a second.
+
+What came up while building it:
+
+- **One namespace for all.** A package is a single module for those who import it, so there can't be two functions called `push`. Stacks, queues and priority queues have the usual names of their own.
+- **Collisions can't happen.** The text of a value is its JSON and its text form together. The first tells texts apart, the second the types of a union, and Caja refuses a union of two types with the same name. A first version compared the values as well, and no program could be written that needed it.
+- **Changing in place depends on who holds a value.** A function that reads a list out of a struct and adds to it copies the list, unless it empties the field before. The difference was 2.6 seconds or 33 milliseconds for a priority queue with 32,000 numbers. The library does it, so that programs don't have to.
+- **100,000 values** take between 20 and 630 milliseconds, whatever the function.
+- **Texts can't be sorted.** Caja only has `<` for numbers and dates. That's a gap in the language, which isn't part of this plan yet.
+- **The random test was tested too,** by breaking the library in six ways. It found all of them.
 
 ## Phase 16: Checking a universe
 

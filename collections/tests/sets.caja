@@ -1,0 +1,53 @@
+import "log"
+import * from "../index"
+
+type Point struct {
+	x Number
+	y Number
+}
+type Paid struct { on Date }
+type Sent struct { on Date }
+union State = Paid | Sent
+enum Size {
+	Small = "small",
+	Large = "large",
+}
+const smaller = fn(a: Number, b: Number) -> Boolean { return a < b }
+const numbers = fn(set: Set<Number>) -> [Number] { return sortedBy(items(set), smaller) }
+const nothing: [Number] = []
+const maybe: [Number?] = [nil, 1, nil]
+const empty = setOf(nothing)
+const some = setOf([10, 9, 10, 1])
+
+log.info("numbers", numbers(some))
+log.info("size", [some.size, empty.size])
+log.info("has", [has(some, 9), has(some, 2), has(empty, 9)])
+log.info("1.0 is 1", has(some, 1.0))
+const more = add(some, 2)
+log.info("add", numbers(more))
+log.info("the old one is as before", numbers(some))
+log.info("add again", add(some, 9) == some)
+log.info("remove", numbers(remove(more, 10)))
+log.info("remove what isn't there", remove(some, 5) == some)
+log.info("remove all", remove(remove(remove(some, 1), 9), 10) == empty)
+log.info("the order of adding doesn't matter", setOf([1, 2, 3]) == setOf([3, 1, 2]))
+
+const other = setOf([9, 2, 1, 7])
+log.info("union", numbers(unionOf(some, other)))
+log.info("intersection", numbers(intersectionOf(some, other)))
+log.info("difference", numbers(differenceOf(some, other)))
+log.info("with an empty one", [unionOf(some, empty) == some, intersectionOf(some, empty) == empty, differenceOf(some, empty) == some, differenceOf(empty, some) == empty])
+log.info("subset", [isSubsetOf(setOf([9, 1]), some), isSubsetOf(some, some), isSubsetOf(empty, some), isSubsetOf(other, some), isSubsetOf(some, setOf([1]))])
+
+const points = setOf([Point { x: 1, y: 2 }, Point { y: 2, x: 1 }, Point { x: 2, y: 1 }])
+log.info("structs", [points.size == 2, has(points, Point { x: 2, y: 1 }), has(points, Point { x: 2, y: 2 })])
+log.info("dates", has(setOf(['2026-01-31']), '2026-01-31'))
+log.info("enums", setOf([Size.Small, Size.Large, Size.Small]).size)
+log.info("nil", [setOf(maybe).size == 2, has(setOf(maybe), nil), has(setOf(maybe), 2)])
+log.info("lists", setOf([["a", "b"], ["a, b"], ["a", "b"]]).size)
+
+# They have the same JSON, but aren't equal.
+const paid: State = Paid { on: '2026-01-01' }
+const sent: State = Sent { on: '2026-01-01' }
+const states = setOf([paid, sent, paid])
+log.info("unions", [states.size == 2, has(setOf([paid]), sent), remove(states, paid) == setOf([sent]), setOf([sent, paid]) == states])

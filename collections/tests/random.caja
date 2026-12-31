@@ -1,0 +1,95 @@
+import "array"
+import "date"
+import "log"
+import * from "../index"
+
+# Compares a set, a dictionary and the queues with slow versions of them that
+# are only lists, after each of many random steps.
+
+type Paid struct { on Date }
+type Sent struct { on Date }
+# Two of them can have the same JSON without being equal.
+union State = Paid | Sent
+type Pair struct {
+	key State
+	value Number
+}
+type World struct {
+	set Set<State>
+	members [State]
+	numbers Dictionary<State, Number>
+	pairs [Pair]
+	queue PriorityQueue<Number>
+	waiting [Number]
+}
+
+const next = fn(seed: Number) -> Number { return (seed * 1103515245 + 12345) % 2147483648 }
+# The lowest digits of these numbers repeat soon.
+const pick = fn(seed: Number, most: Number) -> Number { return (seed - seed % 65536) / 65536 % most }
+const smaller = fn(a: Number, b: Number) -> Boolean { return a < b }
+const stateOf = fn(seed: Number) -> State {
+	let day = date.addDays('2026-01-01', pick(seed, 6))
+	if (pick(next(seed), 2) == 0) { return Paid { on: day } }
+	return Sent { on: day }
+}
+const allStates = [0, 1, 2, 3, 4, 5] |>> fn(day: Number) -> State { return Paid { on: date.addDays('2026-01-01', day) } }
+
+const isSame = fn(world: World) -> Boolean {
+	let set = world.set
+	let numbers = world.numbers
+	let members = world.members
+	let smallest = sortedBy(world.waiting, smaller)
+	return set.size == array.len(members)
+		and all(members, fn(state: State) -> Boolean { return has(set, state) })
+		and all(items(set), fn(state: State) -> Boolean { return contains(members, state) })
+		and all(allStates, fn(state: State) -> Boolean { return has(set, state) == contains(members, state) })
+		and numbers.size == array.len(world.pairs)
+		and all(world.pairs, fn(pair: Pair) -> Boolean { return get(numbers, pair.key) == pair.value })
+		and first(world.queue) == if (array.len(smallest) == 0) { nil } else { smallest[0] }
+}
+
+const step = fn(world: World, seed: Number) -> World {
+	let state = stateOf(seed)
+	let number = pick(seed, 1000)
+	let choice = pick(next(next(seed)), 6)
+	let after = world
+	let otherMembers = filter(world.members, fn(member: State) -> Boolean { return member != state })
+	let otherPairs = filter(world.pairs, fn(pair: Pair) -> Boolean { return pair.key != state })
+	if (choice < 2) {
+		after.set = add(world.set, state)
+		after.members = array.push(otherMembers, state)
+		after.numbers = put(world.numbers, state, number)
+		after.pairs = array.push(otherPairs, Pair { key: state, value: number })
+	} else if (choice < 4) {
+		after.set = remove(world.set, state)
+		after.members = otherMembers
+		after.numbers = removeKey(world.numbers, state)
+		after.pairs = otherPairs
+	} else if (choice == 4) {
+		after.queue = insert(world.queue, number)
+		after.waiting = array.push(world.waiting, number)
+	} else if (array.len(world.waiting) > 0) {
+		after.queue = removeFirst(world.queue)
+		after.waiting = array.tail(sortedBy(world.waiting, smaller))
+	}
+	return after
+}
+
+const run = fn(world: World, seed: Number, steps: Number) -> Number {
+	if (steps == 0) { return 0 }
+	let after = step(world, seed)
+	if (!isSame(after)) { return steps }
+	return run(after, next(seed), steps - 1)
+}
+
+const noStates: [State] = []
+const noEntries: [Entry<State, Number>] = []
+const start = World {
+	set: setOf(noStates),
+	members: [],
+	numbers: dictionaryOf(noEntries),
+	pairs: [],
+	queue: priorityQueueOf([], smaller),
+	waiting: [],
+}
+log.info("steps left when something differs", [1, 2, 3, 4, 5] |>> fn(seed: Number) -> Number { return run(start, seed, 1000) })

@@ -1,0 +1,417 @@
+import "array"
+import "http"
+import "map"
+import "math"
+
+# @caja/collections — sets, dictionaries, stacks, queues and priority queues,
+# and functions to search, sort and group lists.
+#
+# All of them are values: a function that adds something gives a new one, and the
+# old one is the same as before. The runtime changes a value in place if nothing
+# else holds it. That's why some functions empty a field before they pass on what
+# was in it: without that, each step would copy everything.
+
+# ---------------------------------------------------------------------
+# Lists
+# ---------------------------------------------------------------------
+
+# Whether a test is true for every item. It is for an empty list.
+const all = fn<T>(items: [T], isTrue: fn(T) -> Boolean) -> Boolean {
+	if (array.len(items) == 0) { return true }
+	if (!isTrue(items[0])) { return false }
+	return all(array.tail(items), isTrue)
+}
+
+# Whether a test is true for at least one item.
+const any = fn<T>(items: [T], isTrue: fn(T) -> Boolean) -> Boolean {
+	if (array.len(items) == 0) { return false }
+	if (isTrue(items[0])) { return true }
+	return any(array.tail(items), isTrue)
+}
+
+# The first item that a test is true for, or nil.
+const find = fn<T>(items: [T], isTrue: fn(T) -> Boolean) -> T? {
+	if (array.len(items) == 0) { return nil }
+	if (isTrue(items[0])) { return items[0] }
+	return find(array.tail(items), isTrue)
+}
+
+private const filterInto = fn<T>(items: [T], isTrue: fn(T) -> Boolean, found: [T]) -> [T] {
+	if (array.len(items) == 0) { return found }
+	return filterInto(array.tail(items), isTrue, if (isTrue(items[0])) { array.push(found, items[0]) } else { found })
+}
+
+# All items that a test is true for.
+const filter = fn<T>(items: [T], isTrue: fn(T) -> Boolean) -> [T] { return filterInto(items, isTrue, []) }
+
+# How many items a test is true for.
+const count = fn<T>(items: [T], isTrue: fn(T) -> Boolean) -> Number { return array.len(filter(items, isTrue)) }
+
+# Whether an item is in a list. To ask that often, make a set of the list.
+const contains = fn<T>(items: [T], item: T) -> Boolean {
+	if (array.len(items) == 0) { return false }
+	if (items[0] == item) { return true }
+	return contains(array.tail(items), item)
+}
+
+private const reverseInto = fn<T>(items: [T], place: Number, made: [T]) -> [T] {
+	if (place < 0) { return made }
+	return reverseInto(items, place - 1, array.push(made, items[place]))
+}
+
+# The last item first.
+const reversed = fn<T>(items: [T]) -> [T] { return reverseInto(items, array.len(items) - 1, []) }
+
+private const merge = fn<T>(left: [T], right: [T], comesBefore: fn(T, T) -> Boolean, made: [T]) -> [T] {
+	if (array.len(left) == 0) { return array.join(made, right) }
+	if (array.len(right) == 0) { return array.join(made, left) }
+	# Only if it has to, so that equal items keep their order.
+	if (comesBefore(right[0], left[0])) {
+		return merge(left, array.tail(right), comesBefore, array.push(made, right[0]))
+	}
+	return merge(array.tail(left), right, comesBefore, array.push(made, left[0]))
+}
+
+# Sorts by a function that says whether its first item comes before the second.
+# Items without an order between them stay as they were.
+const sortedBy = fn<T>(items: [T], comesBefore: fn(T, T) -> Boolean) -> [T] {
+	let length = array.len(items)
+	if (length < 2) { return items }
+	let half = math.floor(length / 2)
+	return merge(
+		sortedBy(array.slice(items, 0, half), comesBefore),
+		sortedBy(array.slice(items, half, length), comesBefore),
+		comesBefore,
+		[]
+	)
+}
+
+# ---------------------------------------------------------------------
+# Finding values quickly
+# ---------------------------------------------------------------------
+
+# Two values of one type have the same text if they are equal, and only then. The
+# JSON tells ["a", "b"] from ["a, b"], and the other part a struct from another
+# one with the same fields. Caja allows no union of two with the same name.
+private const textOf = fn<T>(value: T) -> String { return http.toJSON(value) + "${value}" }
+
+# ---------------------------------------------------------------------
+# Sets
+# ---------------------------------------------------------------------
+
+# Values without duplicates. Two sets are equal if they have the same values.
+type Set<T> struct {
+	# By their text.
+	values map[String]T
+	size Number
+}
+
+# Whether a value is in a set.
+const has = fn<T>(set: Set<T>, value: T) -> Boolean { return map.containsKey(set.values, textOf(value)) }
+
+# The set with one more value. If it's there already, nothing changes.
+const add = fn<T>(set: Set<T>, value: T) -> Set<T> {
+	let text = textOf(value)
+	if (map.containsKey(set.values, text)) { return set }
+	let next = set
+	next.values[text] = value
+	next.size = next.size + 1
+	return next
+}
+
+# The set without a value.
+const remove = fn<T>(set: Set<T>, value: T) -> Set<T> {
+	let text = textOf(value)
+	if (!map.containsKey(set.values, text)) { return set }
+	let next = set
+	let values = next.values
+	next.values = {}
+	next.values = map.delete(values, text)
+	next.size = next.size - 1
+	return next
+}
+
+private const addAll = fn<T>(set: Set<T>, items: [T]) -> Set<T> {
+	if (array.len(items) == 0) { return set }
+	return addAll(add(set, items[0]), array.tail(items))
+}
+
+# A set of the values in a list.
+const setOf = fn<T>(items: [T]) -> Set<T> { return addAll(Set::<T> { values: {}, size: 0 }, items) }
+
+# The values of a set. Their order only depends on the values, not on when they
+# were added. sortedBy gives them another one.
+const items = fn<T>(set: Set<T>) -> [T] { return map.values(set.values) }
+
+# The values that are in one of two sets, or in both.
+const unionOf = fn<T>(a: Set<T>, b: Set<T>) -> Set<T> { return addAll(a, items(b)) }
+
+# The values that are in both sets.
+const intersectionOf = fn<T>(a: Set<T>, b: Set<T>) -> Set<T> {
+	return setOf(filter(items(a), fn(value: T) -> Boolean { return has(b, value) }))
+}
+
+# The values of the first set that aren't in the second.
+const differenceOf = fn<T>(a: Set<T>, b: Set<T>) -> Set<T> {
+	return setOf(filter(items(a), fn(value: T) -> Boolean { return !has(b, value) }))
+}
+
+# Whether all values of the first set are in the second.
+const isSubsetOf = fn<T>(a: Set<T>, b: Set<T>) -> Boolean {
+	return a.size <= b.size and all(items(a), fn(value: T) -> Boolean { return has(b, value) })
+}
+
+private const distinctInto = fn<T>(items: [T], seen: Set<T>, made: [T]) -> [T] {
+	if (array.len(items) == 0) { return made }
+	if (has(seen, items[0])) { return distinctInto(array.tail(items), seen, made) }
+	return distinctInto(array.tail(items), add(seen, items[0]), array.push(made, items[0]))
+}
+
+# A list without its duplicates. The first one of each stays, in its place.
+const distinct = fn<T>(items: [T]) -> [T] { return distinctInto(items, Set::<T> { values: {}, size: 0 }, []) }
+
+# Whether no value is in a list twice.
+const allDifferent = fn<T>(items: [T]) -> Boolean { return setOf(items).size == array.len(items) }
+
+# ---------------------------------------------------------------------
+# Dictionaries
+# ---------------------------------------------------------------------
+
+type Entry<K, V> struct {
+	key K
+	value V
+}
+
+# Finds a value by any key, such as a date or a struct. Two are equal if they
+# have the same entries.
+type Dictionary<K, V> struct {
+	# By the texts of their keys.
+	entries map[String]Entry<K, V>
+	size Number
+}
+
+# The value for a key, or nil.
+const get = fn<K, V>(from: Dictionary<K, V>, key: K) -> V? {
+	let text = textOf(key)
+	if (!map.containsKey(from.entries, text)) { return nil }
+	return from.entries[text].value
+}
+
+# Whether there is a key. get can't tell that if a value can be nil.
+const hasKey = fn<K, V>(in: Dictionary<K, V>, key: K) -> Boolean { return map.containsKey(in.entries, textOf(key)) }
+
+# The dictionary with a value for a key, instead of the one that it had.
+const put = fn<K, V>(to: Dictionary<K, V>, key: K, value: V) -> Dictionary<K, V> {
+	let text = textOf(key)
+	let next = to
+	if (!map.containsKey(next.entries, text)) { next.size = next.size + 1 }
+	next.entries[text] = Entry::<K, V> { key: key, value: value }
+	return next
+}
+
+# The dictionary without a key.
+const removeKey = fn<K, V>(from: Dictionary<K, V>, key: K) -> Dictionary<K, V> {
+	let text = textOf(key)
+	if (!map.containsKey(from.entries, text)) { return from }
+	let next = from
+	let entries = next.entries
+	next.entries = {}
+	next.entries = map.delete(entries, text)
+	next.size = next.size - 1
+	return next
+}
+
+private const putAll = fn<K, V>(to: Dictionary<K, V>, entries: [Entry<K, V>]) -> Dictionary<K, V> {
+	if (array.len(entries) == 0) { return to }
+	return putAll(put(to, entries[0].key, entries[0].value), array.tail(entries))
+}
+
+# A dictionary with these entries. The last one counts for a key that is there
+# twice.
+const dictionaryOf = fn<K, V>(entries: [Entry<K, V>]) -> Dictionary<K, V> {
+	return putAll(Dictionary::<K, V> { entries: {}, size: 0 }, entries)
+}
+
+# All keys with their values. As in items of a set, their order only depends on
+# the keys.
+const entriesOf = fn<K, V>(of: Dictionary<K, V>) -> [Entry<K, V>] { return map.values(of.entries) }
+
+# All keys, in the order of entriesOf.
+const keysOf = fn<K, V>(of: Dictionary<K, V>) -> [K] {
+	return entriesOf(of) |>> fn(entry: Entry<K, V>) -> K { return entry.key }
+}
+
+# All values, in the order of entriesOf.
+const valuesOf = fn<K, V>(of: Dictionary<K, V>) -> [V] {
+	return entriesOf(of) |>> fn(entry: Entry<K, V>) -> V { return entry.value }
+}
+
+# Finds each item by a key, such as a customer by an id. If several have the
+# same one, the last counts.
+const indexBy = fn<T, K>(items: [T], keyOf: fn(T) -> K) -> Dictionary<K, T> {
+	return dictionaryOf(items |>> fn(item: T) -> Entry<K, T> { return Entry::<K, T> { key: keyOf(item), value: item } })
+}
+
+private const groupByText = fn<T, K>(items: [T], keyOf: fn(T) -> K, groups: map[String][T]) -> map[String][T] {
+	if (array.len(items) == 0) { return groups }
+	let text = textOf(keyOf(items[0]))
+	let next = groups
+	if (!map.containsKey(groups, text)) { next[text] = [] }
+	# Nothing else may hold the group, or each push would copy it.
+	let group = next[text]
+	next[text] = []
+	next[text] = array.push(group, items[0])
+	return groupByText(array.tail(items), keyOf, next)
+}
+
+# The items for each key, such as the orders of each customer. They keep their
+# order.
+const groupBy = fn<T, K>(items: [T], keyOf: fn(T) -> K) -> Dictionary<K, [T]> {
+	let groups = map.values(groupByText(items, keyOf, {}))
+	return dictionaryOf(groups |>> fn(group: [T]) -> Entry<K, [T]> {
+		return Entry::<K, [T]> { key: keyOf(group[0]), value: group }
+	})
+}
+
+# ---------------------------------------------------------------------
+# Stacks and queues
+# ---------------------------------------------------------------------
+
+# The last item that came in is the first to go.
+type Stack<T> struct { items [T] }
+
+# A stack of these items, with the last one on top.
+const stackOf = fn<T>(items: [T]) -> Stack<T> { return Stack::<T> { items: items } }
+
+# The item on top, or nil.
+const top = fn<T>(stack: Stack<T>) -> T? {
+	let length = array.len(stack.items)
+	if (length == 0) { return nil }
+	return stack.items[length - 1]
+}
+
+const push = fn<T>(stack: Stack<T>, item: T) -> Stack<T> {
+	let next = stack
+	let items = next.items
+	next.items = []
+	next.items = array.push(items, item)
+	return next
+}
+
+# The stack without the item on top. An empty one stays empty.
+const pop = fn<T>(stack: Stack<T>) -> Stack<T> {
+	let length = array.len(stack.items)
+	if (length == 0) { return stack }
+	let next = stack
+	let items = next.items
+	next.items = []
+	next.items = array.pop(items)
+	return next
+}
+
+# The first item that came in is the first to go.
+type Queue<T> struct { items [T] }
+
+# A queue of these items, with the first one in front.
+const queueOf = fn<T>(items: [T]) -> Queue<T> { return Queue::<T> { items: items } }
+
+# The item in front, or nil.
+const front = fn<T>(queue: Queue<T>) -> T? {
+	if (array.len(queue.items) == 0) { return nil }
+	return queue.items[0]
+}
+
+const enqueue = fn<T>(queue: Queue<T>, item: T) -> Queue<T> {
+	let next = queue
+	let items = next.items
+	next.items = []
+	next.items = array.push(items, item)
+	return next
+}
+
+# The queue without the item in front. An empty one stays empty.
+const dequeue = fn<T>(queue: Queue<T>) -> Queue<T> {
+	if (array.len(queue.items) == 0) { return queue }
+	let next = queue
+	let items = next.items
+	next.items = []
+	next.items = array.tail(items)
+	return next
+}
+
+# ---------------------------------------------------------------------
+# Priority queues
+# ---------------------------------------------------------------------
+
+# The item that comes before all others is the first to go. Items without an
+# order between them go in any order.
+type PriorityQueue<T> struct {
+	# No item comes before the one at half of its place.
+	heap [T]
+	comesBefore fn(T, T) -> Boolean
+}
+
+private const rise = fn<T>(heap: [T], place: Number, comesBefore: fn(T, T) -> Boolean) -> [T] {
+	if (place == 0) { return heap }
+	let above = math.floor((place - 1) / 2)
+	if (!comesBefore(heap[place], heap[above])) { return heap }
+	let next = heap
+	let item = next[place]
+	next[place] = next[above]
+	next[above] = item
+	return rise(next, above, comesBefore)
+}
+
+private const sink = fn<T>(heap: [T], place: Number, comesBefore: fn(T, T) -> Boolean) -> [T] {
+	let left = 2 * place + 1
+	let right = left + 1
+	let length = array.len(heap)
+	if (left >= length) { return heap }
+	let below = if (right < length and comesBefore(heap[right], heap[left])) { right } else { left }
+	if (!comesBefore(heap[below], heap[place])) { return heap }
+	let next = heap
+	let item = next[place]
+	next[place] = next[below]
+	next[below] = item
+	return sink(next, below, comesBefore)
+}
+
+# The next item, or nil.
+const first = fn<T>(queue: PriorityQueue<T>) -> T? {
+	if (array.len(queue.heap) == 0) { return nil }
+	return queue.heap[0]
+}
+
+const insert = fn<T>(queue: PriorityQueue<T>, item: T) -> PriorityQueue<T> {
+	let next = queue
+	let heap = next.heap
+	next.heap = []
+	let last = array.len(heap)
+	next.heap = rise(array.push(heap, item), last, next.comesBefore)
+	return next
+}
+
+# The queue without its next item. An empty one stays empty.
+const removeFirst = fn<T>(queue: PriorityQueue<T>) -> PriorityQueue<T> {
+	let length = array.len(queue.heap)
+	if (length == 0) { return queue }
+	let next = queue
+	let heap = next.heap
+	next.heap = []
+	let last = heap[length - 1]
+	let rest = array.pop(heap)
+	if (length > 1) { rest[0] = last }
+	next.heap = sink(rest, 0, next.comesBefore)
+	return next
+}
+
+private const insertAll = fn<T>(queue: PriorityQueue<T>, items: [T]) -> PriorityQueue<T> {
+	if (array.len(items) == 0) { return queue }
+	return insertAll(insert(queue, items[0]), array.tail(items))
+}
+
+# A priority queue of these items, with a function that says whether its first
+# item comes before the second.
+const priorityQueueOf = fn<T>(items: [T], comesBefore: fn(T, T) -> Boolean) -> PriorityQueue<T> {
+	return insertAll(PriorityQueue::<T> { heap: [], comesBefore: comesBefore }, items)
+}

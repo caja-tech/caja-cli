@@ -1,0 +1,50 @@
+import "log"
+import * from "../index"
+
+type Person struct {
+	name String
+	age Number
+}
+const isEven = fn(n: Number) -> Boolean { return n % 2 == 0 }
+const isGiven = fn(n: Number?) -> Boolean { return n != nil }
+const divides = fn(n: Number) -> Boolean { return 10 / n > 0 }
+const nameOf = fn(person: Person) -> String { return person.name }
+const younger = fn(a: Person, b: Person) -> Boolean { return a.age < b.age }
+const smaller = fn(a: Number, b: Number) -> Boolean { return a < b }
+const names = fn(people: [Person]) -> [String] { return people |>> nameOf }
+const none: [Number] = []
+const some: [Number?] = [1, nil, 3]
+
+log.info("all", [all([2, 4], isEven), all([2, 3], isEven), all(none, isEven)])
+log.info("any", [any([1, 4], isEven), any([1, 3], isEven), any(none, isEven)])
+# It stops as soon as it knows the answer, before the division by zero.
+log.info("any stops", any([1, 0], divides))
+log.info("all stops", all([-1, 0], divides))
+log.info("find", find([1, 4, 6], isEven))
+log.info("find nothing", find([1, 3], isEven) == nil and find(none, isEven) == nil)
+log.info("filter", filter([1, 4, 5, 6], isEven))
+log.info("filter nothing", filter(none, isEven))
+log.info("filter nil", filter(some, isGiven))
+log.info("count", [count([1, 4, 5, 6], isEven), count(none, isEven)])
+log.info("contains", [contains([1, 2], 2), contains([1, 2], 3), contains(none, 1)])
+log.info("contains a struct", contains([Person { name: "Ana", age: 35 }], Person { age: 35, name: "Ana" }))
+log.info("reversed", reversed([1, 2, 3]))
+log.info("reversed nothing", reversed(none))
+
+log.info("sorted", sortedBy([5, 3, 9, 1, 3, 7, 2], smaller))
+log.info("sorted few", [sortedBy(none, smaller), sortedBy([1], smaller), sortedBy([2, 1], smaller)])
+const people = [
+	Person { name: "Ana", age: 35 },
+	Person { name: "Ben", age: 11 },
+	Person { name: "Cleo", age: 35 },
+	Person { name: "Dan", age: 11 },
+	Person { name: "Eva", age: 20 },
+]
+log.info("equal ones keep their order", names(sortedBy(people, younger)))
+log.info("the list is as before", names(people))
+log.info("dates", sortedBy(['2026-03-01', '2025-12-31'], fn(a: Date, b: Date) -> Boolean { return a < b }))
+
+log.info("distinct", distinct([3, 1, 3, 2, 1, 1.0]))
+log.info("distinct nothing", distinct(none))
+log.info("allDifferent", [allDifferent([1, 2, 3]), allDifferent([1, 2, 1]), allDifferent(none)])
+log.info("with a dot", [1, 2, 3, 4].filter(isEven).reversed())

@@ -36,6 +36,7 @@ All notable changes to the Caja Language and CLI will be documented in this file
 - **Finding constants**: `reflection.constants::<Route>()` gives all constants of a type in the project, with their names and annotations.
 - **Any JSON in a field**: a field of the type `reflection.JSON` takes whatever is there, and keeps it as text.
 - **Tools for agents**: the new built-in module `mcp` offers any function to agents over MCP, as in `mcp.listen([mcp.tool(::toCelsius, "Converts a temperature")])`. Arguments are read strictly, calls run at the same time, and each may take 30 seconds, or `timeoutSeconds`.
+- **`@caja/collections`**, a new package: sets, dictionaries with any key, stacks, queues and priority queues, and functions for lists such as `filter`, `sortedBy`, `distinct` and `groupBy`.
 - **Domains over HTTP**: with `exposeHTTP(shop)` in the code, the program answers `GET /describe` and `POST /verify/Order`, `/run/totalOf` and `/generate/Order` with JSON, and agents over MCP at `/mcp`. Only this machine can reach it. `host: "0.0.0.0"` opens it for others, who need the token in `CAJA_ORACLE_TOKEN`, unless it has `isPublic: true`. Other websites are always refused.
 - **Who can reach a server**: `http.listen` takes `host`, `tokenVariable`, `isPublic` and `onlyOwnSite`. Without them it's open to everybody, as before.
 - **`http.reportErrors(seconds)`** is middleware that answers a failure, or a request that takes too long, with status 500 and the error as JSON.

@@ -1,0 +1,9 @@
+{
+  "name": "@caja/collections",
+  "version": "0.1.0",
+  "description": "Sets, dictionaries, stacks, queues and priority queues for Caja, and functions to search, sort and group lists.",
+  "main": "index.caja",
+  "files": [
+    "index.caja"
+  ]
+}

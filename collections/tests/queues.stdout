@@ -1,0 +1,17 @@
+[INFO] top 2
+[INFO] push 3
+[INFO] pop 3
+[INFO] the old stack is as before [1, 2]
+[INFO] empty stack [true, true, true]
+[INFO] front 1
+[INFO] enqueue [1, 2, 3]
+[INFO] dequeue 2
+[INFO] the old queue is as before [1, 2]
+[INFO] empty queue [true, true, true]
+[INFO] first 1
+[INFO] in order [1, 2, 3, 3, 5, 7, 9]
+[INFO] insert [0, 1, 2, 3, 3, 4, 5, 7, 9]
+[INFO] the old one is as before 1
+[INFO] empty [true, true, true]
+[INFO] by urgency put out the fire
+[INFO] a more urgent one run

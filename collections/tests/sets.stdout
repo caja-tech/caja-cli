@@ -1,0 +1,22 @@
+[INFO] numbers [1, 9, 10]
+[INFO] size [3, 0]
+[INFO] has [true, false, false]
+[INFO] 1.0 is 1 true
+[INFO] add [1, 2, 9, 10]
+[INFO] the old one is as before [1, 9, 10]
+[INFO] add again true
+[INFO] remove [1, 2, 9]
+[INFO] remove what isn't there true
+[INFO] remove all true
+[INFO] the order of adding doesn't matter true
+[INFO] union [1, 2, 7, 9, 10]
+[INFO] intersection [1, 9]
+[INFO] difference [10]
+[INFO] with an empty one [true, true, true, true]
+[INFO] subset [true, true, true, false, false]
+[INFO] structs [true, true, false]
+[INFO] dates true
+[INFO] enums 2
+[INFO] nil [true, true, false]
+[INFO] lists 2
+[INFO] unions [true, false, true, true]
