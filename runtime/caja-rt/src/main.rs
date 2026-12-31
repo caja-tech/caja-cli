@@ -12,7 +12,6 @@ use caja_rt::interpreter::{self, Limits};
 use caja_rt::mcp;
 use caja_rt::program::Program;
 use caja_rt::recording::{Recorder, Replayer, Tape};
-use caja_rt::serve::{self, Origin};
 use caja_rt::syntax::IL_VERSION;
 use caja_rt::trace::{Format, Tracer};
 use caja_rt::verify;
@@ -38,8 +37,6 @@ options:
   --trace-limit=<count>   how many events at most
   --record=<path>         keep what the program learns from outside
   --replay=<path>         run with what was recorded instead
-  --reload                with 'serve' after the file: read it again when it
-                          changes. If it holds no IL, its text says why
   --watched               tell agents that the tools of the program can change
   --problem               the file only has a text, which says why there is no
                           program. Give it to every agent that asks";
@@ -54,7 +51,6 @@ struct Options {
     limit: Option<u64>,
     record: Option<PathBuf>,
     replay: Option<PathBuf>,
-    reload: bool,
     watched: bool,
     problem: bool,
 }
@@ -84,7 +80,6 @@ impl Options {
             ("--trace-only", name) if !name.is_empty() => self.only = Some(name.into()),
             ("--record", path) if !path.is_empty() => self.record = Some(path.into()),
             ("--replay", path) if !path.is_empty() => self.replay = Some(path.into()),
-            ("--reload", "") => self.reload = true,
             ("--watched", "") => self.watched = true,
             ("--problem", "") => self.problem = true,
             ("--trace-limit", count) => match count.parse() {
@@ -190,20 +185,6 @@ fn main() -> ExitCode {
         println!("caja-rt {VERSION} (IL {IL_VERSION})");
         return ExitCode::SUCCESS;
     }
-    if options.reload {
-        let arguments: Vec<_> = arguments
-            .map(|a| a.to_string_lossy().into_owned())
-            .collect();
-        let command = arguments.first().map(String::as_str);
-        let code = match command {
-            Some("serve") => serve::run(Origin::File(first.into()), &arguments[1..]),
-            _ => {
-                eprintln!("error: --reload is only for 'serve'");
-                EXIT_NOT_RUN
-            }
-        };
-        return ExitCode::from(code);
-    }
     match std::fs::read_to_string(&first) {
         Ok(text) if options.problem => {
             mcp::explain(mcp::name_of(Some(Path::new(&first))), text.trim_end());
@@ -235,7 +216,7 @@ fn start(name: &str, text: &str, options: &Options, arguments: Vec<OsString>) ->
     };
     if ask::is_question(&program, &arguments) {
         let arguments = arguments.iter().map(|a| a.to_string_lossy().into_owned());
-        return ExitCode::from(ask::answer_command(&program, text, arguments.collect()));
+        return ExitCode::from(ask::answer_command(&program, arguments.collect()));
     }
     let opened = options
         .tracer(&program)

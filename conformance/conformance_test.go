@@ -291,8 +291,10 @@ func TestPrograms(t *testing.T) {
 	table, _ := readOptional(t, filepath.Join("..", "internal", "pipeline", "il", "builtins.txt"))
 	for line := range strings.Lines(table) {
 		name, _, ok := strings.Cut(line, "(")
-		if name == "http.serve" || name == "http.send" || name == "mcp.listen" {
-			// They need somebody outside, so http_test.go and tools_test.go cover them.
+		switch name {
+		case "http.serve", "http.send", "mcp.listen", "mcp.prepare", "mcp.respond":
+			// They need somebody outside, or can't be recorded. So http_test.go,
+			// serve_test.go and tools_test.go cover them.
 			continue
 		}
 		if ok && !strings.HasPrefix(line, ";") && !strings.Contains(modules.String(), " "+name+"(") {

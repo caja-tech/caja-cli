@@ -58,6 +58,9 @@ pub struct Reply {
 pub enum Asker {
     Client(Sender<Response>),
     Agent(Rc<Agent>),
+    /// The task with this number, which goes on with the response. There can be
+    /// a limit for that.
+    Handler(u64, Option<End>),
 }
 
 /// An agent that has called a tool.
@@ -65,7 +68,7 @@ pub struct Agent {
     pub reply: mcp::Reply,
     /// When it has waited for long enough.
     pub end: End,
-    pub _pending: Pending,
+    pub _pending: Option<Pending>,
 }
 
 /// What a task's result is for.

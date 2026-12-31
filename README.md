@@ -91,7 +91,7 @@ claude mcp add accounting -- caja run --watch -f /path/to/accounting.caja
 
 With `--watch`, the agent stays connected when you change the script, and always gets answers from the current code. For an executable, the command is only its path.
 
-`caja ask -f <file.caja> serve`, or `./accounting serve`, answers over HTTP on port 8080. The [package's README](domain/README.md) has the requests, and how to open it for others.
+With `exposeHTTP(finance)`, the program answers other programs over HTTP, and agents at `/mcp`. The [package's README](domain/README.md) has the requests, and how to open it for others.
 
 A program without domains can offer its functions too, as tools:
 

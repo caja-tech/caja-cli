@@ -1,9 +1,9 @@
-//! The protocol by which agents use tools, MCP, on standard input and output.
-//! It doesn't know what the tools do.
+//! The protocol by which agents use tools, MCP: on standard input and output,
+//! or as a route of a server. It doesn't know what the tools do.
 //!
 //! The current version has no handshake: each request says which version it
 //! uses. Clients of older versions start with `initialize`, and leave it out
-//! afterwards.
+//! afterwards. Over HTTP, each request stands alone in any version.
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -16,9 +16,11 @@ use std::thread::Builder;
 use std::time::Duration;
 
 use crate::VERSION;
+use crate::http::guard::json_response;
 use crate::http::server::Desk;
-use crate::http::{Event, stop};
+use crate::http::{Event, Headers, Response, header, stop};
 use crate::json;
+use crate::number::Number;
 use crate::value::Value;
 
 const CURRENT: &str = "2026-07-28";
@@ -29,6 +31,7 @@ const PARSE_ERROR: i32 = -32700;
 const INVALID_REQUEST: i32 = -32600;
 const UNKNOWN_METHOD: i32 = -32601;
 const INVALID_PARAMS: i32 = -32602;
+const HEADER_MISMATCH: i32 = -32020;
 const UNSUPPORTED_VERSION: i32 = -32022;
 
 const VERSION_KEY: &str = "io.modelcontextprotocol/protocolVersion";
@@ -36,13 +39,22 @@ const VERSION_KEY: &str = "io.modelcontextprotocol/protocolVersion";
 /// An executable never changes, so its tools can be kept for an hour.
 const FIXED_FOR: u32 = 3_600_000;
 
-pub(crate) const LONGEST_TIMEOUT: f64 = 86_400.0;
+const LONGEST_TIMEOUT: f64 = 86_400.0;
 
 /// Reads a time limit in seconds.
-pub(crate) fn parse_timeout(value: &str) -> Option<Duration> {
-    let seconds = value.parse().ok();
+pub fn read_seconds(value: Number) -> Option<Duration> {
+    let seconds = value.to_string().parse().ok();
     let seconds = seconds.filter(|s| (0.001..=LONGEST_TIMEOUT).contains(s));
     seconds.map(Duration::from_secs_f64)
+}
+
+/// Reads the time limit that a program gives for its tools.
+pub fn read_limit(limit: Number) -> Result<Duration, String> {
+    read_seconds(limit).ok_or_else(|| {
+        format!(
+            "a call of a tool may take from 0.001 to {LONGEST_TIMEOUT} seconds, and not {limit}"
+        )
+    })
 }
 
 /// What a server calls itself: the name of the main file.
@@ -68,7 +80,7 @@ pub fn explain(name: String, problem: &str) {
         is_open: true,
         instructions: "The program behind this server can't run at the moment.".to_string(),
     };
-    let mut conversation = Conversation::new(name, catalog, true);
+    let mut conversation = Conversation::new(name, Arc::new(catalog), true);
     for line in io::stdin().lock().split(b'\n') {
         let Ok(line) = line else { return };
         for call in conversation.receive(&String::from_utf8_lossy(&line)) {
@@ -82,7 +94,7 @@ pub fn explain(name: String, problem: &str) {
 }
 
 /// What the tools offer.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct Catalog {
     /// The list of tools as JSON.
     pub tools: String,
@@ -152,28 +164,84 @@ impl Drop for Reply {
     }
 }
 
+/// Where the answers to a message go.
+#[derive(Clone)]
+pub enum Output {
+    Standard,
+    /// To the task with this number, which answers a request over HTTP.
+    Task(Sender<Event>, u64),
+}
+
+impl Output {
+    fn write(&self, status: u16, text: String) {
+        match self {
+            Output::Standard if text.is_empty() => {}
+            Output::Standard => write(&text),
+            Output::Task(events, number) => {
+                let response = match text.is_empty() {
+                    // There was nothing to answer.
+                    true => Response {
+                        status: 202,
+                        headers: Vec::new(),
+                        body: text,
+                    },
+                    false => json_response(status, text),
+                };
+                // It fails if the program has ended.
+                let _ = events.send(Event::Answer {
+                    number: *number,
+                    response: Some(response),
+                });
+            }
+        }
+    }
+}
+
+/// The answers to a message that are there so far.
+struct Answers {
+    texts: Vec<String>,
+    missing: usize,
+    /// For HTTP.
+    status: u16,
+}
+
 /// A line of the output that waits for the answers in it. Only a batch has
 /// several.
 struct OutputLine {
     is_batch: bool,
-    /// The answers so far, and how many are missing.
-    state: Mutex<(Vec<String>, usize)>,
+    output: Output,
+    state: Mutex<Answers>,
     requests: Arc<Requests>,
 }
 
 impl OutputLine {
     /// The message itself counts as missing too, until it is read.
-    fn new(is_batch: bool, requests: &Arc<Requests>) -> Arc<OutputLine> {
+    fn new(is_batch: bool, output: Output, requests: &Arc<Requests>) -> Arc<OutputLine> {
         requests.state().open += 1;
         Arc::new(OutputLine {
             is_batch,
-            state: Mutex::new((Vec::new(), 1)),
+            output,
+            state: Mutex::new(Answers {
+                texts: Vec::new(),
+                missing: 1,
+                status: 200,
+            }),
             requests: requests.clone(),
         })
     }
 
+    fn answers(&self) -> MutexGuard<'_, Answers> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn expect_one(&self) {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner).1 += 1;
+        self.answers().missing += 1;
+    }
+
+    fn set_status(&self, status: u16) {
+        if !self.is_batch {
+            self.answers().status = status;
+        }
     }
 
     fn forget(&self, is_cancelled: &Arc<AtomicBool>) {
@@ -182,19 +250,17 @@ impl OutputLine {
     }
 
     fn finish_one(&self, answer: Option<String>) {
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        state.0.extend(answer);
-        state.1 -= 1;
-        if state.1 > 0 {
+        let mut state = self.answers();
+        state.texts.extend(answer);
+        state.missing -= 1;
+        if state.missing > 0 {
             return;
         }
-        let text = state.0.join(",");
+        let (text, status) = (state.texts.join(","), state.status);
         drop(state);
-        if self.is_batch && !text.is_empty() {
-            write(&format!("[{text}]"));
-        } else if !text.is_empty() {
-            write(&text);
-        }
+        let is_list = self.is_batch && !text.is_empty();
+        let text = if is_list { format!("[{text}]") } else { text };
+        self.output.write(status, text);
         self.requests.state().open -= 1;
         self.requests.changed.notify_all();
     }
@@ -249,6 +315,14 @@ pub fn read_tools(tools: &[Value], instructions: &str) -> Result<(Catalog, Vec<V
     }
     catalog.tools = format!("[{}]", described.join(","));
     Ok((catalog, calls))
+}
+
+/// The function behind a tool.
+pub fn function_of(tool: &Value) -> &Value {
+    let Value::Struct(tool) = tool else {
+        unreachable!("the verifier checks the type of every operand");
+    };
+    &tool.fields[4]
 }
 
 /// Clients refuse other names, and some refuse longer ones.
@@ -339,6 +413,8 @@ struct Refused {
     code: i32,
     message: String,
     data: Option<String>,
+    /// For HTTP.
+    status: u16,
 }
 
 impl Refused {
@@ -347,7 +423,48 @@ impl Refused {
             code,
             message: message.into(),
             data: None,
+            status: 200,
         }
+    }
+
+    /// With another status for HTTP than that of an answer.
+    fn with_status(self, status: u16) -> Refused {
+        Refused { status, ..self }
+    }
+}
+
+/// The tools for agents that use HTTP.
+#[derive(Debug)]
+pub struct Tools {
+    name: String,
+    /// Whether they can change.
+    can_change: bool,
+    catalog: Arc<Catalog>,
+    pub limit: Duration,
+}
+
+impl Tools {
+    pub fn new(name: String, catalog: Catalog, can_change: bool, limit: Duration) -> Tools {
+        Tools {
+            name,
+            can_change,
+            catalog: Arc::new(catalog),
+            limit,
+        }
+    }
+
+    /// Handles the body of a request, and returns the calls in it, each with
+    /// the position of its tool. The task gets the response once all have their
+    /// answer.
+    pub fn receive(&self, body: &str, headers: &Headers, output: Output) -> Vec<(usize, Call)> {
+        let mut conversation =
+            Conversation::new(self.name.clone(), self.catalog.clone(), self.can_change);
+        conversation.can_tell = false;
+        let calls = conversation.receive_request(body, headers, output);
+        let calls = calls.into_iter();
+        calls
+            .map(|call| (self.catalog.names[&call.tool], call))
+            .collect()
     }
 }
 
@@ -356,7 +473,9 @@ pub struct Conversation {
     name: String,
     /// Whether the tools can change.
     can_change: bool,
-    catalog: Catalog,
+    /// Whether the client can hear about that without asking.
+    can_tell: bool,
+    catalog: Arc<Catalog>,
     /// The version of a client that started with a handshake.
     older: Option<&'static str>,
     requests: Arc<Requests>,
@@ -370,10 +489,11 @@ enum Handled {
 }
 
 impl Conversation {
-    pub fn new(name: String, catalog: Catalog, can_change: bool) -> Conversation {
+    pub fn new(name: String, catalog: Arc<Catalog>, can_change: bool) -> Conversation {
         Conversation {
             name,
             can_change,
+            can_tell: can_change,
             catalog,
             older: None,
             requests: Arc::default(),
@@ -450,20 +570,42 @@ impl Conversation {
         if line.trim().is_empty() {
             return Vec::new();
         }
-        let refuse = |refused: Refused| {
-            write(&error("null", &refused));
+        if let Err(problem) = json::parse_any(line) {
+            write(&error("null", &Refused::new(PARSE_ERROR, problem)));
+            return Vec::new();
+        }
+        self.receive_json(line, Output::Standard)
+    }
+
+    /// Handles the body of a request over HTTP.
+    fn receive_request(&mut self, body: &str, headers: &Headers, output: Output) -> Vec<Call> {
+        let refuse = |id: &str, refused: Refused| {
+            output.write(400, error(id, &refused));
             Vec::new()
         };
-        if let Err(problem) = json::parse_any(line) {
-            return refuse(Refused::new(PARSE_ERROR, problem));
+        if let Err(problem) = json::parse_any(body) {
+            return refuse("null", Refused::new(PARSE_ERROR, problem));
         }
+        match check_headers(body, headers) {
+            Ok(older) => self.older = older,
+            Err(refused) => return refuse(field(body, "id").unwrap_or("null"), refused),
+        }
+        self.receive_json(body, output)
+    }
+
+    /// Handles valid JSON.
+    fn receive_json(&mut self, line: &str, output: Output) -> Vec<Call> {
+        let refuse = |refused: Refused| {
+            output.write(400, error("null", &refused));
+            Vec::new()
+        };
         let items = json::raw_items(line);
         // Only the version 2025-03-26 has several messages in one.
         let is_strange = |items: &Vec<&str>| self.older != Some("2025-03-26") || items.is_empty();
         if items.as_ref().is_some_and(is_strange) {
             return refuse(Refused::new(INVALID_REQUEST, "send one message at a time"));
         }
-        let output = OutputLine::new(items.is_some(), &self.requests);
+        let output = OutputLine::new(items.is_some(), output, &self.requests);
         let messages = items.unwrap_or_else(|| vec![line]);
         let calls = messages
             .into_iter()
@@ -493,6 +635,7 @@ impl Conversation {
             if is_answer {
                 return None;
             }
+            output.set_status(400);
             return answer(error("null", &refused));
         };
         let params = field(message, "params").unwrap_or("{}");
@@ -503,16 +646,23 @@ impl Conversation {
             }
             return None;
         };
+        let is_older = self.older.is_some();
+        let refuse = |refused: Refused| {
+            // Clients of older versions take another status for a problem of
+            // the connection.
+            output.set_status(if is_older { 200 } else { refused.status });
+            answer(error(id, &refused))
+        };
         let is_current = match self.check_version(&method, params) {
             Ok(is_current) => is_current,
-            Err(refused) => return answer(error(id, &refused)),
+            Err(refused) => return refuse(refused),
         };
         let extra = match is_current {
             true => (r#""resultType":"complete","#, self.server_info()),
             false => ("", String::new()),
         };
         match self.handle(&method, params, is_current) {
-            Err(refused) => answer(error(id, &refused)),
+            Err(refused) => refuse(refused),
             Ok(Handled::Result(fields)) => {
                 let (before, after) = extra;
                 answer(result(id, &format!("{before}{fields}{after}")))
@@ -566,7 +716,7 @@ impl Conversation {
             "tools/call" => return self.read_call(params),
             _ => {
                 let message = format!("unknown method '{method}'");
-                return Err(Refused::new(UNKNOWN_METHOD, message));
+                return Err(Refused::new(UNKNOWN_METHOD, message).with_status(404));
             }
         };
         Ok(Handled::Result(fields))
@@ -603,7 +753,7 @@ impl Conversation {
                 return Ok(false);
             }
             let message = "_meta needs io.modelcontextprotocol/protocolVersion, or start with initialize for an older version";
-            return Err(Refused::new(INVALID_PARAMS, message));
+            return Err(Refused::new(INVALID_PARAMS, message).with_status(400));
         };
         if text(version).as_deref() != Some(CURRENT) {
             return Err(unsupported(version));
@@ -611,7 +761,7 @@ impl Conversation {
         let capabilities = field(meta, "io.modelcontextprotocol/clientCapabilities");
         if capabilities.is_none_or(|c| !c.starts_with('{')) {
             let message = "_meta needs io.modelcontextprotocol/clientCapabilities, an object";
-            return Err(Refused::new(INVALID_PARAMS, message));
+            return Err(Refused::new(INVALID_PARAMS, message).with_status(400));
         }
         Ok(true)
     }
@@ -623,9 +773,9 @@ impl Conversation {
             .find(|older| Some(*older) == wanted.as_deref());
         let version = known.unwrap_or(OLDER[0]);
         self.older = Some(version);
-        let can_change = self.can_change;
+        let can_tell = self.can_tell;
         format!(
-            r#""protocolVersion":"{version}","capabilities":{{"tools":{{"listChanged":{can_change}}}}},"serverInfo":{},"instructions":{}"#,
+            r#""protocolVersion":"{version}","capabilities":{{"tools":{{"listChanged":{can_tell}}}}},"serverInfo":{},"instructions":{}"#,
             self.info(),
             quote(&self.catalog.instructions),
         )
@@ -646,12 +796,51 @@ impl Conversation {
     }
 }
 
+/// Finds the version of a request over HTTP, `None` for the current one. That
+/// has headers with a part of the body, for whatever is between the client and
+/// this server. They must not say something else.
+fn check_headers(body: &str, headers: &Headers) -> Result<Option<&'static str>, Refused> {
+    let params = field(body, "params").unwrap_or("{}");
+    let in_body = field(params, "_meta")
+        .and_then(|meta| field(meta, VERSION_KEY))
+        .and_then(text);
+    let given = header(headers, "MCP-Protocol-Version");
+    if in_body.is_none() && given != Some(CURRENT) {
+        // Clients of the oldest version with HTTP don't send any.
+        let version = given.unwrap_or("2025-03-26");
+        let known = OLDER.into_iter().find(|older| *older == version);
+        return known.map(Some).ok_or_else(|| unsupported(&quote(version)));
+    }
+    let method = field(body, "method").and_then(text);
+    let name = match method.as_deref() {
+        Some("tools/call") => field(params, "name").and_then(text),
+        _ => None,
+    };
+    // Without a version in the body, there is a better message later.
+    let version = in_body.or_else(|| Some(CURRENT.to_string()));
+    for (key, wanted) in [
+        ("MCP-Protocol-Version", version),
+        ("Mcp-Method", method),
+        // Names of tools never need the encoding for special characters, so an
+        // encoded one is unknown anyway.
+        ("Mcp-Name", name),
+    ] {
+        if let Some(wanted) = wanted
+            && header(headers, key) != Some(&wanted)
+        {
+            let message = format!("the header {key} has to be '{wanted}', like in the body");
+            return Err(Refused::new(HEADER_MISMATCH, message));
+        }
+    }
+    Ok(None)
+}
+
 /// The version is JSON.
 fn unsupported(version: &str) -> Refused {
     let data = format!(r#"{{"supported":{},"requested":{version}}}"#, versions());
     Refused {
         data: Some(data),
-        ..Refused::new(UNSUPPORTED_VERSION, "Unsupported protocol version")
+        ..Refused::new(UNSUPPORTED_VERSION, "Unsupported protocol version").with_status(400)
     }
 }
 

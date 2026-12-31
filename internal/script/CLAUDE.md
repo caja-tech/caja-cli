@@ -13,7 +13,7 @@ A thin orchestration facade over the front-end pipeline: turns raw `.caja` sourc
 ## How it works
 
 - `ParseWithDir(input, baseDir, filePath string) (*ast.Program, *environment.Environment, *analyzer.Analyzer, error)` runs the lexer, then the parser, then the analyzer in sequence, short-circuiting with an error if either the parser or the analyzer reports errors.
-- `Parse` is the same with a writer for the errors. `caja ask ... serve` and `caja run --watch` need it, as their standard output belongs to a protocol.
+- `Parse` is the same with a writer for the errors. `caja run --watch` needs it, as its standard output can belong to a protocol.
 
 ## Gotchas / invariants
 

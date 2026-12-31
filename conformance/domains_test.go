@@ -436,7 +436,7 @@ func TestRefusedQuestions(t *testing.T) {
 	for name, test := range map[string]struct{ source, want string }{
 		"at the top": {"import \"log\"\n" + domainImports + domains + "log.info(\"a\", 1)\n",
 			"this program can't answer questions, because it does more than that:\n  main.caja:5 uses log"},
-		"in a server": {"import \"http\"\n" + domainImports + domains + "http.listen(http.newRouter(), 80)\n",
+		"asks others": {"import \"http\"\n" + domainImports + domains + "http.newClient(\"http://localhost\", {}).get(\"/\")\n",
 			"this program can't answer questions, because it does more than that:\n  main.caja:5 uses http"},
 		"many": {"import \"log\"\n" + domainImports + domains + strings.Repeat("log.info(\"a\", 1)\n", 7),
 			"main.caja:9 uses log\n  and 2 more lines"},

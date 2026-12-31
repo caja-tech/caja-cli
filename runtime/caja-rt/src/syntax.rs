@@ -67,6 +67,7 @@ pub enum Type {
     Router,
     Client,
     Limiter,
+    Tools,
     Pass,
 }
 
@@ -109,6 +110,7 @@ impl fmt::Display for Type {
             Type::Router => f.write_str("Router"),
             Type::Client => f.write_str("Client"),
             Type::Limiter => f.write_str("Limiter"),
+            Type::Tools => f.write_str("Tools"),
             Type::Pass => f.write_str("Pass"),
         }
     }
@@ -480,6 +482,7 @@ impl Cursor {
                 "Router" => Type::Router,
                 "Client" => Type::Client,
                 "Limiter" => Type::Limiter,
+                "Tools" => Type::Tools,
                 "Pass" => Type::Pass,
                 "Nothing" => Type::Nothing,
                 "fn" => {

@@ -127,6 +127,10 @@ func (g *generator) helper(name string) (*Function, bool) {
 	switch {
 	case name == "mcp.tool":
 		return g.toolFunction(name), true
+	case name == "mcp.handler":
+		return g.agentHandlerFunction(name), true
+	case name == "http.reportErrors":
+		return g.reportFunction(name), true
 	case name == "http.listen":
 		return g.listenFunction(name), true
 	case isResponse(name):
@@ -207,6 +211,36 @@ func (g *generator) layerFunction(handler Callable, keyType Type) *Function {
 	return layer
 }
 
+// reportFunction makes the function for http.reportErrors. It returns middleware
+// that calls the handler with http.attempt.
+func (g *generator) reportFunction(name string) *Function {
+	middleware := signatures()["http.use"][0].Parameters[1].(Callable)
+	handler := middleware.Result.(Callable)
+	function := g.addHelper(name, middleware)
+	seconds := g.parameter("seconds", Number)
+
+	layer := g.addHelper("http.report", handler)
+	next := g.parameter("next", handler)
+	held := g.current.capture("seconds", Number, Register(seconds))
+
+	reported := g.addHelper("http.reported", handler.Result)
+	request := g.parameter("request", handler.Parameters()[0])
+	next = g.current.capture("next", handler, Register(next))
+	held = g.current.capture("seconds", Number, Register(held))
+	attempt := g.callBuiltin("http.attempt", signatures()["http.attempt"][0], []string{next, request, held}, g.temporary)
+	g.emit("ret", Register(attempt))
+	captured := g.current.captured
+	g.leave()
+
+	g.emit("ret", Register(g.closure(reported, captured, g.temporary)))
+	captured = g.current.captured
+	g.leave()
+
+	g.emit("ret", Register(g.closure(layer, captured, g.temporary)))
+	g.leave()
+	return function
+}
+
 // listenFunction makes the function for http.listen. It puts the router's
 // middleware around the handler of each route, so that the first one added is
 // the outermost, and serves the result.
@@ -235,6 +269,8 @@ func (g *generator) listenFunction(name string) *Function {
 	}
 
 	router, port := g.parameter("router", Router), g.parameter("port", Number)
+	host, variable := g.parameter("host", String), g.parameter("tokenVariable", String)
+	isPublic, onlyOwnSite := g.parameter("isPublic", Boolean), g.parameter("onlyOwnSite", Boolean)
 	handlers, layers := call("http.handlers", router), call("http.middleware", router)
 	handlerType := g.typeIn(handlers).(Array).Item
 	layerType := g.typeIn(layers).(Array).Item
@@ -253,7 +289,7 @@ func (g *generator) listenFunction(name string) *Function {
 		})
 		g.emit("set", Path(handlers, []string{"[%" + i + "]"}), Register(handler))
 	})
-	call("http.serve", router, port, handlers)
+	call("http.serve", router, port, handlers, host, variable, isPublic, onlyOwnSite)
 	g.leave()
 	return function
 }

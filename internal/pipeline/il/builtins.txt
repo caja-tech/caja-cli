@@ -41,7 +41,11 @@ http.folder(Router, String, String) -> Nothing needs http, fs.read
 http.use(Router, fn(fn(http.Request) -> http.Response) -> fn(http.Request) -> http.Response) -> Nothing needs http
 http.handlers(Router) -> [fn(http.Request) -> http.Response] needs http
 http.middleware(Router) -> [fn(fn(http.Request) -> http.Response) -> fn(http.Request) -> http.Response] needs http
-http.serve(Router, Number, [fn(http.Request) -> http.Response]) -> Nothing needs http
+; The address, the variable with a token, whether everybody may come without one,
+; and whether other websites are kept out.
+http.serve(Router, Number, [fn(http.Request) -> http.Response], String, String, Boolean, Boolean) -> Nothing needs http
+; Calls a handler, for some seconds at most, and answers a failure too.
+http.attempt(fn(http.Request) -> http.Response, http.Request, Number) -> http.Response needs http
 http.newClient(String, map[String]String) -> Client needs http
 http.send(Client, String, String, String) -> http.Response? needs http
 
@@ -83,6 +87,9 @@ map.values(map[K]V) -> [V]
 
 ; Offers functions to agents, on standard input and output.
 mcp.listen([mcp.Tool], String, Number) -> Nothing needs mcp
+; The same over HTTP, for one request at a time.
+mcp.prepare([mcp.Tool], String, Number) -> Tools needs http
+mcp.respond(Tools, [mcp.Tool], http.Request) -> http.Response needs http
 
 math.abs(Number) -> Number
 math.ceil(Number) -> Number

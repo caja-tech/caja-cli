@@ -107,7 +107,7 @@ func (g *generator) noteDomainParts(called *Function, arguments []ast.Expression
 // calculate. Asking a question must not change anything.
 func (g *generator) checkDomains() {
 	for _, part := range g.answering {
-		for _, use := range g.module.usesOf(part.function) {
+		for _, use := range g.module.usesOf(part.function, nil) {
 			if isHarmless(use) {
 				continue
 			}
@@ -124,9 +124,17 @@ func (g *generator) checkDomains() {
 // numbers change nothing outside.
 func isHarmless(use Use) bool { return use.Effect == "time" || use.Effect == "rand" }
 
+// offers are the built-ins that let others ask the program. A question from the
+// command line doesn't start any of this. The runtime has the same list, in
+// SystemCall::is_harmless.
+var offers = []string{
+	"http.newRouter", "http.route", "http.use", "http.handlers", "http.middleware", "http.serve",
+	"http.limitRate", "http.limitConcurrency", "http.admit", "http.refusal", "http.finish", "http.attempt",
+	"mcp.listen", "mcp.prepare", "mcp.respond",
+}
+
 // findRefusals finds the lines that do more than answer a question from the
-// command line. That one doesn't start what a program offers to agents, so
-// those lines are fine.
+// command line.
 func (g *generator) findRefusals() {
 	if g.module.Oracle == "" {
 		return
@@ -135,10 +143,10 @@ func (g *generator) findRefusals() {
 		if function.Name != g.module.Entry && function.Name != g.module.Oracle {
 			continue
 		}
-		for _, use := range g.module.usesOf(function) {
+		for _, use := range g.module.usesOf(function, offers) {
 			// Seen from the oracle, what the program made has no line. It has
 			// one as seen from the entry.
-			if use.Line > 0 && !isHarmless(use) && use.Effect != symbol.MCPModule && !slices.Contains(g.module.Refusals, use) {
+			if use.Line > 0 && !isHarmless(use) && !slices.Contains(g.module.Refusals, use) {
 				g.module.Refusals = append(g.module.Refusals, use)
 			}
 		}

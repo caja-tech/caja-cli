@@ -37,10 +37,10 @@ type mcpAnswer struct {
 	}
 }
 
-// exposing makes a program offer its domain to agents. The call takes the first
+// exposing makes a program offer its domain. The call takes the first
 // line, so all others move down by one.
 func exposing(source, call string) string {
-	return "import { exposeMCP } from \"@caja/domain\"\n" + source + "\n" + call + "\n"
+	return "import { exposeMCP, exposeHTTP } from \"@caja/domain\"\n" + source + "\n" + call + "\n"
 }
 
 func newAgent(o *oracle, isCurrent bool) *agent {
@@ -563,7 +563,7 @@ const travelers = domain("Travelers")
 	if got, code := o.ask("", "mcp"); code != 2 || !strings.HasPrefix(got, "error: unknown command 'mcp'\n") {
 		t.Errorf("mcp gives %d and %s", code, got)
 	}
-	o = newOracle(t, map[string]string{"main.caja": exposing(source, "exposeMCP(travel)")})
+	o = newOracle(t, map[string]string{"main.caja": exposing(source, "async exposeMCP(travel)\nexposeHTTP(travel, host: \"0.0.0.0\")")})
 	o.expect(0, "Valid. It follows 1 rule.\n\nBut not checked, because it needs something else:\n  inHotel(hotel: Hotel, trip: Trip)", "verify", "Trip", `{"days":2}`)
 }
 

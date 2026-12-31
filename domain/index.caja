@@ -834,13 +834,66 @@ private const domainsWith = fn(domain: Domain) -> [Exposed] {
 	return if (array.len(same) > 0) { all } else { array.join([Exposed { domain: domain, description: nil }], all) }
 }
 
-# Lets agents ask about a domain and its subdomains, on standard input and
-# output, until the input ends. It goes below all of them.
-const exposeMCP = fn(domain: Domain, timeoutSeconds: Number = 10) -> Nothing {
+# What a program offers of a domain: that one with its subdomains.
+private const familyOf = fn(domain: Domain) -> Model {
 	let all = domainsWith(domain)
 	let family = keep(all, fn(other: Exposed) -> Boolean {
 		return other.domain.name == domain.name or string.startsWith(other.domain.name, "${domain.name}.")
 	})
-	let model = modelOf(family, all)
+	return modelOf(family, all)
+}
+
+# Lets agents ask about a domain and its subdomains, on standard input and
+# output, until the input ends. It goes below all of them.
+const exposeMCP = fn(domain: Domain, timeoutSeconds: Number = 10) -> Nothing {
+	let model = familyOf(domain)
 	mcp.listen(toolsOf(model), instructionsOf(model), timeoutSeconds)
+}
+
+# ---------------------------------------------------------------------
+# HTTP. Again the same questions, each with an address.
+# ---------------------------------------------------------------------
+
+private const response = fn(answer: Answer) -> http.Response {
+	# Data that breaks a rule is an answer like any other.
+	let status = if (answer.code == 1) { 500 } else if (answer.code == 2) { 400 } else { 200 }
+	return http.json(status, reflection.JSON { text: answer.data })
+}
+
+private const isEmpty = fn(text: String) -> Boolean { return string.trim(text) == "" }
+
+# What the body of a request for samples can have.
+private const options = fn(count: SampleCount? = nil, seed: Seed? = nil, invalid: Boolean? = nil, breaks: String? = nil) -> Question {
+	return generateQuestion("", count, seed, invalid, breaks)
+}
+
+private const generateFor = fn(model: Model, name: String, body: String) -> Answer {
+	let reading = (::options).call(if (isEmpty(body)) { "{}" } else { body })
+	let asked = reading.value
+	if (asked == nil) { return failure(2, "${reading.problem}") }
+	return reply(model, Question { ask: "generate", name: name, data: nil, count: asked.count, seed: asked.seed, isInvalid: asked.isInvalid, breaks: asked.breaks })
+}
+
+# Lets programs and agents ask about a domain and its subdomains over HTTP,
+# until the program is stopped. It goes below all of them. Others can only reach
+# it with another host, and then need the token in CAJA_ORACLE_TOKEN.
+const exposeHTTP = fn(domain: Domain, port: Number = 8080, host: String = "127.0.0.1", isPublic: Boolean = false, timeoutSeconds: Number = 10) -> Nothing {
+	let model = familyOf(domain)
+	let safely = http.reportErrors(timeoutSeconds)
+	let router = http.newRouter()
+	router.get("/describe", safely(fn(request: http.Request) -> http.Response {
+		return response(reply(model, about("describe")))
+	}))
+	router.post("/verify/:name", safely(fn(request: http.Request) -> http.Response {
+		if (isEmpty(request.body)) { return response(failure(2, "verify needs data")) }
+		return response(reply(model, about("verify", request.pathParams["name"], request.body)))
+	}))
+	router.post("/run/:name", safely(fn(request: http.Request) -> http.Response {
+		return response(reply(model, about("run", request.pathParams["name"], if (isEmpty(request.body)) { "{}" } else { request.body })))
+	}))
+	router.post("/generate/:name", safely(fn(request: http.Request) -> http.Response {
+		return response(generateFor(model, request.pathParams["name"], request.body))
+	}))
+	router.post("/mcp", mcp.handler(toolsOf(model), instructionsOf(model), timeoutSeconds))
+	http.listen(router, port, host, "CAJA_ORACLE_TOKEN", isPublic, onlyOwnSite: true)
 }

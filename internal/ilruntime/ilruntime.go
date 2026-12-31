@@ -89,9 +89,6 @@ type Options struct {
 	// Record is a file for what the program learns from outside, and Replay one
 	// to take that from instead. They are relative to Dir. Set at most one.
 	Record, Replay string
-	// Reload makes a program that answers questions over HTTP read its file
-	// again when that changes.
-	Reload bool
 	// IsWatched makes a program tell agents that its tools can change. If
 	// IsProblem is set, the file says why there is no program, and agents get
 	// that as the answer to every call.
@@ -140,7 +137,7 @@ func (o Options) arguments() []string {
 	for _, option := range []struct {
 		name  string
 		isSet bool
-	}{{"--reload", o.Reload}, {"--watched", o.IsWatched}, {"--problem", o.IsProblem}} {
+	}{{"--watched", o.IsWatched}, {"--problem", o.IsProblem}} {
 		if option.isSet {
 			arguments = append(arguments, option.name)
 		}

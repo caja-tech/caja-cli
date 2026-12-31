@@ -29,9 +29,13 @@ var (
 func mcpModule() (map[string]Symbol, map[string]Symbol, bool) {
 	result := NewGenericSymbol("R")
 	shape := instanceOf(functionShapeSymbol, result, functionShapeFields(result))
+	_, httpTypes, _ := GetStandardModule("http")
+	number := NewBasicSymbol(environment.NUMBER_OBJ)
 	return map[string]Symbol{
 			"tool":   NewFunctionSymbol(MCPModule, "tool", []string{"shape", "description"}, []string{"R"}, 2, []Symbol{shape, textSymbol}, mcpToolSymbol),
-			"listen": NewFunctionSymbol(MCPModule, "listen", []string{"tools", "instructions", "timeoutSeconds"}, nil, 3, []Symbol{NewArraySymbol(mcpToolSymbol), textSymbol, NewBasicSymbol(environment.NUMBER_OBJ)}, NewBasicSymbol(environment.NULL_OBJ)),
+			"listen": NewFunctionSymbol(MCPModule, "listen", []string{"tools", "instructions", "timeoutSeconds"}, nil, 3, []Symbol{NewArraySymbol(mcpToolSymbol), textSymbol, number}, NewBasicSymbol(environment.NULL_OBJ)),
+			// The same over HTTP, for a route of any path.
+			"handler": NewFunctionSymbol(MCPModule, "handler", []string{"tools", "instructions", "timeoutSeconds"}, nil, 3, []Symbol{NewArraySymbol(mcpToolSymbol), textSymbol, number}, httpTypes["Handler"]),
 		}, map[string]Symbol{
 			"Tool":   mcpToolSymbol,
 			"Answer": mcpAnswerSymbol,
@@ -48,12 +52,22 @@ func HasOwnTypes(module string) bool {
 // can leave out. The literals only have the parameters, and each default value
 // is a constant.
 var builtinDefaults = map[string]map[string]*ast.FunctionLiteral{
-	MCPModule: {"listen": {Parameters: []*ast.Parameter{
-		{Name: "tools"},
-		{Name: "instructions", Default: &ast.StringLiteral{}},
-		{Name: "timeoutSeconds", Default: &ast.NumberLiteral{Token: lexer.Token{Type: lexer.NUMBER, Literal: "30"}, Value: 30}},
+	MCPModule: {"listen": toolParameters, "handler": toolParameters},
+	"http": {"listen": {Parameters: []*ast.Parameter{
+		{Name: "router"},
+		{Name: "port"},
+		{Name: "host", Default: &ast.StringLiteral{Value: "0.0.0.0"}},
+		{Name: "tokenVariable", Default: &ast.StringLiteral{}},
+		{Name: "isPublic", Default: &ast.BooleanLiteral{}},
+		{Name: "onlyOwnSite", Default: &ast.BooleanLiteral{}},
 	}}},
 }
+
+var toolParameters = &ast.FunctionLiteral{Parameters: []*ast.Parameter{
+	{Name: "tools"},
+	{Name: "instructions", Default: &ast.StringLiteral{}},
+	{Name: "timeoutSeconds", Default: &ast.NumberLiteral{Token: lexer.Token{Type: lexer.NUMBER, Literal: "30"}, Value: 30}},
+}}
 
 // NewStandardModuleSymbol returns a built-in module for an import.
 func NewStandardModuleSymbol(name, path string) (*ModuleSymbol, bool) {

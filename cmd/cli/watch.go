@@ -56,14 +56,19 @@ type watcher struct {
 	// hasAgent is set once one was: it has said something, or the program was
 	// for one. From then on, standard output is only for it.
 	hasAgent bool
-	// isAlone is set when the agent is gone. Then the program is the last one.
+	// isAlone is set when the agent is gone. A program that was only for it
+	// ends then, and one with a server goes on.
 	isAlone bool
+	// isServingDomains is set while the program answers questions about its
+	// domains over HTTP.
+	isServingDomains bool
 }
 
 // watchScript runs a script, and again whenever its source changes, until a
 // signal ends it. Code that doesn't compile leaves the last program running,
-// except for agents: they get the errors as the answer to every call, since the
-// rules from before could mislead them. It also ends when its agent is gone.
+// unless others ask that about its domains, since the rules from before could
+// mislead them. An agent gets the errors as the answer to every call, and a
+// server stops. It also ends when its agent is gone and nothing else runs.
 func watchScript(filePath string, options ilruntime.Options, compile func(string, io.Writer) (*il.Module, error)) error {
 	if _, err := os.Stat(filePath); err != nil {
 		return fmt.Errorf("failed to read file '%s': %w", filePath, err)
@@ -126,7 +131,7 @@ func isTerminal(file *os.File) bool {
 }
 
 func (w *watcher) agentLines() <-chan []byte {
-	if w.agent == nil || w.isAlone {
+	if w.agent == nil {
 		return nil
 	}
 	return w.agent.lines
@@ -134,9 +139,6 @@ func (w *watcher) agentLines() <-chan []byte {
 
 // update starts the script again if it has changed.
 func (w *watcher) update() error {
-	if w.isAlone {
-		return nil
-	}
 	changed := w.source.Changed()
 	if len(changed) == 0 {
 		return nil
@@ -155,12 +157,22 @@ func (w *watcher) start() error {
 	case err != nil && w.hasAgent:
 		notify("%v. Agents get this as their answer", err)
 		return w.explain(fmt.Sprintf("nothing can be asked until this is fixed: %v\n%s", err, &report))
+	case err != nil && w.isServingDomains && w.program.isRunning():
+		notify("%v. The server is stopped until this is fixed", err)
+		w.program.stop()
+		w.program = nil
+		return nil
 	case err != nil && w.program.isRunning():
 		notify("%v. The program from before the change is still running", err)
 		return nil
 	case err != nil:
 		notify("%v. Waiting for a change", err)
 		return nil
+	}
+	// Whether an agent is there shows again.
+	w.isAlone = false
+	w.isServingDomains = module.Oracle != "" && len(w.options.Args) == 0 && slices.Contains(module.Needs, "http")
+	switch {
 	case offersTools:
 		if w.agent == nil {
 			w.agent = connectAgent(os.Stdin, os.Stdout)
@@ -171,7 +183,9 @@ func (w *watcher) start() error {
 		return w.explain(w.noTools())
 	}
 	w.program.stop()
-	w.program = startWatched(w.filePath, []byte(module.String()), w.options)
+	options := w.options
+	options.IsWatched = true
+	w.program = startWatched(w.filePath, []byte(module.String()), options)
 	return nil
 }
 
@@ -260,7 +274,7 @@ func (w *watcher) finish(result error) error {
 func (w *watcher) hangUp() bool {
 	if w.program != nil && w.program.input != nil {
 		w.program.input.end()
-		w.isAlone = true
+		w.isAlone, w.hasAgent, w.agent = true, false, nil
 		return true
 	}
 	if w.hasAgent {

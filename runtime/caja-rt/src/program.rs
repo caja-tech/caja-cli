@@ -128,20 +128,44 @@ pub enum SystemCall {
     Refusal,
     Finish,
     Offer,
+    Prepare,
+    Respond,
+    Attempt,
 }
 
 impl SystemCall {
-    /// Whether it only reads the clock, waits, or gets a random number. Then a
-    /// program may do it while it answers a question.
+    /// Whether a program may do it while it answers a question from the command
+    /// line: if it only reads the clock, waits, or gets a random number, or
+    /// prepares a server. The server itself doesn't start then.
     pub fn is_harmless(self) -> bool {
-        use SystemCall::{Now, Random, Since, Sleep, Today};
-        matches!(self, Now | Today | Since | Sleep | Random)
+        use SystemCall::{
+            AddMiddleware, AddRoute, Handlers, LimitConcurrency, LimitRate, Middleware, NewRouter,
+            Now, Prepare, Random, Since, Sleep, Today,
+        };
+        matches!(
+            self,
+            Now | Today
+                | Since
+                | Sleep
+                | Random
+                | NewRouter
+                | AddRoute
+                | AddMiddleware
+                | Handlers
+                | Middleware
+                | LimitRate
+                | LimitConcurrency
+                | Prepare
+        )
     }
 
     /// Whether the task may have to wait for it.
     pub fn may_wait(self) -> bool {
-        use SystemCall::{Admit, Offer, Send, Serve, Sleep};
-        matches!(self, Sleep | Serve | Offer | Send | Admit)
+        use SystemCall::{Admit, Attempt, Offer, Respond, Send, Serve, Sleep};
+        matches!(
+            self,
+            Sleep | Serve | Offer | Send | Admit | Respond | Attempt
+        )
     }
 }
 
@@ -183,6 +207,7 @@ pub enum Check {
     Router,
     Client,
     Limiter,
+    Tools,
     Pass,
     Struct(Box<[Rc<StructType>]>),
     Array(Box<Check>),
@@ -213,6 +238,7 @@ impl Check {
             | (Check::Router, Value::Router(_))
             | (Check::Client, Value::Client(_))
             | (Check::Limiter, Value::Limiter(_))
+            | (Check::Tools, Value::Tools(_))
             | (Check::Pass, Value::Pass(_)) => true,
             (Check::Struct(types), Value::Struct(value)) => {
                 types.iter().any(|ty| Rc::ptr_eq(ty, &value.ty))

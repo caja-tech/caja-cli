@@ -26,7 +26,6 @@ func NewAskCmd() (*cobra.Command, error) {
   caja ask -f shop.caja verify Order '{"total": 5}'
   caja ask -f shop.caja run totalOf '{"order": {"total": 5}}'
   caja ask -f shop.caja generate Order --count 3
-  caja ask -f shop.caja serve --port 8080
 
 'caja ask -f shop.caja help' shows all of their options. An executable from
 'caja build' answers the same questions: ./shop describe`,
@@ -40,10 +39,6 @@ func NewAskCmd() (*cobra.Command, error) {
 			if filePath == "" {
 				_ = cmd.Help()
 				return fmt.Errorf("the --file flag is required to ask a script (or run this from a directory containing %s)", project.ManifestFile)
-			}
-			// It stays, and always answers from the current code.
-			if args[0] == "serve" {
-				return askServe(filePath, args)
 			}
 			options := ilruntime.Options{Args: args}
 			if isWatching, _ := cmd.Flags().GetBool("watch"); isWatching {

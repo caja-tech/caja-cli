@@ -67,28 +67,9 @@ With arguments after the file, as in `caja-rt shop.cajail verify Order '{...}'`,
 
 `ask` is `describe`, `verify`, `run` or `generate`. The runtime only reads the command line. Everything about domains is in the package, and the compiler writes the oracle, which calls the function `answer` of the package with `@reflection.constants.Domain`.
 
-A question must change nothing. `.refuse` has an effect (section 9), a file and a line: one for each line that the entry or the oracle can reach and that does more than use the clock or random numbers, or offer tools to agents. If there is any, the runtime names them and doesn't start. While it answers, `mcp.listen` returns at once, and every other `sys` call traps as well.
+A question must change nothing. `.refuse` has an effect (section 9), a file and a line: one for each line that the entry or the oracle can reach and that does more than use the clock or random numbers, or prepare something for others, such as a router or tools. If there is any, the runtime names them and doesn't start. While it answers, `mcp.listen` and `http.serve` return at once, and every other `sys` call traps as well.
 
 A rule, an action or a generator is held to that in any program: the compiler refuses one that can reach another `sys` call.
-
-`mcp` instead of a question makes the runtime a server for agents, on standard input and output. It speaks [MCP](https://modelcontextprotocol.io) in the version 2026-07-28, and in the older ones that start with `initialize`. Each call of a tool is a question, for which the program runs from its beginning, and ends after 10 seconds, or `--timeout`. Several run at a time, on as many threads as a server has, and are answered when they are done, in any order. `caja-rt --reload shop.cajail mcp` reads the file again before a message if it has changed. A question is about the program at the time when it came. A file that doesn't start with `.il` says why there is no program, and is the answer to everything.
-
-`serve` answers over HTTP, with the server of section 9 and its limits. It listens on `127.0.0.1:8080`, or on `--host` and `--port`, and writes the address to stderr.
-
-| Request | Question | Body |
-|---|---|---|
-| `GET /describe` | `describe` | |
-| `POST /verify/Order` | `verify` | The data |
-| `POST /run/totalOf` | `run` | An object with the arguments, or nothing |
-| `POST /generate/Order` | `generate` | `count`, `seed`, `invalid` and `breaks` in an object, or nothing |
-
-The answer is the field `data`. Its status is 200 for the codes 0 and 4, 400 for 2, and 500 for 1 or a trap. These requests get no answer, but status 401 or 403:
-
-- One without `Authorization: Bearer` and the token in `CAJA_ORACLE_TOKEN`, if that is set. An address that others can reach needs a token of at least 16 characters, or `--no-token`.
-- One with an `Origin` that isn't the server itself.
-- One whose `Host` isn't this machine, if the server is local and has no token.
-
-With `--reload`, the runtime writes the line `check` to stdout before each answer, and reads its file when a line comes back on stdin. It ends when stdin does.
 
 ### Names
 
@@ -322,7 +303,7 @@ A built-in is `native` or `sys`, and never both. The split is what makes a progr
 | `rand` | `math.rand` |
 | `fs.read` | `http.folder` |
 | `fs.write` | `doc.write` |
-| `http` | Everything a router, a client or a limiter does |
+| `http` | Everything a router, a client or a limiter does, and `mcp.prepare` and `mcp.respond` |
 | `redis` | `http.limitSharedRate` |
 | `mcp` | `mcp.listen` |
 
@@ -330,7 +311,7 @@ The verifier rejects a `sys` call whose effect isn't listed in `.needs`. `.needs
 
 `caja check` shows the effects of a program, and the source lines that have them, without running it. A line counts if the entry function can lead to it through calls and closures, so an unused function of a module doesn't count. What a function of the compiler does, such as the one for `http.listen`, belongs to the line that uses it. A program whose only effects are `log` and `fs.write` learns nothing from outside, so its result is the same each time.
 
-`Router`, `Client`, `Limiter` and `Pass` are types of their own, with no fields: only the calls in the section on HTTP below use them. Any other value that has a router shares it. `http.Request` and `http.Response` are ordinary structs, which the compiler declares when a program uses them. A program with `.needs http` must declare both, with exactly the fields in the `http` module, since the runtime makes and reads them. The response helpers (`http.ok`, `http.text`, `http.json`, `http.notFound`, `http.badRequest`, `http.serverError`) compile to a `struct` instruction.
+`Router`, `Client`, `Limiter`, `Pass` and `Tools` are types of their own, with no fields: only the calls in the sections on HTTP and on tools below use them. Any other value that has a router shares it. `http.Request` and `http.Response` are ordinary structs, which the compiler declares when a program uses them. A program with `.needs http` must declare both, with exactly the fields in the `http` module, since the runtime makes and reads them. The response helpers (`http.ok`, `http.text`, `http.json`, `http.notFound`, `http.badRequest`, `http.serverError`) compile to a `struct` instruction.
 
 A built-in used as a value, as in `let up = string.toUpper`, becomes a function that calls it. That works for the modules whose functions have a type in the compiler: `string`, `array`, `map`, `math` and `http`, but not `date`, `time` or `log`.
 
@@ -350,12 +331,22 @@ A built-in used as a value, as in `let up = string.toUpper`, becomes a function 
 | `router.static(prefix, folder)` | `http.folder` |
 | `router.use(middleware)` | `http.use` |
 | `client.get(path)`, `client.post(path, body)` and the others | `http.send(%client, "GET", %path, %body)`, with an empty body where there is none |
-| `http.listen(router, port)` | A call to `@http.listen`, which the compiler adds. It puts the middleware around each handler, the first one outermost, and passes the result to `http.serve` |
+| `http.listen(router, port, host, tokenVariable, isPublic, onlyOwnSite)` | A call to `@http.listen`, which the compiler adds. It puts the middleware around each handler, the first one outermost, and passes the result to `http.serve` |
 | `http.rateLimiter(perSecond, burst, key)` | A call to `@http.rateLimiter`, which the compiler adds. It makes a limiter with `http.limitRate`, and returns middleware around it |
 | `http.concurrencyLimiter(most, key)` | The same with `http.limitConcurrency` |
 | `http.distributedRateLimiter(most, seconds, key)` | The same with `http.limitSharedRate` |
+| `http.reportErrors(seconds)` | A call to `@http.reportErrors`, which the compiler adds. It returns middleware that calls the handler with `http.attempt` |
+| `mcp.handler(tools, instructions, seconds)` | A call to `@mcp.handler`, which the compiler adds. It calls `mcp.prepare` once, and returns a handler that calls `mcp.respond` |
 
 **Serving.** `http.serve` starts the server and parks its task until the server stops. Each request is a task of its own (section 10), so one that waits doesn't hold up the others. The threads that read and write sockets never run Caja code. The variable `CAJA_HTTP_PORT` replaces the port.
+
+**Who can ask.** `http.serve` also gets the address to listen on, the name of a variable, and two switches. In Caja they have default values: `"0.0.0.0"`, `""`, `false` and `false`, which let everybody ask.
+
+- **Address:** an IP address of this machine, or `localhost`. `0.0.0.0` and `::` stand for all addresses, of both kinds.
+- **Token:** if the variable holds one, a request needs `Authorization: Bearer` with it, and gets status 401 otherwise. It has at least 16 visible ASCII characters. The program never sees it: only the name of the variable is a value, and the header is removed from the request. If there is a name, but no token, `http.serve` traps for an address that others can reach, unless `isPublic` is `true`.
+- **`onlyOwnSite`:** a request whose `Origin` isn't the server itself gets status 403. So does one whose `Host` isn't this machine, if the server is local and has no token, because a website can have a name that leads to this machine.
+
+These checks only need the headers, so they come before the body is read, and before any route or middleware. The body of a refusal is `{"error": "..."}`.
 
 **Threads.** A server answers requests on several threads: as many as the machine runs at the same time, or as `CAJA_THREADS` says, from 1 to 256. A request stays on the thread that began it, which has the fewest open requests at that moment.
 
@@ -363,9 +354,10 @@ A built-in used as a value, as in `let up = string.toUpper`, becomes a function 
 - Section 10 holds for the tasks of one thread. Between threads there is no order, as there is none between requests.
 - `memo` functions keep their results per thread.
 - The task that called `http.serve` stays on the first thread, with all others that the program started. A task that a request left behind goes on until the program ends, and its failure counts like any other.
-- The first thread answers the requests itself if they could see a difference: when a handler can reach a variable, a task or a router that may change, or starts a server; when a task other than the first one called `http.serve`; and in a trace, a recording or a replay, which need one order.
+- The first thread answers the requests itself if they could see a difference: when a handler can reach a variable, a task or a router that may change, or starts a server; when a task other than the first one called `http.serve`, and they reach a variable that has no value yet or can get another one; and in a trace, a recording or a replay, which need one order.
 
 - A trap in a handler goes to stderr, and the client gets status 500. The same happens for a status outside 200 to 599, or a header with a line break. The server goes on.
+- **`http.attempt(%handler, %request, %seconds)`** calls the handler as a task of its own. If that fails, or takes longer, the result is a response with status 500 and `{"error": "..."}`, with the message that also goes to stderr. A replay has no limit, as it takes another time.
 - **Paths:** `:name` stands for one part, `:name*` at the end for all the rest. A path that ends with `/` also matches everything below it, so `/` matches every path. The most specific route wins, whatever the order. Two routes that match the same paths, or overlap without one being more specific, trap in `http.listen`.
 - A `GET` route also answers `HEAD`. If a path only has other methods, the answer is 405 with `Allow`; if it has nothing, 404. A path with `//`, `.` or `..`, or that only exists with a `/` at the end, is redirected.
 - **Request:** the names of headers are written like `X-Request-Id`, and `Host` is left out. `query` and `headers` have the first value of each name, `queryAll` and `headersAll` have all. Bytes that aren't UTF-8 become `U+FFFD`. `ip` is the address of the connection, or, only if `CAJA_TRUST_PROXY` is set, the first one in `X-Forwarded-For`, or `X-Real-Ip`.
@@ -563,6 +555,14 @@ They are ordinary structs. A program with `.needs mcp` must declare both, with e
 - **Printing:** a program with `.needs mcp` writes everything from `log` to stderr, from its start on. A line on standard output that isn't a message would confuse the agent.
 - **Stopping:** the end of the input, Ctrl+C or `SIGTERM`. A signal doesn't wait for calls that still run.
 - Only one `mcp.listen` can run at a time. It traps in a recording and a replay, which don't have when a call was cancelled or took too long.
+
+**Over HTTP,** a route answers the same messages. `mcp.prepare(tools, instructions, timeoutSeconds)` checks the tools and gives `Tools`. `mcp.respond(%tools, %list, %request)` answers one `http.Request` with those tools and the same list, and parks its task until every call in it has its answer. It differs in this:
+
+- Each request stands alone, also in the older versions. There are no sessions, and nobody is told about changed tools.
+- In the current version, the headers `MCP-Protocol-Version`, `Mcp-Method` and, for a call, `Mcp-Name` must say the same as the body. Otherwise the error is -32020.
+- The status is 200 for an answer, also if a tool failed. It is 202 without a body if there is nothing to answer, 400 for a message that can't be read or has the wrong version or headers, and 404 for an unknown method. Older versions get 200 for the last one.
+- `log` keeps writing to standard output, since the program doesn't need `mcp`.
+- `mcp.prepare` traps in a recording and a replay too.
 
 ## 10. Tasks
 

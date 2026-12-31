@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 use std::io::Write;
+use std::net::SocketAddr;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -15,6 +16,7 @@ use crate::builtins::{map_key, position};
 use crate::errands::{Errand, Helpers, Turn};
 use crate::host::Host;
 use crate::http::client::Client;
+use crate::http::guard::{self, Guard};
 use crate::http::limits::{Decision, Limiter, Pass};
 use crate::http::routes::Routes;
 use crate::http::server::{self, Desk};
@@ -22,7 +24,7 @@ use crate::http::{Event, Network, Response};
 use crate::http_values;
 use crate::jobs::{End, Jobs, STEP};
 use crate::json;
-use crate::mcp::{self, Conversation};
+use crate::mcp::{self, Conversation, Output, Tools};
 use crate::number::Number;
 use crate::program::{
     Arithmetic, Comparison, Function, HttpTypes, Op, Program, Register, Source, Step, SystemCall,
@@ -212,6 +214,8 @@ enum Stop {
     Parked,
 }
 
+const NOT_RECORDED: &str = "a program that offers tools can't be recorded or replayed, because a recording doesn't have when its calls were cancelled or took too long";
+
 struct Server {
     /// The functions that answer the requests for each route.
     handlers: Vec<Value>,
@@ -220,27 +224,22 @@ struct Server {
 }
 
 /// Runs the program, and then its function for questions with one question.
-/// Until the end, it can't do anything outside. Both parts together have to be
-/// done before the end, if there is one.
+/// Until the end, it can't do anything outside.
 pub fn ask<'a>(
     program: &'a Program,
     oracle: usize,
     question: &str,
     host: Host<'a>,
     limits: Limits,
-    end: Option<End>,
 ) -> Result<Option<Value>, Trap> {
     let mut machine = Machine::new(program, host, limits);
     machine.is_answering = true;
-    let job = end.map(|end| machine.jobs.start(machine.now.number, end));
-    machine.now.job = job.clone();
     if let Some(threads) = machine.host.threads.clone() {
         machine.helpers = Some(Helpers::new(threads, limits));
     }
     machine.run().map_err(Failure::into_trap)?;
     let question = vec![Value::String(question.into())];
     machine.now = new_context(&program.functions[oracle], question, Role::Main);
-    machine.now.job = job;
     machine.run().map_err(Failure::into_trap)
 }
 
@@ -672,19 +671,15 @@ impl<'a> Machine<'a> {
                     let to = Asker::Agent(Rc::new(Agent {
                         reply,
                         end,
-                        _pending: pending,
+                        _pending: Some(pending),
                     }));
                     let argument = Value::String(call.arguments.into());
                     self.accept(server, tool, to, |_| argument);
                 }
                 Event::Answer { number, response } => {
-                    let Some(register) = self.sending.remove(&number) else {
-                        continue;
-                    };
                     let types = self.http_types();
                     let response = response.map(|r| http_values::response(&types.response, r));
-                    let response = response.unwrap_or(Value::Nil);
-                    self.others.answer(number, register, response);
+                    self.arrive(number, response.unwrap_or(Value::Nil));
                 }
                 Event::Decision { number, decision } => {
                     if let Some(register) = self.sending.remove(&number) {
@@ -740,7 +735,15 @@ impl<'a> Machine<'a> {
             // It came too late. Without a reply, the connection closes.
             return;
         };
-        let Value::Closure(handler) = server.handlers[handler].clone() else {
+        let handler = server.handlers[handler].clone();
+        let argument = argument(self);
+        self.start_reply(&handler, argument, reply);
+    }
+
+    /// Adds a task that calls a function with one argument, and gives its
+    /// result to whoever asked.
+    fn start_reply(&mut self, function: &Value, argument: Value, reply: Reply) {
+        let Value::Closure(handler) = function else {
             unreachable!("the verifier checks the type of every operand");
         };
         let function = &self.program.functions[handler.function];
@@ -748,8 +751,8 @@ impl<'a> Machine<'a> {
             let calls = Calls::default();
             return self.refuse(&reply, Failure { message, calls });
         }
-        let mut arguments = vec![argument(self)];
-        arguments.extend(held_values(&handler));
+        let mut arguments = vec![argument];
+        arguments.extend(held_values(handler));
         self.start(function, arguments, Role::Request(reply));
     }
 
@@ -759,10 +762,21 @@ impl<'a> Machine<'a> {
             Asker::Client(sender) => http_values::read_response(&result)
                 .map(|response| self.respond(reply.number, sender, response)),
             Asker::Agent(agent) => mcp::read_answer(&result).map(|answer| agent.reply.send(answer)),
+            // Checked here, so that a wrong one is a failure of the handler.
+            Asker::Handler(number, _) => {
+                http_values::read_response(&result).map(|_| self.arrive(*number, result))
+            }
         };
         if let Err(message) = sent {
             let calls = Calls::default();
             self.refuse(reply, Failure { message, calls });
+        }
+    }
+
+    /// Gives a task what it waits for.
+    fn arrive(&mut self, number: u64, value: Value) {
+        if let Some(register) = self.sending.remove(&number) {
+            self.others.answer(number, register, value);
         }
     }
 
@@ -780,6 +794,13 @@ impl<'a> Machine<'a> {
         let problem = failure.into_trap().to_string();
         let sender = match &reply.to {
             Asker::Client(sender) => sender,
+            Asker::Handler(number, _) => {
+                eprintln!("{problem}");
+                let problem = problem.strip_prefix("error: ").unwrap_or(&problem);
+                let response = guard::error_response(500, problem);
+                let response = http_values::response(&self.http_types().response, response);
+                return self.arrive(*number, response);
+            }
             Asker::Agent(agent) => {
                 if !agent.reply.is_cancelled.load(Ordering::Relaxed) {
                     eprintln!("{problem}");
@@ -856,6 +877,10 @@ impl<'a> Machine<'a> {
                 to: Asker::Agent(agent),
                 ..
             }) => Some(self.jobs.start(context.number, agent.end.clone())),
+            Role::Request(Reply {
+                to: Asker::Handler(_, Some(end)),
+                ..
+            }) => Some(self.jobs.start(context.number, end.clone())),
             Role::Request(_) => None,
             _ => self.now.job.clone(),
         };
@@ -1172,7 +1197,7 @@ impl<'a> Machine<'a> {
                 }
                 // A question from the command line gets its answer there, so
                 // nobody else can ask.
-                Op::System(_, SystemCall::Offer, _) if self.is_answering => {}
+                Op::System(_, SystemCall::Offer | SystemCall::Serve, _) if self.is_answering => {}
                 // The compiler names these lines, so nobody gets this far.
                 Op::System(_, call, _) if self.is_answering && !call.is_harmless() => {
                     let name = crate::builtins::system_name(*call);
@@ -1202,6 +1227,21 @@ impl<'a> Machine<'a> {
                     self.offer(number, arguments)?;
                     let context = self.pause();
                     self.others.wait_for(number, context);
+                    return Ok(Stop::Parked);
+                }
+                Op::System(d, call @ (SystemCall::Respond | SystemCall::Attempt), arguments) => {
+                    let number = self.others.next_number();
+                    let calls = match call {
+                        SystemCall::Respond => self.respond_to_agent(number, arguments),
+                        _ => vec![self.attempt(number, arguments)?],
+                    };
+                    self.sending.insert(number, *d);
+                    let context = self.pause();
+                    self.others.wait_for(number, context);
+                    // Only now, since one can fail at once.
+                    for (function, argument, reply) in calls {
+                        self.start_reply(&function, argument, reply);
+                    }
                     return Ok(Stop::Parked);
                 }
                 Op::System(d, SystemCall::Send, arguments) => {
@@ -1828,9 +1868,24 @@ impl<'a> Machine<'a> {
                 pass.finish();
                 return Ok(http_values::with_headers(get(1).clone(), &pass.decision));
             }
+            SystemCall::Prepare => {
+                if self.host.tape.is_some() {
+                    return Err(NOT_RECORDED.to_string());
+                }
+                let Value::Array(tools) = get(0) else {
+                    unreachable!("the verifier checks the type of every operand");
+                };
+                let (catalog, _) = mcp::read_tools(&tools.items, &get(1).to_string())?;
+                let limit = mcp::read_limit(number(get(2)))?;
+                let name = mcp::name_of(self.program.files.first().map(Path::new));
+                let tools = Tools::new(name, catalog, self.host.is_watched, limit);
+                return Ok(Value::Tools(Arc::new(tools)));
+            }
             SystemCall::Sleep
             | SystemCall::Serve
             | SystemCall::Offer
+            | SystemCall::Respond
+            | SystemCall::Attempt
             | SystemCall::Send
             | SystemCall::Admit => {
                 unreachable!("execute handles these")
@@ -1839,8 +1894,65 @@ impl<'a> Machine<'a> {
         Ok(Value::Nil)
     }
 
-    /// Starts a server. Its arguments are a router, the port, and the functions
-    /// that answer the router's routes.
+    /// Answers a request with a message of an agent, through the tools that are
+    /// prepared for that. Returns the calls in it, each for a task of its own.
+    fn respond_to_agent(&self, number: u64, arguments: &[Register]) -> Vec<(Value, Value, Reply)> {
+        let [Value::Tools(tools), Value::Array(all), request] =
+            [0, 1, 2].map(|index| self.get(arguments[index]))
+        else {
+            unreachable!("the verifier checks the type of every operand");
+        };
+        let (headers, body) = http_values::headers_and_body(request);
+        let output = Output::Task(self.network.sender(), number);
+        let calls = tools.receive(body, &headers, output).into_iter();
+        let start = |(position, call): (usize, mcp::Call)| {
+            let end = End::new(tools.limit, call.reply.is_cancelled.clone());
+            let agent = Agent {
+                reply: call.reply,
+                end,
+                _pending: None,
+            };
+            let reply = Reply {
+                number: self.now.request,
+                to: Asker::Agent(Rc::new(agent)),
+            };
+            let function = mcp::function_of(&all.items[position]).clone();
+            (function, Value::String(call.arguments.into()), reply)
+        };
+        calls.map(start).collect()
+    }
+
+    /// Calls the handler of a request as a task of its own, so that a failure
+    /// or a limit only ends that. The arguments are the handler, the request
+    /// and the seconds it may take.
+    fn attempt(
+        &self,
+        number: u64,
+        arguments: &[Register],
+    ) -> Result<(Value, Value, Reply), String> {
+        let limit = self.number(arguments[2]);
+        let limit = mcp::read_seconds(limit).ok_or_else(|| {
+            format!("a request may take from 0.001 to 86400 seconds, and not {limit}")
+        })?;
+        // A replay takes another time, so it would end other requests.
+        let end = self
+            .host
+            .tape
+            .is_none()
+            .then(|| End::new(limit, Arc::default()));
+        let reply = Reply {
+            number: self.now.request,
+            to: Asker::Handler(number, end),
+        };
+        let handler = self.get(arguments[0]).clone();
+        let request = self.get(arguments[1]).clone();
+        Ok((handler, request, reply))
+    }
+
+    /// Starts a server. Its arguments are a router, the port, the functions
+    /// that answer the router's routes, the address, the name of the variable
+    /// with a token, whether everybody may come without one, and whether other
+    /// websites are kept out.
     fn serve(&mut self, number: u64, arguments: &[Register]) -> Result<(), String> {
         let router = router(self.get(arguments[0]));
         let Value::Array(handlers) = self.get(arguments[2]) else {
@@ -1865,8 +1977,16 @@ impl<'a> Machine<'a> {
         let port = self.number(arguments[1]);
         self.ask(SystemCall::Serve, arguments, None, |machine| {
             let port = machine.host.port(port)?;
+            let host = guard::read_host(machine.string(arguments[3]))?;
+            let guard = Guard::new(
+                host,
+                machine.string(arguments[4]),
+                machine.boolean(arguments[5]),
+                machine.boolean(arguments[6]),
+            )?;
+            let address = SocketAddr::new(host, port);
             machine.listen(&handlers, |desk, index, events| {
-                server::listen(port, routes, desk, index, events)
+                server::listen(address, guard, routes, desk, index, events)
             })?;
             Ok(Answer::Value(Value::Nil))
         })?;
@@ -1879,19 +1999,15 @@ impl<'a> Machine<'a> {
     /// seconds a call may take.
     fn offer(&mut self, number: u64, arguments: &[Register]) -> Result<(), String> {
         if self.host.tape.is_some() {
-            return Err("a program that offers tools can't be recorded or replayed, because a recording doesn't have when its calls were cancelled or took too long".to_string());
+            return Err(NOT_RECORDED.to_string());
         }
         let Value::Array(tools) = self.get(arguments[0]) else {
             unreachable!("the verifier checks the type of every operand");
         };
         let (catalog, handlers) = mcp::read_tools(&tools.items, self.string(arguments[1]))?;
-        let limit = self.number(arguments[2]);
-        let limit = mcp::parse_timeout(&limit.to_string()).ok_or_else(|| {
-            let longest = mcp::LONGEST_TIMEOUT;
-            format!("a call of a tool may take from 0.001 to {longest} seconds, and not {limit}")
-        })?;
+        let limit = mcp::read_limit(self.number(arguments[2]))?;
         let name = mcp::name_of(self.program.files.first().map(Path::new));
-        let conversation = Conversation::new(name, catalog, self.host.is_watched);
+        let conversation = Conversation::new(name, Arc::new(catalog), self.host.is_watched);
         self.listen(&handlers, |desk, index, events| {
             conversation.listen(limit, desk, index, events)
         })?;
@@ -1927,13 +2043,11 @@ impl<'a> Machine<'a> {
     /// recording has to show all in one order.
     fn share_work(&self, handlers: &[Value]) -> Option<(Threads, Order)> {
         let threads = self.host.threads.clone()?;
-        // Another task would let the program itself go on, and its variables
-        // could change.
         let is_main = matches!(self.now.role, Role::Main);
-        if !is_main || self.tracer.is_some() || self.host.tape.is_some() {
+        if self.tracer.is_some() || self.host.tape.is_some() {
             return None;
         }
-        let order = Order::new(self.program, &self.globals, handlers)?;
+        let order = Order::new(self.program, &self.globals, handlers, is_main)?;
         Some((threads, order))
     }
 

@@ -16,6 +16,7 @@ use std::sync::Arc;
 use crate::http::client::Client;
 use crate::http::limits::{Limiter, Pass};
 use crate::items::Items;
+use crate::mcp::Tools;
 use crate::number::Number;
 use crate::time::{Date, Duration, Instant};
 use crate::trap::Failure;
@@ -45,6 +46,7 @@ pub enum Value {
     // Threads can have these together.
     Client(Arc<Client>),
     Limiter(Arc<Limiter>),
+    Tools(Arc<Tools>),
     Pass(Rc<Pass>),
 }
 
@@ -250,6 +252,7 @@ impl Value {
             Value::Router(_) => "a router",
             Value::Client(_) => "a client",
             Value::Limiter(_) => "a limiter",
+            Value::Tools(_) => "a set of tools",
             Value::Pass(_) => "a pass",
         }
     }
@@ -522,6 +525,7 @@ impl Hash for Value {
                 | Value::Router(_)
                 | Value::Client(_)
                 | Value::Limiter(_)
+                | Value::Tools(_)
                 | Value::Pass(_) => {}
                 Value::Task(task) => task.number.hash(state),
                 Value::Number(number) => number.hash(state),
@@ -594,6 +598,7 @@ fn same_level<'a>(a: &'a Value, b: &'a Value, pending: &mut Vec<(&'a Value, &'a 
         (Value::Router(a), Value::Router(b)) => Rc::ptr_eq(a, b),
         (Value::Client(a), Value::Client(b)) => Arc::ptr_eq(a, b),
         (Value::Limiter(a), Value::Limiter(b)) => Arc::ptr_eq(a, b),
+        (Value::Tools(a), Value::Tools(b)) => Arc::ptr_eq(a, b),
         (Value::Pass(a), Value::Pass(b)) => Rc::ptr_eq(a, b),
         _ => false,
     }
@@ -641,6 +646,7 @@ impl fmt::Display for Value {
                 Value::Router(_) => f.write_str("router")?,
                 Value::Client(_) => f.write_str("client")?,
                 Value::Limiter(_) => f.write_str("limiter")?,
+                Value::Tools(_) => f.write_str("tools")?,
                 Value::Pass(_) => f.write_str("pass")?,
                 Value::Array(array) => {
                     f.write_str("[")?;

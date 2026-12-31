@@ -25,6 +25,8 @@ var notInTable = map[string]string{
 	"http.rateLimiter":            "a function around http.limitRate",
 	"http.concurrencyLimiter":     "a function around http.limitConcurrency",
 	"http.distributedRateLimiter": "a function around http.limitSharedRate",
+	"http.reportErrors":           "a function around http.attempt",
+	"mcp.handler":                 "a function around mcp.prepare and mcp.respond",
 }
 
 // notInAnalyzer holds what programs can only use through other functions.
@@ -33,6 +35,7 @@ var notInAnalyzer = []string{
 	"json.toDate", "json.toDuration", "json.toInstant", "json.toNumber",
 	"http.route", "http.folder", "http.use", "http.handlers", "http.middleware", "http.serve", "http.send",
 	"http.limitRate", "http.limitConcurrency", "http.limitSharedRate", "http.admit", "http.refusal", "http.finish",
+	"http.attempt", "mcp.prepare", "mcp.respond",
 }
 
 // TestTableMatchesAnalyzer compares the types in builtins.txt with those the

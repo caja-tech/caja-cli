@@ -101,6 +101,7 @@ pub fn write(value: &Value) -> Result<String, String> {
             | Value::Router(_)
             | Value::Client(_)
             | Value::Limiter(_)
+            | Value::Tools(_)
             | Value::Pass(_) => {
                 return Err(format!("{} has no JSON form", value.kind()));
             }

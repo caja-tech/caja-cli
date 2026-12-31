@@ -117,6 +117,17 @@ pub fn read_response(value: &Value) -> Result<Response, String> {
     })
 }
 
+/// What a message in a request needs.
+pub fn headers_and_body(request: &Value) -> (Headers, &str) {
+    let Value::Struct(request) = request else {
+        unreachable!("the verifier checks the type of every operand");
+    };
+    let [_, _, _, _, _, headers, _, Value::String(body), _] = &*request.fields else {
+        unreachable!("the verifier checks the type of every field");
+    };
+    (read_headers(headers), body)
+}
+
 pub fn read_headers(value: &Value) -> Headers {
     let Value::Map(headers) = value else {
         unreachable!("the verifier checks the type of every operand");

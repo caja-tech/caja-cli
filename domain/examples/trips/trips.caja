@@ -1,6 +1,6 @@
 import "array"
 import "date"
-import { description, domain, concepts, concept, rules, rule, actions, action, generators, generator } from "@caja/domain"
+import { description, domain, concepts, concept, rules, rule, actions, action, generators, generator, exposeMCP } from "@caja/domain"
 
 @description("Somebody who goes on a trip")
 type Traveler struct {
@@ -140,3 +140,6 @@ const trips = domain("Trips") {
 		generator(::makeTraveler)
 	}
 }
+
+# Each agent starts this program for itself.
+exposeMCP(trips)

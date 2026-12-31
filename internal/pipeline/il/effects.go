@@ -19,15 +19,16 @@ type Use struct {
 func (m *Module) Uses() []Use {
 	for _, function := range m.Functions {
 		if function.Name == m.Entry {
-			return m.usesOf(function)
+			return m.usesOf(function, nil)
 		}
 	}
 	return nil
 }
 
-// usesOf finds the effects of calling one function. If it reads a global that
-// can hold functions, those are any that the program's own statements name.
-func (m *Module) usesOf(start *Function) []Use {
+// usesOf finds the effects of calling one function, without those of some
+// built-ins. If it reads a global that can hold functions, those are any that
+// the program's own statements name.
+func (m *Module) usesOf(start *Function, without []string) []Use {
 	functions := map[string]*Function{}
 	for _, function := range m.Functions {
 		functions["@"+function.Name] = function
@@ -69,7 +70,7 @@ func (m *Module) usesOf(start *Function) []Use {
 					if called, ok := functions[target]; ok {
 						follow(called, from)
 					}
-					if line.Name != "sys" {
+					if line.Name != "sys" || slices.Contains(without, target) {
 						continue
 					}
 					for _, effect := range Effects(target) {
@@ -186,7 +187,7 @@ func (g *generator) fillEffects() {
 	empty := map[Operand]bool{}
 	for _, item := range g.effects {
 		var names []string
-		for _, use := range g.module.usesOf(item.function) {
+		for _, use := range g.module.usesOf(item.function, nil) {
 			if !slices.Contains(names, use.Effect) {
 				names = append(names, use.Effect)
 			}

@@ -2,7 +2,7 @@
 
 This plan builds what [DESIGN.md](DESIGN.md) describes: Caja programs that answer questions about their own rules, from the command line, over MCP and over HTTP.
 
-**Status:** phases 1 to 13 are implemented. Phases 11 to 14 came later, and replace parts of phases 8 and 9.
+**Status:** all 14 phases are implemented. Phases 11 to 14 came later, and replace parts of phases 8 and 9.
 
 ## Rules
 
@@ -40,7 +40,7 @@ Phases 1 to 5 are general language features, useful without domains. Phase 7 is 
 ```
 ./accounting verify ...  ─┐
 exposeMCP(finance)       ─┼─→  caja-rt  ─→  the oracle function  ─→  the domain library
-./accounting serve       ─┘    (Rust)       (made by the compiler)     (Caja)
+exposeHTTP(finance)      ─┘    (Rust)       (made by the compiler)     (Caja)
 ```
 
 - **The library, in Caja, answers.** It gets a question as text and returns the answer as text, both JSON. So all three ways give the same answers.
@@ -349,6 +349,19 @@ What came up while building it:
 - The three models expose their domains, and the trial of phase 10 is repeated over both ways.
 
 **Done when** the command line, `exposeMCP`, the HTTP addresses and `/mcp` give the same answers to the same 100 random questions, and each protection has a test.
+
+What came up while building it:
+
+- **`exposeHTTP` needs nothing of its own.** It is 25 lines of Caja, on top of three general pieces: options for `http.listen`, the middleware `http.reportErrors`, and `mcp.handler` for `/mcp`. Any program can use them.
+- **The token stays outside of the program.** `http.listen` gets the name of its variable. So it can't end up in a log, a trace or an answer, and handlers don't see the header either.
+- **A set token always counts,** also with `isPublic: true`. Whoever runs the program can close it again.
+- **A failure needs its reason.** A handler that fails gives "internal server error", as before. For a model that somebody is writing, that says too little, so these routes answer with the error and its lines.
+- **Several threads also for both ways at once.** Until now, only a server that the first task started had them. The others now have them too, if everything they reach has its final value.
+- **`caja ask` doesn't refuse servers any more,** as it never starts them. It decides by the call, not by the effect.
+- **`caja run --watch` stops a server of domains while the code has errors.** For other servers, the program from before stays, as in phase 6. Unlike agents, others can still get an answer from the old code for a moment after a change.
+- **When the agent is gone,** `caja run --watch` goes on as long as there is a server.
+- **Two agents can't both start a program with both ways,** since the port is taken. The package's README says so.
+- **The trial:** Claude Code answered all 32 questions correctly, over standard input as well as over HTTP with a token. Again, it said which three aren't covered.
 
 ## Proposed answers to the open questions
 

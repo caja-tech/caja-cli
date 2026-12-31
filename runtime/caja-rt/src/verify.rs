@@ -152,11 +152,10 @@ impl<'a> Names<'a> {
         Ok(Some(info.ty.clone()))
     }
 
-    /// Whether the program has tools for agents, which the runtime reads.
+    /// Whether the program can use standard output for agents. Also checks the
+    /// tools for them, which the runtime reads.
     fn offers_tools(&self) -> Result<bool> {
-        if !self.needs.contains("mcp") {
-            return Ok(false);
-        }
+        let is_needed = self.needs.contains("mcp");
         let maybe_text = Type::Nullable(Rc::new(Type::String));
         let answer = self.find_struct(
             "mcp.Answer",
@@ -180,11 +179,11 @@ impl<'a> Names<'a> {
                 ("call", call),
             ],
         )?;
-        if answer.is_none() || tool.is_none() {
+        if is_needed && (answer.is_none() || tool.is_none()) {
             let message = "'.needs mcp' needs the types mcp.Tool and mcp.Answer";
             return error(1, message);
         }
-        Ok(true)
+        Ok(is_needed)
     }
 
     /// The structs that the runtime makes and reads itself. They must be what it
@@ -314,6 +313,7 @@ impl<'a> Names<'a> {
             (Type::Any, Type::Router) => Check::Router,
             (Type::Any, Type::Client) => Check::Client,
             (Type::Any, Type::Limiter) => Check::Limiter,
+            (Type::Any, Type::Tools) => Check::Tools,
             (Type::Any, Type::Pass) => Check::Pass,
             (Type::Any, Type::Array(item)) => Check::Array(inner(&Type::Any, item)?),
             (Type::Any, Type::Map(key, value)) => {

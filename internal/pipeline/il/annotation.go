@@ -172,7 +172,7 @@ func (g *generator) annotationsOf(files []*unit) []*itemAnnotations {
 func (g *generator) checkAnnotations(all []*itemAnnotations) {
 	unused := map[*Function]bool{}
 	for _, item := range all {
-		if uses := g.module.usesOf(item.function); len(uses) > 0 {
+		if uses := g.module.usesOf(item.function, nil); len(uses) > 0 {
 			use := uses[0]
 			panic(&SourceError{
 				Message: fmt.Sprintf("the annotations of '%s' must only calculate, but they need '%s' at %s:%d", item.name, use.Effect, g.module.Files[use.File], use.Line),

@@ -5,6 +5,7 @@
 
 pub mod client;
 mod files;
+pub mod guard;
 pub mod limits;
 mod redis;
 pub mod routes;

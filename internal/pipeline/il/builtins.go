@@ -111,7 +111,7 @@ func (p *signatureParser) typ() Type {
 		return Map{key, p.typ()}
 	} else {
 		switch word := p.word(); Basic(word) {
-		case Number, String, Boolean, Date, Instant, Duration, Any, Nothing, Router, Client, Limiter, Pass:
+		case Number, String, Boolean, Date, Instant, Duration, Any, Nothing, Router, Client, Limiter, Tools, Pass:
 			typ = Basic(word)
 		case "fn":
 			p.expect("(")

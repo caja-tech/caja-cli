@@ -228,6 +228,7 @@ func GetStandardModule(moduleName string) (map[string]Symbol, map[string]Symbol,
 func getHTTPStandardModule(moduleName string) (map[string]Symbol, map[string]Symbol, bool) {
 	numSym := NewBasicSymbol(environment.NUMBER_OBJ)
 	strSym := NewBasicSymbol(environment.STRING_OBJ)
+	boolSym := NewBasicSymbol(environment.BOOLEAN_OBJ)
 	strMapSym := NewMapSymbol(strSym, strSym)
 	strArrMapSym := NewMapSymbol(strSym, NewArraySymbol(strSym))
 	// A function returning nothing must resolve here as NULL_OBJ specifically
@@ -297,7 +298,8 @@ func getHTTPStandardModule(moduleName string) (map[string]Symbol, map[string]Sym
 
 	return map[string]Symbol{
 			"newRouter":              NewFunctionSymbol(moduleName, "newRouter", nil, nil, 0, nil, routerSym),
-			"listen":                 NewFunctionSymbol(moduleName, "listen", []string{"router", "port"}, nil, 2, []Symbol{routerSym, numSym}, nothingSym),
+			"listen":                 NewFunctionSymbol(moduleName, "listen", []string{"router", "port", "host", "tokenVariable", "isPublic", "onlyOwnSite"}, nil, 6, []Symbol{routerSym, numSym, strSym, strSym, boolSym, boolSym}, nothingSym),
+			"reportErrors":           NewFunctionSymbol(moduleName, "reportErrors", []string{"timeoutSeconds"}, nil, 1, []Symbol{numSym}, middlewareSym),
 			"ok":                     NewFunctionSymbol(moduleName, "ok", []string{"body"}, nil, 1, []Symbol{strSym}, responseSym),
 			"text":                   NewFunctionSymbol(moduleName, "text", []string{"status", "body"}, nil, 2, []Symbol{numSym, strSym}, responseSym),
 			"json":                   NewFunctionSymbol(moduleName, "json", []string{"status", "value"}, []string{"T"}, 2, []Symbol{numSym, NewGenericSymbol("T")}, responseSym),

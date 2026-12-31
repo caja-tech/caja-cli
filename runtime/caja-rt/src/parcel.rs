@@ -8,6 +8,7 @@ use std::sync::Arc;
 use crate::hash::FastMap;
 use crate::http::client::Client;
 use crate::http::limits::Limiter;
+use crate::mcp::Tools;
 use crate::number::Number;
 use crate::program::Program;
 use crate::time::{Date, Duration, Instant};
@@ -40,6 +41,7 @@ enum Node {
     // These are the same ones on all threads.
     Client(Arc<Client>),
     Limiter(Arc<Limiter>),
+    Tools(Arc<Tools>),
 }
 
 pub struct Packer<'p> {
@@ -162,6 +164,7 @@ impl<'p> Packer<'p> {
             Value::Duration(duration) => Node::Duration(*duration),
             Value::Client(client) => Node::Client(client.clone()),
             Value::Limiter(limiter) => Node::Limiter(limiter.clone()),
+            Value::Tools(tools) => Node::Tools(tools.clone()),
             Value::Array(_) | Value::Map(_) | Value::Struct(_) | Value::Closure(_) => {
                 return Some(None);
             }
@@ -263,6 +266,7 @@ impl Parcel {
                 }
                 Node::Client(client) => Value::Client(client.clone()),
                 Node::Limiter(limiter) => Value::Limiter(limiter.clone()),
+                Node::Tools(tools) => Value::Tools(tools.clone()),
             };
             values.push(value);
         }

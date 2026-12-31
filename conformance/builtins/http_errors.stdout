@@ -1,0 +1,5 @@
+[INFO] 201 {} 2.5
+[INFO] 500 {Content-Type: application/json} {"error":"division by zero
+[INFO] 500 {Content-Type: application/json} {"error":"a response can't have the status 99"}
+[INFO] 201 {} 2.5
+[INFO] 500 {Content-Type: application/json} {"error":"division by zero

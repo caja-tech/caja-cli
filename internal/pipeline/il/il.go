@@ -30,6 +30,7 @@ const (
 	Router   Basic = "Router"
 	Client   Basic = "Client"
 	Limiter  Basic = "Limiter"
+	Tools    Basic = "Tools"
 	Pass     Basic = "Pass"
 )
 

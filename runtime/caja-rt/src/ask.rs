@@ -6,20 +6,18 @@ use std::io::{self, Read, Write};
 
 use crate::host::Host;
 use crate::interpreter::{self, Limits};
-use crate::jobs::End;
 use crate::json;
 use crate::program::Program;
-use crate::serve::{self, Origin};
 use crate::trap::Trap;
 use crate::value::Value;
 
 /// How many samples one question can ask for.
-pub(crate) const COUNTS: std::ops::RangeInclusive<u32> = 1..=1000;
+const COUNTS: std::ops::RangeInclusive<u32> = 1..=1000;
 
 /// The program failed, or it can't give what was asked for.
-pub(crate) const FAILED: u8 = 1;
+const FAILED: u8 = 1;
 /// Wrong usage, unreadable data, or an unknown name.
-pub(crate) const NOT_ASKED: u8 = 2;
+const NOT_ASKED: u8 = 2;
 
 const USAGE: &str = "\
 Ask this program about its domains:
@@ -27,7 +25,6 @@ Ask this program about its domains:
   verify <concept or rule> <data>   whether data follows the rules
   run <action> <data>               what an action gives
   generate <concept>                sample data
-  serve                             answers over HTTP
 
 <data> is JSON, or - to read it from standard input.
   --file <path>     read the data from a file instead
@@ -37,12 +34,6 @@ For generate:
   --seed <n>        where to start (1). The same seed gives the same sample
   --invalid         samples that break a rule
   --breaks <rule>   samples that break this rule
-For serve:
-  --timeout <s>     how many seconds a question may take (10)
-  --port <n>        where to listen (8080)
-  --host <address>  who can reach it (127.0.0.1, only this machine). 0.0.0.0 is
-                    for everybody, who then need the token in CAJA_ORACLE_TOKEN
-  --no-token        let everybody ask without one
 
 The exit code is 0 for an answer, 1 for a failure, 2 for a question that can't
 be answered, and 4 for data that breaks a rule.";
@@ -98,8 +89,8 @@ pub struct Answer {
     pub data: String,
 }
 
-/// Runs a program and asks it something, until the end if there is one.
-pub fn answer(program: &Program, question: &Question, end: Option<End>) -> Result<Answer, Trap> {
+/// Runs a program and asks it something.
+fn answer(program: &Program, question: &Question) -> Result<Answer, Trap> {
     let trap = |message: &str| Trap {
         message: message.to_string(),
         calls: Vec::new(),
@@ -110,14 +101,7 @@ pub fn answer(program: &Program, question: &Question, end: Option<End>) -> Resul
     }
     let mut output = io::sink();
     let host = Host::new(&mut output);
-    let result = interpreter::ask(
-        program,
-        oracle,
-        &question.json(),
-        host,
-        Limits::default(),
-        end,
-    )?;
+    let result = interpreter::ask(program, oracle, &question.json(), host, Limits::default())?;
     let Some(Value::Struct(result)) = result else {
         unreachable!("the verifier checks what the oracle returns");
     };
@@ -136,10 +120,10 @@ pub fn answer(program: &Program, question: &Question, end: Option<End>) -> Resul
     })
 }
 
-pub(crate) const NO_DOMAINS: &str = "this program has no domains, so it can't answer questions";
+const NO_DOMAINS: &str = "this program has no domains, so it can't answer questions";
 
 /// Why nobody can ask the program, if so.
-pub(crate) fn refusal(program: &Program) -> Option<String> {
+fn refusal(program: &Program) -> Option<String> {
     const SHOWN: usize = 5;
     if program.refusals.is_empty() {
         return None;
@@ -161,7 +145,7 @@ pub(crate) fn refusal(program: &Program) -> Option<String> {
 pub fn is_question(program: &Program, arguments: &[OsString]) -> bool {
     let is_command = |a: &OsString| {
         a.to_str()
-            .is_some_and(|a| ["describe", "verify", "run", "generate", "serve"].contains(&a))
+            .is_some_and(|a| ["describe", "verify", "run", "generate"].contains(&a))
     };
     match arguments.first() {
         Some(first) => program.oracle.is_some() || is_command(first),
@@ -169,9 +153,8 @@ pub fn is_question(program: &Program, arguments: &[OsString]) -> bool {
     }
 }
 
-/// Answers a question from the command line, and returns the exit code. The text
-/// is that of the program.
-pub fn answer_command(program: &Program, text: &str, arguments: Vec<String>) -> u8 {
+/// Answers a question from the command line, and returns the exit code.
+pub fn answer_command(program: &Program, arguments: Vec<String>) -> u8 {
     if matches!(arguments[0].as_str(), "help" | "--help" | "-h") {
         let _ = writeln!(io::stdout(), "{USAGE}");
         return 0;
@@ -184,9 +167,6 @@ pub fn answer_command(program: &Program, text: &str, arguments: Vec<String>) -> 
         eprintln!("error: {problem}");
         return NOT_ASKED;
     }
-    if arguments[0] == "serve" {
-        return serve::run(Origin::Text(text.into()), &arguments[1..]);
-    }
     let read = read_command(arguments, &mut io::stdin());
     let (question, wants_json) = match read {
         Ok(read) => read,
@@ -195,7 +175,7 @@ pub fn answer_command(program: &Program, text: &str, arguments: Vec<String>) -> 
             return NOT_ASKED;
         }
     };
-    let answer = match answer(program, &question, None) {
+    let answer = match answer(program, &question) {
         Ok(answer) => answer,
         Err(trap) => {
             eprintln!("{trap}");

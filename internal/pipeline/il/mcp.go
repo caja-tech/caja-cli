@@ -55,6 +55,30 @@ func (g *generator) toolFunction(name string) *Function {
 	return function
 }
 
+// agentHandlerFunction makes the function for mcp.handler. It checks the tools
+// once, and returns a handler that passes each request on to them.
+func (g *generator) agentHandlerFunction(name string) *Function {
+	call := func(name string, arguments ...string) string {
+		return g.callBuiltin(name, signatures()[name][0], arguments, g.temporary)
+	}
+	handlerType := signatures()["http.attempt"][0].Parameters[0].(Callable)
+	function := g.addHelper(name, handlerType)
+	tools := g.parameter("tools", Array{g.builtinStruct(toolType)})
+	prepared := call("mcp.prepare", tools, g.parameter("instructions", String), g.parameter("seconds", Number))
+
+	handler := g.addHelper("mcp.handle", handlerType.Result)
+	request := g.parameter("request", handlerType.Parameters()[0])
+	prepared = g.current.capture("prepared", Tools, Register(prepared))
+	tools = g.current.capture("tools", Array{toolType}, Register(tools))
+	g.emit("ret", Register(call("mcp.respond", prepared, tools, request)))
+	captured := g.current.captured
+	g.leave()
+
+	g.emit("ret", Register(g.closure(handler, captured, g.temporary)))
+	g.leave()
+	return function
+}
+
 func (g *generator) returnAnswer(text, data string, isError Operand) {
 	flag, register := g.newRegister("", Boolean), g.newRegister("", mcpAnswerType)
 	g.emit("const", Register(flag), isError)

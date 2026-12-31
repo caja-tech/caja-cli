@@ -65,9 +65,7 @@ Several questions can run at the same time. The tools are `describe`, `verify`, 
 
 ## Over HTTP
 
-This is for other programs. Agents use `exposeMCP`.
-
-`./travel serve` answers on `http://127.0.0.1:8080`, or on another `--port`:
+`exposeHTTP(travel)` answers on `http://127.0.0.1:8080`, until the program is stopped:
 
 ```bash
 curl localhost:8080/describe
@@ -78,14 +76,39 @@ curl localhost:8080/generate/Trip -d '{"count": 3, "invalid": true}'
 
 The answers are what `--json` gives. The status is 200 also for data that breaks a rule, 400 for a question that can't be answered, and 500 for a failure.
 
-**For others,** such as from outside of a container, open it and give them a token:
+**Agents ask at `/mcp`,** with the same tools as over `exposeMCP`. Many can share one server:
 
 ```bash
-CAJA_ORACLE_TOKEN=<at least 16 characters> ./travel serve --host 0.0.0.0
+claude mcp add --transport http travel http://127.0.0.1:8080/mcp
+```
+
+**For others,** such as from outside of a container, open it:
+
+```
+exposeHTTP(travel, port: 8080, host: "0.0.0.0")
+```
+
+It then needs a token of at least 16 characters, and only starts if there is one:
+
+```bash
+CAJA_ORACLE_TOKEN=<token> ./travel
 curl http://<address>:8080/describe -H 'Authorization: Bearer <token>'
 ```
 
-The server has no HTTPS. In a public network, put a proxy with HTTPS in front of it, or somebody could read the token on the way. `--no-token` lets everybody ask. Requests from other websites are always refused.
+- **There is no HTTPS.** In a public network, put a proxy with HTTPS in front of it, or somebody could read the token on the way.
+- **`isPublic: true`** lets everybody ask without a token. If `CAJA_ORACLE_TOKEN` is set, it's still needed.
+- **Other websites are always refused.**
+- **`timeoutSeconds`** changes the 10 seconds that a question may take.
+- **`caja run --watch`** starts the server again after a change. While the code has errors, it is stopped, because the old rules could mislead. For a moment after a change, an answer can still come from the code before it.
+
+**Both ways at once** need one of them in the background. The server goes on when the agent is gone:
+
+```
+async exposeMCP(travel)
+exposeHTTP(travel)
+```
+
+But if each agent starts a copy of its own, the second one stops, because the port is taken. For several agents, expose only one way.
 
 ## The four sections
 
@@ -106,7 +129,7 @@ All are ordinary types and functions, and can be used without the domain. A sect
 - **`generate`** gives valid samples. `--invalid` gives samples that break some rule, and `--breaks isReal` those that break this one. It tries one seed after the other, up to 1,000 for each sample. The rules decide which sample is valid, not the generator.
 - **Names** can be short, `Trip`, or full, `Travel.Trip`. A short name that stands for several things is refused.
 - **Rules, actions and generators only calculate.** One that logs, reads or writes files, or uses the network is a compile error. The clock and random numbers are fine, and `describe` shows which rules and actions depend on them.
-- **The rest of the program** can do more. But then it can't be asked from the command line, since each question there runs the top level again. A line with `exposeMCP` is fine.
+- **The rest of the program** can do more. But then it can't be asked from the command line, since each question there runs the top level again. Lines with `exposeMCP` and `exposeHTTP` are fine.
 
 | Exit code | Meaning |
 |---|---|
@@ -117,4 +140,4 @@ All are ordinary types and functions, and can be used without the domain. A sect
 
 ## Examples
 
-Three complete models are in [examples](examples), each with questions and answers: [trips](examples/trips/trips.caja), [accounting](examples/accounting/accounting.caja) in several files, and [orders](examples/orders/orders.caja) with a union for their state.
+Three complete models are in [examples](examples), each with questions and answers: [trips](examples/trips/trips.caja), [accounting](examples/accounting/accounting.caja) in several files, and [orders](examples/orders/orders.caja) with a union for their state. The first is for agents that start it, the second is a server, and the third is both.

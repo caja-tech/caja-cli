@@ -1,6 +1,6 @@
 import "array"
 import "date"
-import { description, domain, concepts, concept, rules, rule, actions, action, generators, generator } from "@caja/domain"
+import { description, domain, concepts, concept, rules, rule, actions, action, generators, generator, exposeHTTP, exposeMCP } from "@caja/domain"
 
 enum Carrier {
 	Post = "post",
@@ -174,3 +174,8 @@ const orders = domain("Orders") {
 	}
 	generators { generator(::makeOrder) }
 }
+
+# Agents and other programs. They can already ask over HTTP before an agent is
+# there, and also when it is gone.
+async exposeMCP(orders)
+exposeHTTP(orders, port: 8082)

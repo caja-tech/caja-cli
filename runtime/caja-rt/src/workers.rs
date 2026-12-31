@@ -58,7 +58,15 @@ pub struct Order {
 impl Order {
     /// Finds everything that these handlers can reach. `None` if they can't
     /// run at the same time, because they could change it or see it change.
-    pub fn new(program: &Program, globals: &[Value], handlers: &[Value]) -> Option<Order> {
+    ///
+    /// If another task than the first one starts the server, the first one goes
+    /// on. Then a variable has to be one that gets its value only once.
+    pub fn new(
+        program: &Program,
+        globals: &[Value],
+        handlers: &[Value],
+        is_main: bool,
+    ) -> Option<Order> {
         if stores_later(program) {
             return None;
         }
@@ -72,6 +80,9 @@ impl Order {
             for op in &program.functions[function].code {
                 match op {
                     Op::LoadGlobal(_, global) if places[*global].is_none() => {
+                        if !is_main && !is_final(program, globals, *global) {
+                            return None;
+                        }
                         places[*global] = Some(packer.add(&globals[*global])?);
                     }
                     Op::StoreGlobal(..)
@@ -103,6 +114,13 @@ impl Order {
         let handlers = self.handlers.iter().map(|place| values[*place].clone());
         (globals, handlers.collect())
     }
+}
+
+/// Whether a variable has its value, and nothing gives it another one.
+fn is_final(program: &Program, globals: &[Value], global: usize) -> bool {
+    let code = program.functions.iter().flat_map(|f| &f.code);
+    let stores = code.filter(|op| matches!(op, Op::StoreGlobal(g, _) if *g == global));
+    !matches!(globals[global], Value::Unset) && stores.count() == 1
 }
 
 /// Whether anything could give a variable of the program a value while its
