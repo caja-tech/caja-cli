@@ -32,7 +32,7 @@ The rules of the [runtime's plan](../runtime/PLAN.md) apply here too:
 | 12. MCP for any program | The built-in module `mcp` | 11 | Large |
 | 13. `exposeMCP` | The designer decides, and `caja run --watch` keeps agents connected | 12 | Medium |
 | 14. `exposeHTTP` | The same for HTTP, with `/mcp` | 13 | Large |
-| 15. Checking a universe | `universe { ... }`, and `caja ask --universe data.json` | 14 | Large |
+| 15. Checking a universe | `laws { ... }`, and `caja ask --universe data.json` | 14 | Large |
 | 16. Shared memory | A value that all threads of a program share | - | Medium |
 | 17. A living universe | `add`, and starting a server with a file | 15, 16 | Large |
 | 18. Changing the code | `caja run --watch` keeps the universe | 17 | Medium |
@@ -372,14 +372,14 @@ What came up while building it:
 
 Everything about a universe that needs no memory between questions, so it can be tried on the command line first.
 
-- The section `universe { rule(...) }`. Its rules only take lists of concepts of the domain or of those it's exposed with. Anything else is a mistake in the domain, with a message that names the parameter.
+- The section `laws { law(...) }`. Laws only take lists of concepts of the domain or of those it's exposed with. Anything else is a mistake in the domain, with a message that names the parameter.
 - The file: a list for each concept, by its full name. It's read strictly. A name that isn't there, or a list that is missing its brackets, is refused like any other data.
-- Checking: first the rules for each instance, then those for the whole universe. The message lists each broken rule with the concept and position of its instance, such as `Invoice 3`, and what wasn't checked.
+- Checking: first the rules for each instance and for the parts inside it, then the laws. A part can be in a list, a map, a field that can be `nil`, a union or another part. So the values have to be found by their types, for which shapes may need more than `parts`. The message lists each broken rule with the concept and position of its instance, such as `Invoice 3`, or `Order 1, items 2` for a part, and what wasn't checked.
 - Duplicates are dropped while reading, and counted in the answer.
-- `caja ask -f shop.caja --universe data.json universe`, and the same for an executable. It gives the universe as JSON, or exit code 4 with what is wrong. `describe` lists the new rules.
-- An empty universe that breaks a rule is a mistake in the domain.
+- `caja ask -f shop.caja --universe data.json universe`, and the same for an executable. It gives the universe as JSON, or exit code 4 with what is wrong. `describe` lists the laws.
+- An empty universe that breaks a law is a mistake in the domain.
 
-**Done when** a file with a broken rule of each kind is refused with every reason, a valid one comes back unchanged, and that answer can be read again.
+**Done when** a file with a broken rule, one about a part, and a broken law is refused with every reason, a valid one comes back unchanged, and that answer can be read again.
 
 ## Phase 16: Shared memory
 
@@ -399,7 +399,7 @@ Each thread of a server has a copy of the program, and Caja values don't change.
 - `universe` as a tool, and as `GET /universe` and `GET /universe/Invoice`. Long lists come in parts, so that they fit into the answer to an agent.
 - `generate` doesn't change. An agent passes the samples that it wants to keep to `add`, so the format of the samples has to fit there without rewriting them.
 - `./shop --universe data.json` checks the file before anything is exposed, and doesn't start if it's wrong. Without `exposeMCP` or `exposeHTTP`, the option is refused.
-- A domain without a universe section has a universe too, only without rules for all of it.
+- A domain without laws has a universe too.
 - All tools stay marked as read-only for agents, except for `add`.
 - A limit for the size, with a message that says so.
 
@@ -408,7 +408,7 @@ Each thread of a server has a copy of the program, and Caja values don't change.
 ## Phase 18: Changing the code
 
 - `caja run --watch` takes the universe from the old program and gives it to the new one, also if the code was broken in between.
-- The new program keeps what is still valid, and lists the rest on standard error with the reasons. If a rule for the whole universe is broken after that, it starts empty and says why.
+- The new program keeps what is still valid, and lists the rest on standard error with the reasons. If a law is broken after that, it starts empty and says why.
 - Agents hear about it too: the next answer of `universe` says what was left out.
 - What happens if the program fails, instead of being stopped, is decided here.
 
@@ -416,7 +416,7 @@ Each thread of a server has a copy of the program, and Caja values don't change.
 
 ## Phase 19: Real universes
 
-- The three models get rules for their universe, such as unique numbers of invoices and orders, and a file to start with.
+- The three models get laws, such as unique numbers of invoices and orders, and a file to start with.
 - An agent gets only the MCP tools, and has to build a consistent universe, answer questions about it, and explain why something can't be added. Two agents do it together over HTTP.
 - The time for an addition is measured with 100, 10,000 and 100,000 instances. The limit of phase 17 follows from that.
 
@@ -447,5 +447,5 @@ Each thread of a server has a copy of the program, and Caja values don't change.
 
 - **The refactoring branch.** `refactor/project-structure` may move the files that phases 1 to 5 change. Merging it first, or between two phases, is easier than at the end.
 - **Generic code in the library.** Generics are erased in the IL. The prototype shows that lists of different rules work, but not yet with shapes made by the compiler.
-- **Rules for a whole universe are slow by nature.** Each addition runs them again for everything, and finding two equal numbers can compare each instance with each other. Phase 19 measures whether that's enough for what agents need.
+- **Laws are slow by nature.** Each addition runs them again for everything, and finding two equal numbers can compare each instance with each other. Phase 19 measures whether that's enough for what agents need.
 - **A changing protocol.** MCP changed a lot this year. Its code stays in one Rust module, apart from the questions and answers.

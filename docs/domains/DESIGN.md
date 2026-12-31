@@ -318,32 +318,44 @@ It lives in memory while the program runs, and is empty at first, unless the pro
 
 **`add` takes one instance or several, of any concepts.** It adds all or none. A payment and its invoice may only be valid together, so they have to be able to come together.
 
-**It says what it didn't check,** as `verify` does. A rule that takes several concepts, such as `paymentMatches(payment, invoice)`, can't be checked here, because nobody says which payment belongs to which invoice. That's what the next part is for.
+**It says what it didn't check,** as `verify` does. A rule that takes several concepts, such as `paymentMatches(payment, invoice)`, can't be checked here, because nobody says which payment belongs to which invoice. Laws are for that.
 
-### Rules for the whole universe
+**It also checks the parts of an instance.** A rule about an item runs for each item of an order, wherever it is in there. `verify` only lists such a rule as not checked. For a universe that isn't enough: an order with 500 of a product would get in.
 
-Valid instances can still contradict each other. Rules about all of them get a section of their own:
+### Laws: rules for the whole universe
+
+Valid instances can still contradict each other. What has to be true for all of them together is a law, in a section of its own:
 
 ```
-const numbersAreUnique = fn(invoices: [Invoice]) -> Boolean { ... }
-const paymentsHaveInvoices = fn(payments: [Payment], invoices: [Invoice]) -> Boolean { ... }
+@description("No two orders have the same number")
+const ordersAreUnique = fn(orders: [Order]) -> Boolean { ... }
 
-const accounting = subdomain("Accounting", finance) {
-	concepts {
-		concept(::Invoice)
-		concept(::Payment)
-	}
-	universe {
-		rule(::numbersAreUnique)
-		rule(::paymentsHaveInvoices)
+@description("Only adults buy products for adults")
+const adultsOnly = fn(orders: [Order], customers: [Customer], products: [Product]) -> Boolean { ... }
+
+const sales = subdomain("Sales", shop) {
+	concepts { concept(::Order) }
+	rules { rule(::hasItems) }
+	laws {
+		law(::ordersAreUnique)
+		law(::adultsOnly)
 	}
 }
 ```
+
+| | Takes | Is about |
+|---|---|---|
+| Rule | An order | One order, alone |
+| Law | All orders, customers and products | How they fit together |
 
 - Each parameter is a list of a concept, and gets all instances of it, with the new ones.
 - They run before something is added. If one is broken, nothing is added.
 - An empty universe has to satisfy them.
 - They're not in `rules`, because a rule there can take a list too, such as the payments of a single invoice. Only the designer knows which of the two is meant.
+
+**A law can use a rule.** `isOldEnough(customer, product, day)` can't be checked alone, since nobody says who bought what. `adultsOnly` finds the customer and the products of each order, and calls it for them.
+
+**The universe belongs to everything that is exposed together.** So a law can connect concepts of several domains, and its place says nothing about when it runs. One that connects subdomains fits best into the domain above them. If they are in several files, their types need a file without a domain, because the subdomains import the one above, and files can't import each other.
 
 ### A set, without duplicates
 
@@ -378,17 +390,17 @@ The file has a list for each concept, by its full name. It's read strictly, and 
 - **`exposeHTTP`:** all who ask share one universe, on all threads. Additions happen one after the other, so two that contradict each other can't both get in.
 - **`exposeMCP`:** each agent starts its own copy of the program, and so has its own universe. A program that exposes both ways has one.
 - **`caja ask`** runs the program for each question, so nothing stays. It can only ask about a file.
-- **`caja run --watch`** passes the universe on to the changed program, which checks it again. It keeps the instances that are still valid, and lists the others: "this change makes 3 invoices invalid". If the rest then breaks a rule for the whole universe, it starts empty and says why.
+- **`caja run --watch`** passes the universe on to the changed program, which checks it again. It keeps the instances that are still valid, and lists the others: "this change makes 3 invoices invalid". If the rest then breaks a law, it starts empty and says why.
 
 **Agents that need the same universe connect to the same server,** at `/mcp`. There is no way to share it between programs that agents start for themselves: each is a process of its own, and a universe that belongs to one of them would be gone with its agent. So the designer decides with the line in the code: `exposeMCP` is for trying things out alone, and `exposeHTTP` for working on the same data.
 
-**Rules, actions and generators don't see the universe,** except for the rules in its own section, which get it as arguments. So their answers still depend only on what they're given.
+**Rules, actions and generators don't see the universe.** Only laws get it, as arguments. So all answers still depend only on what they're given.
 
 ### Still open for the universe
 
 1. **Changing and removing.** Both need a way to say which invoice is meant, such as a field that identifies a concept. Not in the first version.
 2. **Rules that use the clock.** What was valid when it was added may not be tomorrow. Checking again when someone asks would be exact, but slow.
-3. **A limit.** Every addition runs the rules for the whole universe, and with HTTP others can fill the memory.
+3. **A limit.** Every addition runs the laws for the whole universe, and with HTTP others can fill the memory.
 4. **Generators that build on it,** such as one that makes a payment for an invoice that is there.
 
 ## Decisions, and what we didn't choose
@@ -410,7 +422,7 @@ The file has a list for each concept, by its full name. It's read strictly, and 
 | Adding to the universe only with `add` | Adding whatever was verified or generated, or an option of `generate` | Asking changes nothing, and `generate` stays read-only for agents |
 | Not starting with a universe that isn't valid | Starting with an empty one | Nobody mistakes "refused" for "nothing there" |
 | Sharing a universe over HTTP only | A command that connects standard input to a server, or a shared file | There is one owner, and MCP over HTTP exists already |
-| A section for rules about the universe | Finding them by their parameters | A rule about one invoice can take a list too |
+| `laws { law(...) }` | `universe { rule(...) }`, or finding them by their parameters | "Universe" only means the data. A rule about one invoice can take a list too |
 | Written generators | Samples made by Caja | The designer knows what is realistic |
 
 ## What we tried
