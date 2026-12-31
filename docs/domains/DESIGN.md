@@ -2,7 +2,7 @@
 
 A Caja program holds business rules. This design lets people and agents ask a program about them: what is a valid balance sheet, is this one valid, and can you give me an example?
 
-**Status:** implemented, except for [the universe](#the-universe), which phases 15 to 19 of the plan build. It says what we want and why. [PLAN.md](PLAN.md) has the phases, and what turned out differently.
+**Status:** implemented, except for [the universe](#the-universe), which phases 15 to 20 of the plan build. It says what we want and why. [PLAN.md](PLAN.md) has the phases, and what turned out differently.
 
 ## The goal
 
@@ -400,8 +400,9 @@ The file has a list for each concept, by its full name. It's read strictly, and 
 
 1. **Changing and removing.** Both need a way to say which invoice is meant, such as a field that identifies a concept. Not in the first version.
 2. **Rules that use the clock.** What was valid when it was added may not be tomorrow. Checking again when someone asks would be exact, but slow.
-3. **A limit.** Every addition runs the laws for the whole universe, and with HTTP others can fill the memory.
-4. **Generators that build on it,** such as one that makes a payment for an invoice that is there.
+3. **A limit.** Every addition runs the laws that it can break for the whole universe, and with HTTP others can fill the memory. Laws that look things up in a set are fast enough for 100,000 instances. Those that compare every pair aren't for 10,000.
+4. **A smaller sample of it.** Some orders without their customers would break the laws. What was there after an earlier addition is always consistent, since the laws were checked then. But a file is a single addition.
+5. **Generators that build on it,** such as one that makes a payment for an invoice that is there.
 
 ## Decisions, and what we didn't choose
 

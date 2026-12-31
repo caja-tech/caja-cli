@@ -2,7 +2,7 @@
 
 This plan builds what [DESIGN.md](DESIGN.md) describes: Caja programs that answer questions about their own rules, from the command line, over MCP and over HTTP.
 
-**Status:** phases 1 to 14 are implemented. Phases 11 to 14 came later, and replace parts of phases 8 and 9. Phases 15 to 19 are for [the universe](DESIGN.md#the-universe).
+**Status:** phases 1 to 14 are implemented. Phases 11 to 14 came later, and replace parts of phases 8 and 9. Phases 15 to 20 are for [the universe](DESIGN.md#the-universe), and begin with a library that its laws need.
 
 ## Rules
 
@@ -32,11 +32,12 @@ The rules of the [runtime's plan](../runtime/PLAN.md) apply here too:
 | 12. MCP for any program | The built-in module `mcp` | 11 | Large |
 | 13. `exposeMCP` | The designer decides, and `caja run --watch` keeps agents connected | 12 | Medium |
 | 14. `exposeHTTP` | The same for HTTP, with `/mcp` | 13 | Large |
-| 15. Checking a universe | `laws { ... }`, and `caja ask --universe data.json` | 14 | Large |
-| 16. Shared memory | A value that all threads of a program share | - | Medium |
-| 17. A living universe | `add`, and starting a server with a file | 15, 16 | Large |
-| 18. Changing the code | `caja run --watch` keeps the universe | 17 | Medium |
-| 19. Real universes | The three models with one, and what they show | 17, 18 | Medium |
+| 15. Collections | The library `@caja/collections` | - | Medium |
+| 16. Checking a universe | `laws { ... }`, and `caja ask --universe data.json` | 14, 15 | Large |
+| 17. Shared memory | A value that all threads of a program share | - | Medium |
+| 18. A living universe | `add`, and starting a server with a file | 16, 17 | Large |
+| 19. Changing the code | `caja run --watch` keeps the universe | 18 | Medium |
+| 20. Real universes | The three models with one, and what they show | 18, 19 | Medium |
 
 Phases 1 to 5 are general language features, useful without domains. Phase 7 is the first one where a program answers a question.
 
@@ -368,7 +369,31 @@ What came up while building it:
 - **Two agents can't both start a program with both ways,** since the port is taken. The package's README says so.
 - **The trial:** Claude Code answered all 32 questions correctly, over standard input as well as over HTTP with a token. Again, it said which three aren't covered.
 
-## Phase 15: Checking a universe
+## Phase 15: Collections
+
+An ordinary library, `@caja/collections`, in a folder of its own next to `domain`. Laws are the first who need it: with a set, "no two orders have the same number" takes 4 ms for 10,000 orders, and by comparing every pair about 7 seconds.
+
+| Part | What it has |
+|---|---|
+| Lists | `all`, `any`, `find`, `filter`, `contains`, `count`, `reversed`, `sortedBy`, `distinct`, `allDifferent`, `groupBy`, `indexBy` |
+| `Set<T>` | `setOf`, `put`, `remove`, `has`, `size`, `items`, `union`, `intersection`, `difference`, `isSubset` |
+| `Dictionary<K, V>` | A map whose keys can be any value, such as a date or a struct. Maps in Caja only take numbers and texts |
+| `Stack<T>` and `Queue<T>` | `push`, `pop` and `peek` |
+| `PriorityQueue<T>` | The smallest first, by a function that the program gives |
+
+- **Values, like all in Caja.** `put` gives a new set, and the old one is the same as before. The runtime changes it in place if nobody else has it, so filling a set with 20,000 structs took 13 ms in a trial.
+- **Equal means equal in Caja.** Sets and dictionaries find a value by its text as JSON, and then compare the values with that text. That's needed: two members of a union with the same fields have the same JSON, but aren't equal.
+- **`peek`, `pop` and `find` give `nil`** if there is nothing, instead of stopping the program.
+- **Only what is common and useful.** Linked lists aren't, because arrays share their memory already. Trees and graphs come when a program needs them.
+- **Every function has a cost,** and the README says what it is for a large collection.
+- It needs nothing from the compiler. If it does after all, that's a change of the language, with a decision of its own.
+- `@caja/domain` doesn't depend on it. Laws and rules import it like any program.
+
+**It will move.** This repository has several libraries now: `ui`, `js`, `siriguela`, `domain` and this one. They get a repository of their own later, and are published on npm from there. So its tests are Caja programs with their expected output, inside of its folder, which don't need the Go tests of this repository to make sense.
+
+**Done when** each function has a program with results written by hand, also for empty collections, structs, dates and unions, random operations on a set and a dictionary give the same as slow versions with lists, and 100,000 values take less than a second.
+
+## Phase 16: Checking a universe
 
 Everything about a universe that needs no memory between questions, so it can be tried on the command line first.
 
@@ -378,10 +403,11 @@ Everything about a universe that needs no memory between questions, so it can be
 - Duplicates are dropped while reading, and counted in the answer.
 - `caja ask -f shop.caja --universe data.json universe`, and the same for an executable. It gives the universe as JSON, or exit code 4 with what is wrong. `describe` lists the laws.
 - An empty universe that breaks a law is a mistake in the domain.
+- If the time limit ends a law, the message names it, so that its designer knows what to improve.
 
 **Done when** a file with a broken rule, one about a part, and a broken law is refused with every reason, a valid one comes back unchanged, and that answer can be read again.
 
-## Phase 16: Shared memory
+## Phase 17: Shared memory
 
 Each thread of a server has a copy of the program, and Caja values don't change. So the runtime has to hold what all of them share. It shouldn't know what a universe is, as with `mcp` and `http.listen`.
 
@@ -393,10 +419,12 @@ Each thread of a server has a copy of the program, and Caja values don't change.
 
 **Done when** many tasks on all threads add values at the same time, none is lost or there twice, and two that contradict each other never both get in.
 
-## Phase 17: A living universe
+## Phase 18: A living universe
 
 - `add` as a tool, and as `POST /add`. It takes instances in the format of the file, adds all or none, and says what was new, what was there already, and what wasn't checked.
-- `universe` as a tool, and as `GET /universe` and `GET /universe/Invoice`. Long lists come in parts, so that they fit into the answer to an agent.
+- Only the laws that take a concept with new instances run. Adding a customer can't break a law about orders alone.
+- Each law runs once for each `add`, however many instances are in it. The description of the tool tells agents to add many at once.
+- `universe` as a tool, and as `GET /universe` and `GET /universe/Invoice`. Over HTTP, the whole universe is one download. As a tool, long lists come in parts, because a large answer uses up what an agent can keep in mind.
 - `generate` doesn't change. An agent passes the samples that it wants to keep to `add`, so the format of the samples has to fit there without rewriting them.
 - `./shop --universe data.json` checks the file before anything is exposed, and doesn't start if it's wrong. Without `exposeMCP` or `exposeHTTP`, the option is refused.
 - A domain without laws has a universe too.
@@ -405,7 +433,7 @@ Each thread of a server has a copy of the program, and Caja values don't change.
 
 **Done when** the same random additions give the same universe over `exposeMCP`, at the HTTP addresses and at `/mcp`, several agents at once never make it invalid, and a saved universe starts a new program.
 
-## Phase 18: Changing the code
+## Phase 19: Changing the code
 
 - `caja run --watch` takes the universe from the old program and gives it to the new one, also if the code was broken in between.
 - The new program keeps what is still valid, and lists the rest on standard error with the reasons. If a law is broken after that, it starts empty and says why.
@@ -414,11 +442,11 @@ Each thread of a server has a copy of the program, and Caja values don't change.
 
 **Done when** a changed rule leaves out exactly the instances that break it, a changed concept those that don't fit any more, and nothing is lost by a typing mistake that is fixed later.
 
-## Phase 19: Real universes
+## Phase 20: Real universes
 
 - The three models get laws, such as unique numbers of invoices and orders, and a file to start with.
 - An agent gets only the MCP tools, and has to build a consistent universe, answer questions about it, and explain why something can't be added. Two agents do it together over HTTP.
-- The time for an addition is measured with 100, 10,000 and 100,000 instances. The limit of phase 17 follows from that.
+- The time for an addition is measured with 100, 10,000 and 100,000 instances. The limit of phase 18 follows from that.
 
 **Done when** the universes are valid after all of it, and the agents' answers are right.
 
@@ -434,12 +462,12 @@ Each thread of a server has a copy of the program, and Caja values don't change.
 | Constrained types | A problem while reading, phase 4 |
 | Protection | Local by default, a token, a time limit, phases 8 and 9 |
 | Commands before building | `caja ask`, phase 7 |
-| Rules of a universe that use the clock | Checked when something is added or loaded, and not again. `describe` marks them, phase 15 |
+| Rules of a universe that use the clock | Checked when something is added or loaded, and not again. `describe` marks them, phase 16 |
 | Dates and random values | Allowed. `describe` marks an action or rule that uses them, because its answer can change |
 
 ## Not in this plan
 
-- Changing or removing instances of a universe, and generators that use what is there. See "Still open for the universe" in the design.
+- Changing or removing instances of a universe, smaller samples of one, and generators that use what is there. See "Still open for the universe" in the design.
 - Annotations that Caja itself reads, searching for counterexamples, and an MCP server in `caja` for writing programs. See "Later" in the design.
 - **Lines that start with `-` in a block.** They're joined to the line above, so `x` followed by `-x` is one item, `x - x`. That's an existing problem of every block, and deserves its own fix.
 
@@ -447,5 +475,6 @@ Each thread of a server has a copy of the program, and Caja values don't change.
 
 - **The refactoring branch.** `refactor/project-structure` may move the files that phases 1 to 5 change. Merging it first, or between two phases, is easier than at the end.
 - **Generic code in the library.** Generics are erased in the IL. The prototype shows that lists of different rules work, but not yet with shapes made by the compiler.
-- **Laws are slow by nature.** Each addition runs them again for everything, and finding two equal numbers can compare each instance with each other. Phase 19 measures whether that's enough for what agents need.
+- **A badly written law is slow.** Each addition runs it again for everything. Measured with small structs: a law that looks up what it needs takes 46 ms for 100,000 orders, and one that compares every pair 0.6 seconds for 3,000. Memory isn't the problem, at about 250 bytes for each. Phase 15 makes the fast way the easy one, and phase 20 measures real models.
+- **Moving the libraries out.** The compiler relies on parts of `@caja/domain`, and tests here use `ui`, `js` and `siriguela`. In another repository, a change to both needs two steps, and these tests need a published version or a copy.
 - **A changing protocol.** MCP changed a lot this year. Its code stays in one Rust module, apart from the questions and answers.
