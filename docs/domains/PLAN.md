@@ -34,7 +34,7 @@ The rules of the [runtime's plan](../runtime/PLAN.md) apply here too:
 | 14. `exposeHTTP` | The same for HTTP, with `/mcp` | 13 | Large |
 | 15. Checking a universe | `universe { ... }`, and `caja ask --universe data.json` | 14 | Large |
 | 16. Shared memory | A value that all threads of a program share | - | Medium |
-| 17. A living universe | `add`, `keep`, and starting a server with a file | 15, 16 | Large |
+| 17. A living universe | `add`, and starting a server with a file | 15, 16 | Large |
 | 18. Changing the code | `caja run --watch` keeps the universe | 17 | Medium |
 | 19. Real universes | The three models with one, and what they show | 17, 18 | Medium |
 
@@ -397,10 +397,10 @@ Each thread of a server has a copy of the program, and Caja values don't change.
 
 - `add` as a tool, and as `POST /add`. It takes instances in the format of the file, adds all or none, and says what was new, what was there already, and what wasn't checked.
 - `universe` as a tool, and as `GET /universe` and `GET /universe/Invoice`. Long lists come in parts, so that they fit into the answer to an agent.
-- `keep` for `generate`. Samples that are there already or break a rule for the whole universe are skipped. Together with `invalid` or `breaks` it's refused.
+- `generate` doesn't change. An agent passes the samples that it wants to keep to `add`, so the format of the samples has to fit there without rewriting them.
 - `./shop --universe data.json` checks the file before anything is exposed, and doesn't start if it's wrong. Without `exposeMCP` or `exposeHTTP`, the option is refused.
 - A domain without a universe section has a universe too, only without rules for all of it.
-- `verify`, `describe` and `universe` stay marked as read-only for agents. `add` isn't, and `generate` can't be any more, because of `keep`. Clients may then ask their user before each call.
+- All tools stay marked as read-only for agents, except for `add`.
 - A limit for the size, with a message that says so.
 
 **Done when** the same random additions give the same universe over `exposeMCP`, at the HTTP addresses and at `/mcp`, several agents at once never make it invalid, and a saved universe starts a new program.

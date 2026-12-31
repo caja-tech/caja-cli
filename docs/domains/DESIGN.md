@@ -310,11 +310,11 @@ It lives in memory while the program runs, and is empty at first, unless the pro
 | Question | What it does to the universe |
 |---|---|
 | `verify` | Nothing, as today |
-| `generate` | Nothing, unless it's asked to keep the samples: `keep: true` |
+| `generate` | Nothing. Whoever wants to keep the samples passes them to `add` |
 | `add` (new) | Verifies instances and adds them, or says which rules they break |
 | `universe` (new) | Nothing. It returns all instances, or those of one concept |
 
-**Adding is always explicit.** Agents verify data to try something out. If that alone added it, ten variants of one invoice would all stay, and asking would change the next answer. `add` is the only question that is there to change something, and `keep` the only option.
+**Adding is always explicit.** Agents verify data to try something out. If that alone added it, ten variants of one invoice would all stay, and asking would change the next answer. `add` is the only question that changes something. So agents can still use all others without asking their user.
 
 **`add` takes one instance or several, of any concepts.** It adds all or none. A payment and its invoice may only be valid together, so they have to be able to come together.
 
@@ -347,7 +347,7 @@ const accounting = subdomain("Accounting", finance) {
 
 ### A set, without duplicates
 
-The instances of a concept are a set: the same value is there once. Adding it again is no error, and the answer says that it was there already. `generate` with `keep` goes on to the next seed for a sample that is there or doesn't fit.
+The instances of a concept are a set: the same value is there once. Adding it again is no error, and the answer says that it was there already.
 
 - **Same means equal in Caja:** every field is equal. The order of the fields in the JSON doesn't matter, and `1.0` is `1`.
 - **A hash set finds a value quickly,** however many there are. Different values can have the same hash. Then the set compares the values themselves, and keeps both. The hash never leaves the runtime: it isn't in the JSON, and nobody can use it as an id.
@@ -407,7 +407,7 @@ The file has a list for each concept, by its full name. It's read strictly, and 
 | Annotations are functions | A fixed list of annotations | Users can create their own |
 | Refusing programs with effects | Running them anyway | A question must only answer |
 | One MCP tool for each action | A single `run` tool | Agents see its description and parameters |
-| Adding to the universe with `add` or `keep` | Adding whatever was verified or generated | Asking changes nothing |
+| Adding to the universe only with `add` | Adding whatever was verified or generated, or an option of `generate` | Asking changes nothing, and `generate` stays read-only for agents |
 | Not starting with a universe that isn't valid | Starting with an empty one | Nobody mistakes "refused" for "nothing there" |
 | Sharing a universe over HTTP only | A command that connects standard input to a server, or a shared file | There is one owner, and MCP over HTTP exists already |
 | A section for rules about the universe | Finding them by their parameters | A rule about one invoice can take a list too |
