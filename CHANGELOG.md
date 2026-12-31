@@ -43,13 +43,13 @@ All notable changes to the Caja Language and CLI will be documented in this file
 - **The universe outlives a change of the code**: with `caja run --watch`, the changed program keeps the instances that are still valid, and says which it leaves out and why. They come back when a later change makes them valid again.
 - **Texts for the next program**: with `caja run --watch`, `restart.keep("name", text)`, in the new built-in module `restart`, leaves a text for the program that takes over after a change, which gets it with `restart.kept("name")`.
 - **Values of any type**: `(::Order).hold(order)` gives a `reflection.Value`, and `(::total).callHeld(arguments)` calls a function with such values, without JSON in between.
-- **`inside` in shapes**: `(::Order).inside(order)` lists the values of declared types in a value, with their type, their JSON and where they are.
+- **`inside` in shapes**: `(::Order).inside(order)` lists the values of declared types in a value, with their type, their JSON, where they are, and a `value` for `callHeld`.
 - **`@caja/collections`**, a new package: sets, dictionaries with any key, stacks, queues and priority queues, and functions for lists such as `filter`, `sortedBy`, `distinct` and `groupBy`.
 - **Domains over HTTP**: with `exposeHTTP(shop)` in the code, the program answers `GET /describe` and `POST /verify/Order`, `/run/totalOf` and `/generate/Order` with JSON, and agents over MCP at `/mcp`. Only this machine can reach it. `host: "0.0.0.0"` opens it for others, who need the token in `CAJA_ORACLE_TOKEN`, unless it has `isPublic: true`. Other websites are always refused.
 - **Who can reach a server**: `http.listen` takes `host`, `tokenVariable`, `isPublic` and `onlyOwnSite`. Without them it's open to everybody, as before.
 - **`http.reportErrors(seconds)`** is middleware that answers a failure, or a request that takes too long, with status 500 and the error as JSON.
 - **Tools for agents over HTTP**: `router.post("/mcp", mcp.handler(tools))` offers what `mcp.listen` does as a route of a server.
-- **Three complete models** in `domain/examples`: trips, accounting and orders, each with questions and answers.
+- **Three complete models** in `domain/examples`: trips, accounting and orders, each with laws, a universe to start with, and questions and answers.
 - **`verify` tells more**: rules about a part of the data, such as the items of an order, and about a union that it belongs to are listed as not checked, with what they need.
 - **More in shapes**: `id` and `resultId` tell types with the same name apart, `parts` lists the types inside of one, and `effects` lists what a function does outside of the program.
 - **Watching**: `caja run --watch` and `caja listen --watch` start the program again when the script or a module that it imports changes. If the new code doesn't compile, the error is shown and the last program keeps running.

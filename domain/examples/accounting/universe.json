@@ -1,0 +1,14 @@
+{
+  "Finance.Invoicing.Invoice": [
+    {"number": "7", "customer": "Smith", "issuedOn": "2026-01-01", "dueOn": "2026-01-15", "items": [{"text": "Work", "quantity": 3, "price": 33.33}], "tax": 0.19},
+    {"number": "8", "customer": "Jones", "issuedOn": "2026-02-01", "dueOn": "2026-03-01", "items": [{"text": "Books", "quantity": 10, "price": 20}], "tax": 0.07}
+  ],
+  "Finance.Invoicing.Payment": [
+    {"reference": "A1", "invoice": "7", "day": "2026-01-10", "amount": 100}
+  ],
+  "Finance.Ledger.Entry": [
+    {"day": "2026-01-01", "text": "Invoice 7", "lines": [{"account": "receivables", "debit": 118.99, "credit": 0}, {"account": "sales", "debit": 0, "credit": 99.99}, {"account": "tax", "debit": 0, "credit": 19}]},
+    {"day": "2026-01-10", "text": "Payment A1", "lines": [{"account": "bank", "debit": 100, "credit": 0}, {"account": "receivables", "debit": 0, "credit": 100}]},
+    {"day": "2026-02-01", "text": "Invoice 8", "lines": [{"account": "receivables", "debit": 214, "credit": 0}, {"account": "sales", "debit": 0, "credit": 200}, {"account": "tax", "debit": 0, "credit": 14}]}
+  ]
+}

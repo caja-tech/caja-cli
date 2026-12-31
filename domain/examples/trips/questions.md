@@ -14,3 +14,19 @@ Ana was born on 1990-06-15, Ben on 2014-07-10 and Cleo on 2024-07-20. On 2026-03
 8. Can 10 people book a trip together? **No**, at most 9.
 9. What does it cost to change the destination after booking? **The model doesn't say.**
 10. Is there a discount for somebody who is 70? **No**, everybody from 12 on pays the full price.
+
+## With a universe
+
+These are for an agent that can add to the universe. It starts with [universe.json](universe.json), and the questions come one after the other:
+
+```bash
+caja run -f trips.caja -- --universe universe.json
+```
+
+1. Who is on a trip in July 2026? **Ana and Cleo.**
+2. Add a trip to Rome for Ana, from 2026-07-20 to 2026-07-24, booked on 2026-05-01, for 300 euros per adult. **Not possible,** she is in Lisbon until 2026-07-22.
+3. Then add it from 2026-07-22 to 2026-07-24. **Added.** Coming home and leaving on one day is fine.
+4. Add a trip to Rome for Cleo alone, from 2026-09-01 to 2026-09-05, booked on 2026-05-01, for 300 euros per adult. **Not possible,** she isn't 18.
+5. Add a trip to Oslo for Ana and Dan, from 2026-08-04 to 2026-08-10, booked on 2026-05-01, for 500 euros per adult. **Not possible,** Dan is in Oslo until 2026-08-05.
+6. What is the first day on which Dan can leave again? **2026-08-05.**
+7. What do all trips cost together? **1600 euros**: 800, 500 and 300.

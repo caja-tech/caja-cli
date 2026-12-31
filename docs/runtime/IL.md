@@ -479,7 +479,7 @@ The last row compiles to `is` and `check`, and the others to `cast.to`.
 .type struct reflection.Shape { name: String, id: String, parts: [String], fields: [reflection.Field], schema: String, read: fn(String) -> reflection.Reading, inside: fn(Any) -> [reflection.Part], hold: fn(Any) -> reflection.Reading, hidden annotations: (fn() -> [Any])? }
 .type struct reflection.FunctionShape { name: String, parameters: [reflection.Field], result: String, resultId: String, effects: [String], schema: String, call: fn(String) -> reflection.Reading, callHeld: fn({String: [reflection.Value]}) -> reflection.Reading, hidden annotations: (fn() -> [Any])? }
 .type struct reflection.Reading { value: Any, problem: String? }
-.type struct reflection.Part { path: String, id: String, json: String }
+.type struct reflection.Part { path: String, id: String, json: String, value: reflection.Value }
 .type struct reflection.Constant { name: String, kind: String, value: Any, hidden annotations: (fn() -> [Any])? }
 .type struct reflection.JSON { text: String }
 .type struct reflection.Value { id: String, hidden held: Any }
@@ -491,7 +491,7 @@ The compiler knows everything in them, so a shape compiles to `const`, `array`, 
 
 `hold` gives a `reflection.Value`: data together with the `id` of its type, or a problem for something that isn't data, such as a function. `callHeld` calls the function with such values. A parameter that is a list gets all values under its name, and any other needs exactly one. Their `id` has to be that of the parameter, or of its elements.
 
-`inside` gives those values: each value of a declared type inside of one, in the order of the fields. `path` is where it is, such as `.items[1].price`, so that it can go behind a name. One value can be there with several types, such as a union and its variant, or a constrained type and the one below it. Keys of a map count, except for structs, of which a map only has the text.
+`inside` gives those values: each value of a declared type inside of one, in the order of the fields. `path` is where it is, such as `.items[1].price`, so that it can go behind a name. `value` can be given to `callHeld`. One value can be there with several types, such as a union and its variant, or a constrained type and the one below it. Keys of a map count, except for structs, of which a map only has the text.
 
 `effects` has the effects of the function (section 9), also through others that it calls. They are known only when all of the code is, so the shape calls a function such as `@shop.total.effects`, which returns them. For a function without effects there is just an empty array.
 

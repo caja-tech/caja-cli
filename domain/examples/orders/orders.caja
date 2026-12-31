@@ -1,6 +1,7 @@
 import "array"
 import "date"
-import { description, domain, concepts, concept, rules, rule, actions, action, generators, generator, exposeHTTP, exposeMCP } from "@caja/domain"
+import "map"
+import { description, domain, concepts, concept, rules, rule, laws, law, actions, action, generators, generator, exposeHTTP, exposeMCP } from "@caja/domain"
 
 enum Carrier {
 	Post = "post",
@@ -51,6 +52,13 @@ type Order struct {
 	number Number
 	items [Item]
 	state State
+}
+
+@description("What can be ordered")
+type Product struct {
+	name String
+	@description("How many we have had to sell, with those that are sold")
+	stock Number
 }
 
 @description("What can happen to an order")
@@ -138,6 +146,83 @@ const isNotFuture = fn(state: State) -> Boolean {
 	return delivered.deliveredOn <= date.today()
 }
 
+@description("A product has a name, and its stock is a whole number that isn't negative")
+const isProductPossible = fn(product: Product) -> Boolean {
+	return product.name != "" and product.stock >= 0 and product.stock % 1 == 0
+}
+
+# ---------------------------------------------------------------------
+# Laws. Each goes through the orders once, however many there are.
+# ---------------------------------------------------------------------
+
+private const areNumbersNew = fn(orders: [Order], seen: map[Number]Boolean) -> Boolean {
+	if (array.len(orders) == 0) { return true }
+	if (map.containsKey(seen, orders[0].number)) { return false }
+	let next = seen
+	next[orders[0].number] = true
+	return areNumbersNew(array.tail(orders), next)
+}
+
+@description("No two orders have the same number")
+const numbersAreUnique = fn(orders: [Order]) -> Boolean { return areNumbersNew(orders, {}) }
+
+private const areNamesNew = fn(products: [Product], seen: map[String]Boolean) -> Boolean {
+	if (array.len(products) == 0) { return true }
+	if (map.containsKey(seen, products[0].name)) { return false }
+	let next = seen
+	next[products[0].name] = true
+	return areNamesNew(array.tail(products), next)
+}
+
+@description("No two products have the same name")
+const productsAreUnique = fn(products: [Product]) -> Boolean { return areNamesNew(products, {}) }
+
+private const stockByName = fn(products: [Product], stock: map[String]Number) -> map[String]Number {
+	if (array.len(products) == 0) { return stock }
+	let next = stock
+	next[products[0].name] = products[0].stock
+	return stockByName(array.tail(products), next)
+}
+
+private const areKnown = fn(items: [Item], stock: map[String]Number) -> Boolean {
+	if (array.len(items) == 0) { return true }
+	return map.containsKey(stock, items[0].product) and areKnown(array.tail(items), stock)
+}
+
+private const areAllKnown = fn(orders: [Order], stock: map[String]Number) -> Boolean {
+	if (array.len(orders) == 0) { return true }
+	return areKnown(orders[0].items, stock) and areAllKnown(array.tail(orders), stock)
+}
+
+@description("Every item is of a product that we have")
+const itemsAreProducts = fn(orders: [Order], products: [Product]) -> Boolean {
+	return areAllKnown(orders, stockByName(products, {}))
+}
+
+private const without = fn(stock: map[String]Number, items: [Item]) -> map[String]Number {
+	if (array.len(items) == 0) { return stock }
+	let next = stock
+	let name = items[0].product
+	# itemsAreProducts is about unknown ones.
+	if (map.containsKey(next, name)) { next[name] = next[name] - items[0].quantity }
+	return without(next, array.tail(items))
+}
+
+private const leftAfter = fn(orders: [Order], stock: map[String]Number) -> map[String]Number {
+	if (array.len(orders) == 0) { return stock }
+	return leftAfter(array.tail(orders), if (isStarted(orders[0])) { stock } else { without(stock, orders[0].items) })
+}
+
+private const noneIsNegative = fn(numbers: [Number]) -> Boolean {
+	if (array.len(numbers) == 0) { return true }
+	return numbers[0] >= 0 and noneIsNegative(array.tail(numbers))
+}
+
+@description("All orders together need no more of a product than its stock. Drafts and cancelled orders don't count")
+const isInStock = fn(orders: [Order], products: [Product]) -> Boolean {
+	return noneIsNegative(map.values(leftAfter(orders, stockByName(products, {}))))
+}
+
 const makeOrder = fn(seed: Number) -> Order {
 	let items = [Item { product: "Book", quantity: 1 + seed % 3, price: 5 + seed * 7 % 40 }]
 	let draft = Order { number: seed, items: items, state: Draft { startedOn: '2026-05-01' } }
@@ -152,6 +237,7 @@ const makeOrder = fn(seed: Number) -> Order {
 const orders = domain("Orders") {
 	concepts {
 		concept(::Order)
+		concept(::Product)
 		concept(::Item)
 		concept(::State)
 		concept(::Shipped)
@@ -163,6 +249,13 @@ const orders = domain("Orders") {
 		rule(::isWorthACourier)
 		rule(::isItemPossible)
 		rule(::isNotFuture)
+		rule(::isProductPossible)
+	}
+	laws {
+		law(::numbersAreUnique)
+		law(::productsAreUnique)
+		law(::itemsAreProducts)
+		law(::isInStock)
 	}
 	actions {
 		action(::itemsPrice)

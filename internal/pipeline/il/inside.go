@@ -124,7 +124,7 @@ func (f partSearch) add(typ symbol.Symbol) {
 		})
 	default:
 		part := g.shapeStruct(partType, g.temporary, []string{
-			"path", f.path, "id", g.text(g.typeID(typ)), "json", g.native("http.toJSON", f.value),
+			"path", f.path, "id", g.text(g.typeID(typ)), "json", g.native("http.toJSON", f.value), "value", g.hold(f.value, typ),
 		})
 		g.store(f.found, g.native("array.push", f.found, part))
 		if g.hasInside(typ) {

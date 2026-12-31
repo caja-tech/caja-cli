@@ -142,6 +142,8 @@ const travel = domain("Travel") {
 
 - **It takes lists of concepts,** of any domain that is exposed with it, and gets all instances.
 - **It has to be true for empty lists.**
+- **It may break for something else at the same time.** All laws run, so one that looks up a customer has to cope with a missing one. Let another law be about that.
+- **It gets no duplicates,** because equal instances count as one. If there can be two equal ones, such as two payments of 50 euros on one day, give them a field that tells them apart.
 - **It should be fast.** One that compares each trip with each other one takes 100 times as long for 10 times as many. The sets of [@caja/collections](../collections) help, and so does its `allDifferent`.
 
 A universe is a file with all instances, in a list for each concept by its full name:
@@ -175,7 +177,8 @@ A program with `exposeMCP` or `exposeHTTP` keeps a universe in its memory. It's 
 - **`add` adds all or nothing.** If something breaks a rule or a law, the answer says what, and nothing changes. What is there already is no error.
 - **Add together what belongs together,** and as much as possible at once. Each law runs once for each `add`, if it is about a concept with new instances.
 - **As a tool, `universe` shows 100 of each concept,** and says how to get more. Over HTTP, it's all of them.
-- **There can be 100,000 instances,** and 100 million characters of JSON.
+- **There can be 100,000 instances,** and 100 million characters of JSON. With that many in the [examples](examples), one addition takes 0.3 to 1.4 seconds, and the start 4 to 6.
+- **Nothing can be changed or removed.** An order that was placed and is then paid needs a new start, with a changed file.
 - **With `exposeHTTP`, everybody shares one universe.** With `exposeMCP`, each agent starts its own program, and so has its own. Agents that work together should use `/mcp`.
 - **It's gone when the program ends.** To keep it, save it, and start with it again:
 
@@ -206,4 +209,4 @@ If anything in the file is wrong, the program says what, and doesn't start.
 
 ## Examples
 
-Three complete models are in [examples](examples), each with questions and answers: [trips](examples/trips/trips.caja), [accounting](examples/accounting/accounting.caja) in several files, and [orders](examples/orders/orders.caja) with a union for their state. The first is for agents that start it, the second is a server, and the third is both.
+Three complete models are in [examples](examples), each with laws, a `universe.json` to start with, and questions and answers: [trips](examples/trips/trips.caja), [accounting](examples/accounting/accounting.caja) in several files, and [orders](examples/orders/orders.caja) with a union for their state. The first is for agents that start it, the second is a server, and the third is both.

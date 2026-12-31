@@ -904,11 +904,14 @@ private const namesAt = fn(broken: [Break], where: String, names: [String] = [])
 	return if (last.where == where) { namesAt(broken, where, array.push(names, "${last.domain}.${last.name}")) } else { names }
 }
 
-private const checkRules = fn(rules: [Rule], json: String, where: String, isOfUnion: Boolean, findings: Findings) -> Findings {
+private const checkRules = fn(rules: [Rule], json: String, held: reflection.Value, where: String, isOfUnion: Boolean, findings: Findings) -> Findings {
 	if (array.len(rules) == 0 or findings.problem != nil) { return findings }
 	let rule = rules[0]
 	let next = findings
-	let reading = rule.holds(object([pair(rule.parameters[0].name, json)]))
+	let parameter = rule.parameters[0]
+	# Reading the JSON again for every rule would take most of the time. Only a
+	# rule about another type needs it, such as a union.
+	let reading = if (parameter.id == held.id) { rule.holdsFor({ parameter.name: [held] }) } else { rule.holds(object([pair(parameter.name, json)])) }
 	if (reading.problem != nil and isOfUnion) {
 		if (!contains(next.skipped |>> ruleLabel |>> fullName, fullName(rule.label))) { next.skipped = array.push(next.skipped, rule) }
 	} else if (reading.problem != nil) {
@@ -923,25 +926,25 @@ private const checkRules = fn(rules: [Rule], json: String, where: String, isOfUn
 			next.broken = array.push(broken, found)
 		}
 	}
-	return checkRules(array.tail(rules), json, where, isOfUnion, next)
+	return checkRules(array.tail(rules), json, held, where, isOfUnion, next)
 }
 
-private const checkValue = fn(books: map[String]Rulebook, id: String, json: String, where: String, findings: Findings) -> Findings {
-	if (!map.containsKey(books, id)) { return findings }
-	let book = books[id]
-	return checkRules(book.ofUnions, json, where, true, checkRules(book.own, json, where, false, findings))
+private const checkValue = fn(books: map[String]Rulebook, json: String, held: reflection.Value, where: String, findings: Findings) -> Findings {
+	if (!map.containsKey(books, held.id)) { return findings }
+	let book = books[held.id]
+	return checkRules(book.ofUnions, json, held, where, true, checkRules(book.own, json, held, where, false, findings))
 }
 
 private const checkParts = fn(books: map[String]Rulebook, parts: [reflection.Part], where: String, findings: Findings) -> Findings {
 	if (array.len(parts) == 0) { return findings }
 	let part = parts[0]
-	return checkParts(books, array.tail(parts), where, checkValue(books, part.id, part.json, where + part.path, findings))
+	return checkParts(books, array.tail(parts), where, checkValue(books, part.json, part.value, where + part.path, findings))
 }
 
 private const checkItems = fn(kind: Kind, items: [Placed], findings: Findings) -> Findings {
 	if (array.len(items) == 0) { return findings }
 	let item = items[0]
-	let next = checkValue(kind.books, kind.concept.id, item.json, item.where, findings)
+	let next = checkValue(kind.books, item.json, item.held, item.where, findings)
 	return checkItems(kind, array.tail(items), checkParts(kind.books, item.parts, item.where, next))
 }
 

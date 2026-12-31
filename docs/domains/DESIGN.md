@@ -404,11 +404,12 @@ The library keeps it in a value of the built-in module `shared`, as any program 
 
 ### Still open for the universe
 
-1. **Changing and removing.** Both need a way to say which invoice is meant, such as a field that identifies a concept. Not in the first version.
+1. **Changing and removing.** Both need a way to say which invoice is meant, such as a field that identifies a concept. Not in the first version. The model with orders shows what is missing: a placed order can't be marked as paid.
 2. **Rules that use the clock.** What was valid when it was added may not be tomorrow. Checking again when someone asks would be exact, but slow.
-3. **A limit.** Every addition runs the laws that it can break for the whole universe, and with HTTP others can fill the memory. Laws that look things up in a set are fast enough for 100,000 instances. Those that compare every pair aren't for 10,000. For now, a universe can have 100,000 instances and 100 million characters of JSON.
+3. **A limit.** Every addition runs the laws that it can break for the whole universe, and with HTTP others can fill the memory. Laws that look things up in a set are fast enough for 100,000 instances. Those that compare every pair aren't for 10,000. So a universe can have 100,000 instances and 100 million characters of JSON. In the three models, an addition then takes 0.3 to 1.4 seconds.
 4. **A smaller sample of it.** Some orders without their customers would break the laws. What was there after an earlier addition is always consistent, since the laws were checked then. But a file is a single addition.
 5. **Generators that build on it,** such as one that makes a payment for an invoice that is there.
+6. **Questions about all of it,** such as "what is left of each product?". An action only gets what it's given, so agents read the universe and add it up themselves. That works for a few instances, and not for 10,000.
 
 ## Decisions, and what we didn't choose
 

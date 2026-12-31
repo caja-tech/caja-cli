@@ -1,0 +1,41 @@
+import "log"
+import "reflection"
+# What inside finds can be given to functions as it is, without its JSON.
+define Email constraints String with: fn(text: String) -> Boolean { return text != "" }
+enum Size { Small = "small" }
+type Paid struct { on Date }
+type Open struct { days Number }
+union State = Paid | Open
+type Item struct {
+	price Number
+	size Size?
+}
+type Order struct {
+	email Email
+	state State
+	items [Item]
+}
+const double = fn(item: Item) -> Number { return item.price * 2 }
+const daysOf = fn(state: State) -> Number {
+	let open = state is Open
+	return if (open == nil) { 0 } else { open.days }
+}
+const next = fn(open: Open) -> Number { return open.days + 1 }
+const greet = fn(email: Email) -> String { return "Hello ${email}" }
+const isSmall = fn(size: Size) -> Boolean { return size == Size.Small }
+const show = fn<R>(name: String, parts: [reflection.Part], of: reflection.FunctionShape<R>) {
+	log.info(name, parts |>> fn(part: reflection.Part) -> String {
+		let reading = of.callHeld({ of.parameters[0].name: [part.value] })
+		return "\n${part.path} ${part.value.id == part.id} ${reading.value} ${reading.problem}"
+	})
+}
+const email: Email? = "a@b"
+if (email != nil) {
+	const order = Order { email: email, state: Open { days: 3 }, items: [Item { price: 0.1, size: nil }, Item { price: 5, size: Size.Small }] }
+	const parts = (::Order).inside(order)
+	show("double", parts, ::double)
+	show("daysOf", parts, ::daysOf)
+	show("next", parts, ::next)
+	show("greet", parts, ::greet)
+	show("isSmall", parts, ::isSmall)
+}

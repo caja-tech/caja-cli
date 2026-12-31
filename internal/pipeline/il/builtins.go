@@ -511,7 +511,7 @@ var builtinFields = map[Named][]string{
 	"reflection.FunctionShape": {"name", "parameters", "result", "resultId", "effects", "schema", "call", "callHeld"},
 	"reflection.Field":         {"name", "kind", "id"},
 	"reflection.Reading":       {"value", "problem"},
-	"reflection.Part":          {"path", "id", "json"},
+	"reflection.Part":          {"path", "id", "json", "value"},
 	"reflection.Constant":      {"name", "kind", "value"},
 	"reflection.JSON":          {"text"},
 	"reflection.Value":         {"id"},

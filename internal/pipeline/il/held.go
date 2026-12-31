@@ -30,12 +30,17 @@ func (g *generator) holdFunction(typ symbol.Symbol) *Function {
 		// Others may keep it in shared memory.
 		g.returnProblem(g.text("only data can be held, and " + found.String() + " isn't"))
 	} else {
-		held := g.newRegister("", g.builtinStruct(heldType))
-		g.emit("struct", Register(held), Operand(heldType)+" "+Pairs([]string{"id", g.text(g.typeID(typ)), heldField, value}))
-		g.returnReading(held)
+		g.returnReading(g.hold(value, typ))
 	}
 	g.leave()
 	return function
+}
+
+// hold makes a reflection.Value of a value.
+func (g *generator) hold(value string, typ symbol.Symbol) string {
+	held := g.newRegister("", g.builtinStruct(heldType))
+	g.emit("struct", Register(held), Operand(heldType)+" "+Pairs([]string{"id", g.text(g.typeID(typ)), heldField, value}))
+	return held
 }
 
 // callHeldFunction makes the function behind FunctionShape.callHeld.

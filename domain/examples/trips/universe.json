@@ -1,0 +1,12 @@
+{
+  "Trips.Trip": [
+    {
+      "destination": "Lisbon", "bookedOn": "2026-03-01", "departure": "2026-07-15", "homecoming": "2026-07-22", "adultPrice": 800,
+      "travelers": [{"name": "Ana", "birthday": "1990-06-15"}, {"name": "Cleo", "birthday": "2024-07-20"}]
+    },
+    {
+      "destination": "Oslo", "bookedOn": "2026-04-10", "departure": "2026-08-01", "homecoming": "2026-08-05", "adultPrice": 500,
+      "travelers": [{"name": "Dan", "birthday": "1985-02-03"}]
+    }
+  ]
+}

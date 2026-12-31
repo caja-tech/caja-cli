@@ -1,6 +1,7 @@
 import "array"
 import "date"
-import { description, domain, concepts, concept, rules, rule, actions, action, generators, generator, exposeMCP } from "@caja/domain"
+import "map"
+import { description, domain, concepts, concept, rules, rule, laws, law, actions, action, generators, generator, exposeMCP } from "@caja/domain"
 
 @description("Somebody who goes on a trip")
 type Traveler struct {
@@ -65,8 +66,46 @@ const hasAdult = fn(trip: Trip) -> Boolean {
 @description("The price isn't negative")
 const hasPrice = fn(trip: Trip) -> Boolean { return trip.adultPrice >= 0 }
 
-@description("A traveler is born before the trip starts")
-const isBorn = fn(traveler: Traveler, trip: Trip) -> Boolean { return traveler.birthday <= trip.departure }
+private const areBorn = fn(travelers: [Traveler], day: Date) -> Boolean {
+	if (array.len(travelers) == 0) { return true }
+	return travelers[0].birthday <= day and areBorn(array.tail(travelers), day)
+}
+
+@description("Everybody is born before the trip starts, or on that day")
+const everybodyIsBorn = fn(trip: Trip) -> Boolean { return areBorn(trip.travelers, trip.departure) }
+
+# ---------------------------------------------------------------------
+# The law
+# ---------------------------------------------------------------------
+
+private type Stay struct {
+	from Date
+	to Date
+}
+
+private const isFree = fn(stays: [Stay], trip: Trip) -> Boolean {
+	if (array.len(stays) == 0) { return true }
+	if (stays[0].from < trip.homecoming and trip.departure < stays[0].to) { return false }
+	return isFree(array.tail(stays), trip)
+}
+
+private const keyOf = fn(traveler: Traveler) -> String { return "${traveler.birthday} ${traveler.name}" }
+
+# Compares a trip only with others of the same person, not with all trips.
+private const areFree = fn(trips: [Trip], place: Number, stays: map[String][Stay]) -> Boolean {
+	if (array.len(trips) == 0) { return true }
+	let trip = trips[0]
+	if (place == array.len(trip.travelers)) { return areFree(array.tail(trips), 0, stays) }
+	let key = keyOf(trip.travelers[place])
+	let next = stays
+	if (!map.containsKey(next, key)) { next[key] = [] }
+	if (!isFree(next[key], trip)) { return false }
+	next[key] = array.push(next[key], Stay { from: trip.departure, to: trip.homecoming })
+	return areFree(trips, place + 1, next)
+}
+
+@description("Nobody is on two trips at the same time, or twice on one. Coming home and leaving again on the same day is fine")
+const nobodyIsInTwoPlaces = fn(trips: [Trip]) -> Boolean { return areFree(trips, 0, {}) }
 
 # ---------------------------------------------------------------------
 # Actions
@@ -126,8 +165,9 @@ const trips = domain("Trips") {
 		rule(::hasTravelers)
 		rule(::hasAdult)
 		rule(::hasPrice)
-		rule(::isBorn)
+		rule(::everybodyIsBorn)
 	}
+	laws { law(::nobodyIsInTwoPlaces) }
 	actions {
 		action(::ageOn)
 		action(::priceFor)

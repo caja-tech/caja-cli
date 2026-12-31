@@ -2,7 +2,7 @@
 
 This plan builds what [DESIGN.md](DESIGN.md) describes: Caja programs that answer questions about their own rules, from the command line, over MCP and over HTTP.
 
-**Status:** phases 1 to 19 are implemented. Phases 11 to 14 came later, and replace parts of phases 8 and 9. Phases 15 to 20 are for [the universe](DESIGN.md#the-universe), and begin with a library that its laws need.
+**Status:** phases 1 to 20 are implemented. Phases 11 to 14 came later, and replace parts of phases 8 and 9. Phases 15 to 20 are for [the universe](DESIGN.md#the-universe), and begin with a library that its laws need.
 
 ## Rules
 
@@ -516,6 +516,23 @@ What came up while building it:
 - The time for an addition is measured with 100, 10,000 and 100,000 instances. The limit of phase 18 follows from that.
 
 **Done when** the universes are valid after all of it, and the agents' answers are right.
+
+What came up while building it:
+
+- **The laws** are about unique numbers, products that exist and are in stock, payments that fit their invoices, invoices that are in the ledger, and people who can't be on two trips at once. Tests go through the questions without an agent, and check after each addition that the universe is still a valid file.
+- **The trial:** Claude Code with only the MCP tools did all 23 tasks correctly, explained each refusal, and said that an order can't be changed. Two agents then sold everything that was in stock together, and two others wrote invoices and booked their payments. Both universes were valid at the end, and the numbers right. As in phase 10, the models and the questions have the same author.
+- **Rules with two concepts never counted.** "A payment names its invoice" and "nobody overpays" were rules that a universe can't check. They are laws now, and "everybody is born before the trip" takes only the trip.
+- **Equal payments counted once,** since a universe is a set. A payment now has a reference from the bank.
+- **The time,** in seconds, on one machine:
+
+| | 10,000: start | 10,000: an addition | 99,900: start | 99,900: an addition |
+|---|---|---|---|---|
+| Orders | 0.6 | 0.03 | 6.0 | 0.3 |
+| Trips | 0.7 | 0.13 | 6.1 | 1.4 |
+| Accounting | 0.4 | 0.04 | 4.1 | 0.4 |
+
+- With 100 instances, an addition takes 0.003 seconds. The limit stays at 100,000.
+- **The start took twice as long before.** For each rule, an instance was read from its JSON again. Now rules get the value itself, and what `inside` finds has one too.
 
 ## Phase 21: Comparing texts
 

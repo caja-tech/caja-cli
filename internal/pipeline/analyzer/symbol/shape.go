@@ -15,9 +15,10 @@ var (
 
 	// partSymbol is a value inside of another one.
 	partSymbol = NewStructDefSymbol("Part", nil, map[string]StructFieldSymbol{
-		"path": {Type: textSymbol},
-		"id":   {Type: textSymbol},
-		"json": {Type: textSymbol},
+		"path":  {Type: textSymbol},
+		"id":    {Type: textSymbol},
+		"json":  {Type: textSymbol},
+		"value": {Type: valueSymbol},
 	}, ReflectionModule)
 
 	shapeSymbol         = NewStructDefSymbol("Shape", []string{"T"}, shapeFields(NewGenericSymbol("T")), ReflectionModule)
