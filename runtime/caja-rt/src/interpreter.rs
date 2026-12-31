@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 use std::io::Write;
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -23,7 +24,6 @@ use crate::jobs::{End, Jobs, STEP};
 use crate::json;
 use crate::mcp::{self, Conversation};
 use crate::number::Number;
-use crate::oracle;
 use crate::program::{
     Arithmetic, Comparison, Function, HttpTypes, Op, Program, Register, Source, Step, SystemCall,
 };
@@ -1170,6 +1170,9 @@ impl<'a> Machine<'a> {
                     };
                     self.deliver(Destination::Update(Box::new(update)), Some(value))?;
                 }
+                // A question from the command line gets its answer there, so
+                // nobody else can ask.
+                Op::System(_, SystemCall::Offer, _) if self.is_answering => {}
                 // The compiler names these lines, so nobody gets this far.
                 Op::System(_, call, _) if self.is_answering && !call.is_harmless() => {
                     let name = crate::builtins::system_name(*call);
@@ -1883,13 +1886,14 @@ impl<'a> Machine<'a> {
         };
         let (catalog, handlers) = mcp::read_tools(&tools.items, self.string(arguments[1]))?;
         let limit = self.number(arguments[2]);
-        let limit = oracle::parse_timeout(&limit.to_string()).map_err(|_| {
-            let longest = oracle::LONGEST_TIMEOUT;
+        let limit = mcp::parse_timeout(&limit.to_string()).ok_or_else(|| {
+            let longest = mcp::LONGEST_TIMEOUT;
             format!("a call of a tool may take from 0.001 to {longest} seconds, and not {limit}")
         })?;
-        let conversation = Conversation::new(oracle::program_name(self.program), false);
+        let name = mcp::name_of(self.program.files.first().map(Path::new));
+        let conversation = Conversation::new(name, catalog, self.host.is_watched);
         self.listen(&handlers, |desk, index, events| {
-            conversation.listen(catalog, limit, desk, index, events)
+            conversation.listen(limit, desk, index, events)
         })?;
         self.servers.push(Some(Server { handlers, number }));
         Ok(())

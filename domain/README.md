@@ -40,22 +40,32 @@ This package isn't on npm yet, so link this folder into `node_modules/@caja/doma
 
 ## For agents
 
-`./travel mcp` answers agents over [MCP](https://modelcontextprotocol.io), on standard input and output. For Claude Code:
+With one more line, and `exposeMCP` in the import, the program answers agents over [MCP](https://modelcontextprotocol.io), on standard input and output:
 
-```bash
-claude mcp add travel -- /path/to/travel mcp
+```
+exposeMCP(travel)
 ```
 
-If the program is in a container, the command is `docker exec -i <container> /app/travel mcp`, with the path of the executable there.
+For Claude Code:
+
+```bash
+claude mcp add travel -- /path/to/travel
+```
+
+If the program is in a container image, the command is `docker run -i --rm <image>`. Each agent then has a container of its own.
+
+- **It goes below all domains.** The subdomains of `travel` are offered too, and a subdomain can be offered alone. To offer several domains, put them under a common one.
+- **Rules count although their domain isn't offered,** because data that breaks them isn't valid.
 
 Several questions can run at the same time. The tools are `describe`, `verify`, `generate`, and one for each action, such as `run_pricePerDay`. An agent doesn't see the source. `@description` is what it has to understand your domain by, so describe what a name alone doesn't say.
 
-- **While you write a model,** use `caja ask -f travel.caja mcp` instead. It always answers from the current code. If that has errors, every question gets them as its answer.
-- **A question may take 10 seconds.** `--timeout 60` after `mcp` changes that.
+- **While you write a model,** let the agent start `caja run --watch -f travel.caja`. It stays connected, and always gets answers from the current code. If that has errors, every question gets them as its answer.
+- **A question may take 10 seconds.** `exposeMCP(travel, timeoutSeconds: 60)` changes that.
+- **`log` writes to standard error** in such a program.
 
 ## Over HTTP
 
-This is for other programs. Agents use `mcp`.
+This is for other programs. Agents use `exposeMCP`.
 
 `./travel serve` answers on `http://127.0.0.1:8080`, or on another `--port`:
 
@@ -95,7 +105,8 @@ All are ordinary types and functions, and can be used without the domain. A sect
 - **`verify` with a concept** runs every rule that takes only this concept, in whichever domain the rule is. Rules that need something else are listed as not checked: those that also take other data, and those about a part, such as the lines of an order. To check one, use the rule's name and an object with all of its parameters. If no rule could be checked, `valid` is `null` in the JSON.
 - **`generate`** gives valid samples. `--invalid` gives samples that break some rule, and `--breaks isReal` those that break this one. It tries one seed after the other, up to 1,000 for each sample. The rules decide which sample is valid, not the generator.
 - **Names** can be short, `Trip`, or full, `Travel.Trip`. A short name that stands for several things is refused.
-- **A program that does more than answer** is refused: one that logs, reads or writes files, or uses the network. The clock and random numbers are fine, and `describe` shows which rules and actions depend on them.
+- **Rules, actions and generators only calculate.** One that logs, reads or writes files, or uses the network is a compile error. The clock and random numbers are fine, and `describe` shows which rules and actions depend on them.
+- **The rest of the program** can do more. But then it can't be asked from the command line, since each question there runs the top level again. A line with `exposeMCP` is fine.
 
 | Exit code | Meaning |
 |---|---|

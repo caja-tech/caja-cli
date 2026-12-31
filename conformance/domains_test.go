@@ -436,8 +436,6 @@ func TestRefusedQuestions(t *testing.T) {
 	for name, test := range map[string]struct{ source, want string }{
 		"at the top": {"import \"log\"\n" + domainImports + domains + "log.info(\"a\", 1)\n",
 			"this program can't answer questions, because it does more than that:\n  main.caja:5 uses log"},
-		"in a rule": {"import \"doc\"\n" + domainImports + "const f = fn(n: Number) -> Boolean {\n\tdoc.write(\"a\", \"b\")\n\treturn true\n}\nconst own = domain(\"Own\") { rules { rule(::f) } }\n",
-			"this program can't answer questions, because it does more than that:\n  main.caja:4 uses fs.write"},
 		"in a server": {"import \"http\"\n" + domainImports + domains + "http.listen(http.newRouter(), 80)\n",
 			"this program can't answer questions, because it does more than that:\n  main.caja:5 uses http"},
 		"many": {"import \"log\"\n" + domainImports + domains + strings.Repeat("log.info(\"a\", 1)\n", 7),
@@ -463,8 +461,9 @@ func TestDomainLibraryVersion(t *testing.T) {
 	}
 	for name, answer := range map[string]string{
 		"no answer":        "",
-		"other parameters": "const answer = fn(domains: [Domain]) -> Answer { return Answer { code: 0, text: \"\", data: \"\" } }\n",
-		"another result":   "const answer = fn(domains: [Domain], constants: [reflection.Field], question: String) -> String { return \"\" }\n",
+		"other parameters": "const answer = fn(domains: [reflection.Constant<Domain>]) -> Answer { return Answer { code: 0, text: \"\", data: \"\" } }\n",
+		"another result":   "const answer = fn(domains: [reflection.Constant<Domain>], question: String) -> String { return \"\" }\n",
+		"other domains":    "const answer = fn(domains: [reflection.Constant<Answer>], question: String) -> Answer { return Answer { code: 0, text: \"\", data: \"\" } }\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			folder := t.TempDir()

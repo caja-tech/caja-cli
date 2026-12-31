@@ -9,16 +9,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"caja-cli/internal/file"
 	"caja-cli/internal/ilruntime"
 	"caja-cli/internal/watch"
 )
-
-// changedMessage tells the runtime that its file is another one now. Without
-// it, the runtime would only notice at the next request.
-const changedMessage = `{"jsonrpc":"2.0","method":"notifications/caja/changed"}` + "\n"
 
 // model is the compiled form of a script, in a file that the runtime reads again
 // when it has changed. So whoever asks stays connected while somebody changes
@@ -66,8 +61,11 @@ func (m *model) update() (bool, error) {
 // which becomes the answer to every question.
 func (m *model) write() error {
 	var report bytes.Buffer
-	program, err := compileOracleWith(m.script, &report)
-	if err != nil {
+	module, err := compileOracle(m.script, &report)
+	var program []byte
+	if err == nil {
+		program = []byte(module.String())
+	} else {
 		var problem strings.Builder
 		fmt.Fprintf(&problem, "nothing can be asked until this is fixed: %v", err)
 		if report.Len() > 0 {
@@ -81,31 +79,6 @@ func (m *model) write() error {
 		return err
 	}
 	return os.Rename(next, m.path)
-}
-
-// askMCP lets an agent ask a script over MCP, on standard input and output.
-// Each message passes through here.
-func askMCP(filePath string, args []string) error {
-	m, err := newModel(filePath)
-	if err != nil {
-		return err
-	}
-	defer m.remove()
-	input, requests, err := os.Pipe()
-	if err != nil {
-		return err
-	}
-	defer input.Close()
-	go func() {
-		// The runtime ends when its input does.
-		defer requests.Close()
-		if err := passRequests(os.Stdin, requests, m.update); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-		}
-	}()
-	return ilruntime.Run(context.Background(), m.path, ilruntime.Options{
-		Args: args, Reload: true, Stdin: input, Stdout: os.Stdout, Stderr: os.Stderr,
-	})
 }
 
 // askServe answers questions about a script over HTTP. Before each answer, the
@@ -143,46 +116,4 @@ func askServe(filePath string, args []string) error {
 	return ilruntime.Run(context.Background(), m.path, ilruntime.Options{
 		Args: args, Reload: true, Stdin: input, Stdout: output, Stderr: os.Stderr,
 	})
-}
-
-// passRequests copies lines, and calls update before the first one after a
-// change of the source, or soon after the change if there is no line.
-func passRequests(from io.Reader, to io.Writer, update func() (bool, error)) error {
-	lines := make(chan []byte)
-	go func() {
-		defer close(lines)
-		for reader := bufio.NewReader(from); ; {
-			line, err := reader.ReadBytes('\n')
-			if len(line) > 0 {
-				lines <- line
-			}
-			if err != nil {
-				return
-			}
-		}
-	}()
-	ticker := time.NewTicker(watchInterval)
-	defer ticker.Stop()
-	for {
-		var line []byte
-		select {
-		case next, isOpen := <-lines:
-			if !isOpen {
-				return nil
-			}
-			line = next
-		case <-ticker.C:
-		}
-		hasChanged, err := update()
-		if err != nil {
-			return err
-		}
-		if hasChanged {
-			line = append([]byte(changedMessage), line...)
-		}
-		if _, err := to.Write(line); err != nil {
-			// The runtime has ended, and has said why.
-			return nil
-		}
-	}
 }

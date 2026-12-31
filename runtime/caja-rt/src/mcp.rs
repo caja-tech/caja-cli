@@ -8,6 +8,7 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -35,6 +36,51 @@ const VERSION_KEY: &str = "io.modelcontextprotocol/protocolVersion";
 /// An executable never changes, so its tools can be kept for an hour.
 const FIXED_FOR: u32 = 3_600_000;
 
+pub(crate) const LONGEST_TIMEOUT: f64 = 86_400.0;
+
+/// Reads a time limit in seconds.
+pub(crate) fn parse_timeout(value: &str) -> Option<Duration> {
+    let seconds = value.parse().ok();
+    let seconds = seconds.filter(|s| (0.001..=LONGEST_TIMEOUT).contains(s));
+    seconds.map(Duration::from_secs_f64)
+}
+
+/// What a server calls itself: the name of the main file.
+pub fn name_of(file: Option<&Path>) -> String {
+    let stem = file.and_then(Path::file_stem);
+    stem.map_or("caja".to_string(), |stem| {
+        stem.to_string_lossy().into_owned()
+    })
+}
+
+/// Takes the place of a program that can't run, so that its agents stay
+/// connected and hear why. It ends with its input.
+pub fn explain(name: String, problem: &str) {
+    let tool = tool(
+        "problem",
+        "This program can't run at the moment, and has no other tools until it is repaired. This says why.",
+        r#"{"type":"object","additionalProperties":false}"#,
+        true,
+    );
+    let catalog = Catalog {
+        tools: format!("[{tool}]"),
+        names: HashMap::new(),
+        is_open: true,
+        instructions: "The program behind this server can't run at the moment.".to_string(),
+    };
+    let mut conversation = Conversation::new(name, catalog, true);
+    for line in io::stdin().lock().split(b'\n') {
+        let Ok(line) = line else { return };
+        for call in conversation.receive(&String::from_utf8_lossy(&line)) {
+            call.reply.send(Answer {
+                text: format!("error: {problem}"),
+                data: None,
+                is_error: true,
+            });
+        }
+    }
+}
+
 /// What the tools offer.
 #[derive(Default)]
 pub struct Catalog {
@@ -42,7 +88,8 @@ pub struct Catalog {
     pub tools: String,
     /// The position of each tool.
     pub names: HashMap<String, usize>,
-    /// Whether another tool can be called too.
+    /// Whether every other tool can be called too, because agents may still
+    /// know those from before.
     pub is_open: bool,
     /// What the server is for.
     pub instructions: String,
@@ -309,7 +356,7 @@ pub struct Conversation {
     name: String,
     /// Whether the tools can change.
     can_change: bool,
-    catalog: Arc<Catalog>,
+    catalog: Catalog,
     /// The version of a client that started with a handshake.
     older: Option<&'static str>,
     requests: Arc<Requests>,
@@ -323,24 +370,13 @@ enum Handled {
 }
 
 impl Conversation {
-    pub fn new(name: String, can_change: bool) -> Conversation {
+    pub fn new(name: String, catalog: Catalog, can_change: bool) -> Conversation {
         Conversation {
             name,
             can_change,
-            catalog: Arc::default(),
+            catalog,
             older: None,
             requests: Arc::default(),
-        }
-    }
-
-    /// Sets the tools, and tells the client if they are others than before.
-    pub fn offer(&mut self, catalog: Arc<Catalog>) {
-        let is_known = self.catalog.tools.is_empty() || self.catalog.tools == catalog.tools;
-        self.catalog = catalog;
-        // Clients of the current version look again, because of `ttlMs`.
-        if !is_known && self.older.is_some() {
-            let method = "notifications/tools/list_changed";
-            write(&format!(r#"{{"jsonrpc":"2.0","method":"{method}"}}"#));
         }
     }
 
@@ -349,7 +385,6 @@ impl Conversation {
     /// have their answer, or when the program is asked to stop.
     pub fn listen(
         mut self,
-        catalog: Catalog,
         limit: Duration,
         desk: Desk,
         server: usize,
@@ -374,7 +409,6 @@ impl Conversation {
             let _ = stopping.send(stopped());
         };
         Builder::new().spawn(wait).map_err(cannot_start)?;
-        self.offer(Arc::new(catalog));
         let read = move || {
             for line in io::stdin().lock().split(b'\n') {
                 let Ok(line) = line else { break };
@@ -462,8 +496,7 @@ impl Conversation {
             return answer(error("null", &refused));
         };
         let params = field(message, "params").unwrap_or("{}");
-        // Notifications get no answer. `caja ask` sends one after each change
-        // of the file, so that the client hears about new tools at once.
+        // Notifications get no answer.
         let Some(id) = id else {
             if method == "notifications/cancelled" {
                 self.cancel(params);

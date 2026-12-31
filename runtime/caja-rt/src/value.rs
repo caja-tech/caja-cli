@@ -155,6 +155,8 @@ pub struct StructType {
     /// The names of the fields that the text form and JSON show. A value can
     /// have hidden ones after them.
     pub fields: Vec<String>,
+    /// Whether this is `reflection.JSON`, whose text is JSON itself.
+    pub is_json: bool,
 }
 
 impl Value {

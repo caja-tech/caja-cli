@@ -2,7 +2,7 @@
 
 A Caja program holds business rules. This design lets people and agents ask a program about them: what is a valid balance sheet, is this one valid, and can you give me an example?
 
-**Status:** implemented, except for "Exposing a domain", which replaces `./accounting mcp` and `./accounting serve`. It says what we want and why. [PLAN.md](PLAN.md) has the phases, and what turned out differently.
+**Status:** implemented, except for `exposeHTTP`, which will replace `./accounting serve`. It says what we want and why. [PLAN.md](PLAN.md) has the phases, and what turned out differently.
 
 ## The goal
 
@@ -228,16 +228,17 @@ let rules = fn(items: [Rule]) -> Section { return Rules { items: items } }
 | `./accounting verify BalanceSheet '{...}'` | Checks data against the rules |
 | `./accounting run netWorthOf '{...}'` | Runs an action and returns its result |
 | `./accounting generate BalanceSheet --invalid` | Creates sample data |
-| `./accounting mcp` | Offers these four over MCP. Will be replaced by `exposeMCP` |
 | `./accounting serve` | Offers these four over HTTP. Will be replaced by `exposeHTTP` |
 
-The first four exist once, and MCP and HTTP only pass questions on to them. So all three give the same answers. `./accounting` alone runs the program as it does today.
+These four exist once, and MCP and HTTP only pass questions on to them. So all three give the same answers. `./accounting` alone runs the program as it does today.
 
 ### Programs that do more than answer
 
 Finding the domains means running the program's top-level code. If that code also logged something or started a server, a question would do so too, and printed text would break MCP over standard output.
 
-So these commands **refuse a program that can log, start a server or use the network**, with a message that names the line. `caja check` already finds these lines. It looks at everything the program can reach, so a rule or action that logs is refused too, not only top-level code. `./accounting` alone still runs any program.
+So these commands **refuse a program that can log, start a server or use the network**, with a message that names the line. `caja check` already finds these lines. `./accounting` alone still runs any program. Offering tools to agents is no reason to refuse, and a question doesn't start that.
+
+Rules, actions and generators may never do these things. That is a compile error, with the line.
 
 ### Exposing a domain
 
@@ -251,7 +252,7 @@ exposeMCP(finance)
 exposeHTTP(finance, port: 8080)
 ```
 
-`./accounting` then starts it, without another word on the command line. Without such a line, nothing is exposed. A domain brings its subdomains along, and a subdomain can be exposed alone.
+`./accounting` then starts it, without another word on the command line. Without such a line, nothing is exposed. A domain brings its subdomains along, and a subdomain can be exposed alone. The line goes below all domains.
 
 | | `exposeMCP` | `exposeHTTP` |
 |---|---|---|

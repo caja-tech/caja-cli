@@ -26,6 +26,9 @@ func (g *generator) shape(n *ast.ShapeExpression, target func(Type) string) stri
 			parameters[i] = shapeField{name: parameter.Name, typ: signature.ParamTypes()[i], isOptional: parameter.Default != nil}
 		}
 		call, function := g.callFunction(g.shapedFunction(n, parameters), g.temporary)
+		if g.domainParts[n] {
+			g.answering = append(g.answering, answering{shaped.Name, function, g.file, g.current.line})
+		}
 		return g.shapeStruct("reflection.FunctionShape", target, []string{
 			"name", g.text(shaped.Name),
 			"parameters", g.shapeFields(parameters),
@@ -277,6 +280,9 @@ func (s *schemas) labeled(typ symbol.Symbol, l label) string {
 
 // structure describes a struct.
 func (s *schemas) structure(def *symbol.StructDefSymbol, l label) string {
+	if symbol.IsJSON(def) {
+		return label{description: l.description}.on("{}")
+	}
 	return l.or(def.String(), s.descriptionOf(def.FilePath, def.Name)).on(s.object(s.structFields(def)))
 }
 

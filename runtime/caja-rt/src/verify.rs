@@ -116,6 +116,7 @@ impl<'a> Names<'a> {
                     let ty = Rc::new(StructType {
                         name: name.rsplit('.').next().unwrap_or(name).to_string(),
                         fields: fields[..*shown].iter().map(|f| f.name.clone()).collect(),
+                        is_json: name == "reflection.JSON" && fields.len() == 1,
                     });
                     self.structs.insert(name, StructInfo { ty, fields });
                 }

@@ -55,6 +55,8 @@ pub struct Host<'a> {
     pub(crate) tape: Option<&'a mut Tape>,
     /// What a server may use to answer its requests. `None` if only this one.
     pub(crate) threads: Option<Threads>,
+    /// Whether another program will take over once the source changes.
+    pub(crate) is_watched: bool,
 }
 
 impl<'a> Host<'a> {
@@ -67,7 +69,12 @@ impl<'a> Host<'a> {
             random: None,
             tape: None,
             threads: None,
+            is_watched: false,
         }
+    }
+
+    pub fn with_watch(self, is_watched: bool) -> Host<'a> {
+        Host { is_watched, ..self }
     }
 
     /// Lets a server use other threads. What they print goes to standard

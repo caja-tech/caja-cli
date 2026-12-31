@@ -65,9 +65,11 @@ With arguments after the file, as in `caja-rt shop.cajail verify Order '{...}'`,
 {"ask":"verify","name":"Order","data":"{...}","count":1,"seed":1,"isInvalid":false,"breaks":null}
 ```
 
-`ask` is `describe`, `verify`, `run` or `generate`. The runtime only reads the command line. Everything about domains is in the package, and the compiler writes the oracle, which calls the function `answer` of the package with every domain of the program.
+`ask` is `describe`, `verify`, `run` or `generate`. The runtime only reads the command line. Everything about domains is in the package, and the compiler writes the oracle, which calls the function `answer` of the package with `@reflection.constants.Domain`.
 
-A question must change nothing. `.refuse` has an effect (section 9), a file and a line: one for each line that the entry or the oracle can reach and that does more than use the clock or random numbers. If there is any, the runtime names them and doesn't start. While it answers, every other `sys` call traps as well.
+A question must change nothing. `.refuse` has an effect (section 9), a file and a line: one for each line that the entry or the oracle can reach and that does more than use the clock or random numbers, or offer tools to agents. If there is any, the runtime names them and doesn't start. While it answers, `mcp.listen` returns at once, and every other `sys` call traps as well.
+
+A rule, an action or a generator is held to that in any program: the compiler refuses one that can reach another `sys` call.
 
 `mcp` instead of a question makes the runtime a server for agents, on standard input and output. It speaks [MCP](https://modelcontextprotocol.io) in the version 2026-07-28, and in the older ones that start with `initialize`. Each call of a tool is a question, for which the program runs from its beginning, and ends after 10 seconds, or `--timeout`. Several run at a time, on as many threads as a server has, and are answered when they are done, in any order. `caja-rt --reload shop.cajail mcp` reads the file again before a message if it has changed. A question is about the program at the time when it came. A file that doesn't start with `.il` says why there is no program, and is the answer to everything.
 
@@ -431,6 +433,8 @@ The last row compiles to `is` and `check`, and the others to `cast.to`.
 .type struct reflection.Shape { name: String, id: String, parts: [String], fields: [reflection.Field], schema: String, read: fn(String) -> reflection.Reading, hidden annotations: (fn() -> [Any])? }
 .type struct reflection.FunctionShape { name: String, parameters: [reflection.Field], result: String, resultId: String, effects: [String], schema: String, call: fn(String) -> reflection.Reading, hidden annotations: (fn() -> [Any])? }
 .type struct reflection.Reading { value: Any, problem: String? }
+.type struct reflection.Constant { name: String, kind: String, value: Any, hidden annotations: (fn() -> [Any])? }
+.type struct reflection.JSON { text: String }
 ```
 
 The compiler knows everything in them, so a shape compiles to `const`, `array`, `struct` and `closure` instructions. `schema` is a JSON Schema (2020-12) of the JSON that `http.toJSON` writes for a value of the type, or of an object with the arguments of the function. A parameter with a default value isn't required.
@@ -454,7 +458,7 @@ If a program uses `@caja/domain`, the text of its `@description` is in the schem
 | Enum | A string with its values |
 | Union | `anyOf` with its variants |
 | Constrained type | Its base type, with its own name as `title`. What the constraint checks is left out |
-| `Any` | `{}` |
+| `Any`, `reflection.JSON` | `{}` |
 | Function, router, client | `{"not":{}}`, which no JSON fits |
 
 Structs are written in place, except for one that can hold another of its own type. That is in `$defs`, and every use refers to it.
@@ -470,7 +474,7 @@ Reading is strict:
 - A date or an instant must exist, and be written as `http.toJSON` does. A map with numbers as keys must have those as Caja writes them, so `1.0` isn't a key.
 - A constraint is checked after everything inside of the value, so its predicate only gets values that fit the base type.
 - Exactly one struct of a union must fit.
-- `Any` takes everything, as `http.parseJSON` reads it.
+- `Any` takes everything, as `http.parseJSON` reads it. So does `reflection.JSON`, whose `text` is that value as `http.toJSON` writes it.
 - A function, a `Script`, a router and a client can't be read.
 
 These functions use the built-ins of `json`, which a Caja program can't call:
@@ -489,6 +493,10 @@ These functions use the built-ins of `json`, which a Caja program can't call:
 `annotations` makes what the `@name(...)` above the item give, in that order. The compiler writes one function for each item, such as `@shop.Order.annotations` or `@shop.Order.total.annotations`, and it is `nil` for an item without any. `reflection.annotation::<Description>(shape)` compiles to a call of `@reflection.annotation.Description`, which runs that function and returns the first value of the wanted type. So an annotation runs each time that a program looks for one, and never otherwise.
 
 The compiler refuses an annotation if its function can reach a `sys` instruction, also when no shape has it. In that case, the function isn't in the IL.
+
+`reflection.constants::<Order>()` compiles to a call of `@reflection.constants.Order`, which returns a `reflection.Constant` for each constant of that type. It reads their globals, so it traps if one of them has no value yet. They are those of the main file and of the files of the project that it imports, module by module. A constant in a package isn't there, nor a `private` one, nor one that only names another.
+
+`http.toJSON` writes a `reflection.JSON` as its text, without quotes. It traps if that isn't JSON, which can only be one that the program made by itself.
 
 ### Dates and times
 

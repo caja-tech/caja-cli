@@ -29,7 +29,7 @@ func annotate(source string) string {
 			start = i + 1
 		case isInStruct && strings.HasPrefix(line, "}"):
 			isInStruct = false
-		case isInStruct && len(line) > 1 && line[0] == '\t' && line[1] != '#':
+		case isInStruct && len(line) > 1 && line[0] == '\t' && line[1] != '#' && line[1] != '@':
 			lines[i] = "\t" + annotation + line[1:]
 		}
 		if structStart.MatchString(line) {
@@ -131,10 +131,15 @@ func TestRefusedAnnotations(t *testing.T) {
 		"finding an unknown type":   {"const x = reflection.annotation::<Nope>(::A)", "type error: cannot resolve type name for Nope"},
 		"finding a text":            {"const x = reflection.annotation::<String>(::A)", "type error: an annotation is always a struct without type parameters, so there is none of type String"},
 		"finding a parameter":       {"const f = fn<T>(s: reflection.Shape<T>) -> T? { return reflection.annotation::<T>(s) }", "type error: 'T' is a type parameter, so the type of the annotation isn't known here"},
-		"of a number":               {"const x = reflection.annotation::<D>(5)", "type error: 'annotation' expects a shape or a field of one, got Number"},
+		"of a number":               {"const x = reflection.annotation::<D>(5)", "type error: 'annotation' expects a shape, a field of one or a constant, got Number"},
 		"of nothing":                {"const x = reflection.annotation::<D>()", "arity error: expected 1 arguments for 'annotation', got 0"},
 		"of something nil":          {"const f = fn(s: reflection.Field?) -> D? { return reflection.annotation::<D>(s) }", "type error: 'annotation' requires a value that can't be nil"},
 		"without a check for nil":   {"const x = reflection.annotation::<D>(::A).text", "property access on nullable type requires safe navigation operator '?.'"},
+		"constants without a type":  {"const x = reflection.constants()", "type error: 'constants' needs the type of the constants. Suggestion: write it as in reflection.constants::<Route>()"},
+		"constants of no type":      {"const x = reflection.constants::<Nope>()", "type error: cannot resolve type name for Nope"},
+		"constants with an input":   {"const x = reflection.constants::<A>(1)", "arity error: expected 0 arguments for 'constants', got 1"},
+		"constants of a parameter":  {"const f = fn<T>(x: T) -> Nothing { let y = reflection.constants::<T>() }", "type error: 'T' is a type parameter, so the type of the constants isn't known here"},
+		"constants with numbers":    {"const x = reflection.constants::<Number>()", "type error: 'constants' only finds structs without type parameters, and not Number"},
 		"the hidden field":          {"const x = (::A).annotations", "property 'annotations' not found on struct 'Shape'"},
 	} {
 		t.Run(name, func(t *testing.T) {

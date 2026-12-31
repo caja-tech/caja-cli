@@ -163,7 +163,34 @@ func (a *Analyzer) analyzeFindAnnotation(n *ast.CallExpression) symbol.Symbol {
 		if given.Type() == environment.ANY_OBJ {
 			what = "a value of an unknown type"
 		}
-		return fail("type", "'annotation' expects a shape or a field of one, got %s", what)
+		return fail("type", "'annotation' expects a shape, a field of one or a constant, got %s", what)
 	}
 	return &symbol.NullableSymbol{Underlying: symbol.NewStructInstanceSymbol(def)}
+}
+
+// analyzeFindConstants checks reflection.constants::<Type>(), which gives the
+// constants of that type in the project.
+func (a *Analyzer) analyzeFindConstants(n *ast.CallExpression) symbol.Symbol {
+	fail := func(kind, format string, arguments ...any) symbol.Symbol {
+		a.reportError(n.Token, kind+" error: "+fmt.Sprintf(format, arguments...))
+		return symbol.AnySymbol()
+	}
+	if len(n.TypeArguments) != 1 {
+		return fail("type", "'constants' needs the type of the constants. Suggestion: write it as in reflection.constants::<Route>()")
+	}
+	if len(n.Arguments) != 0 {
+		return fail("arity", "expected 0 arguments for 'constants', got %d", len(n.Arguments))
+	}
+	wanted, ok := a.resolveTypeRef(n.Token, n.TypeArguments[0])
+	if !ok {
+		return fail("type", "cannot resolve type name for %s", n.TypeArguments[0])
+	}
+	if isGeneric(wanted) {
+		return fail("type", "'%s' is a type parameter, so the type of the constants isn't known here", n.TypeArguments[0])
+	}
+	def := symbol.StructDefinition(wanted)
+	if _, isNullable := wanted.(*symbol.NullableSymbol); def == nil || isNullable || len(def.InstantiatedTypes) > 0 || len(def.TypeParameters) > 0 {
+		return fail("type", "'constants' only finds structs without type parameters, and not %s", wanted)
+	}
+	return symbol.NewArraySymbol(symbol.Constant(symbol.NewStructInstanceSymbol(def)))
 }

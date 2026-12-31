@@ -17,6 +17,9 @@ var (
 	functionShapeSymbol = NewStructDefSymbol("FunctionShape", []string{"R"}, functionShapeFields(NewGenericSymbol("R")), ReflectionModule)
 	readingSymbol       = NewStructDefSymbol("Reading", []string{"T"}, readingFields(NewGenericSymbol("T")), ReflectionModule)
 
+	constantSymbol = NewStructDefSymbol("Constant", []string{"T"}, constantFields(NewGenericSymbol("T")), ReflectionModule)
+	jsonSymbol     = NewStructDefSymbol("JSON", nil, map[string]StructFieldSymbol{"text": {Type: textSymbol}}, ReflectionModule)
+
 	textSymbol = NewBasicSymbol(environment.STRING_OBJ)
 )
 
@@ -52,6 +55,24 @@ func readingFields(of Symbol) map[string]StructFieldSymbol {
 		"value":   {Type: value},
 		"problem": {Type: &NullableSymbol{Underlying: textSymbol}},
 	}
+}
+
+func constantFields(of Symbol) map[string]StructFieldSymbol {
+	return map[string]StructFieldSymbol{
+		"name":  {Type: textSymbol},
+		"kind":  {Type: textSymbol},
+		"value": {Type: of},
+	}
+}
+
+// Constant is the type of what reflection.constants gives for each constant.
+func Constant(of Symbol) *StructInstanceSymbol {
+	return NewStructInstanceSymbol(instanceOf(constantSymbol, of, constantFields(of)))
+}
+
+// IsJSON tells whether a struct is reflection.JSON, which holds any JSON.
+func IsJSON(def *StructDefSymbol) bool {
+	return def.FilePath == ReflectionModule && def.Name == "JSON"
 }
 
 // readerOf is the type of a function that takes JSON.
@@ -109,5 +130,5 @@ func Unreadable(typ Symbol) string {
 // something has.
 func HasAnnotations(typ Symbol) bool {
 	def := StructDefinition(typ)
-	return def != nil && def.FilePath == ReflectionModule && def.Name != "Reading"
+	return def != nil && def.FilePath == ReflectionModule && def.Name != "Reading" && !IsJSON(def)
 }

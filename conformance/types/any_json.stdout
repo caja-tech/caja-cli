@@ -1,0 +1,7 @@
+[INFO] schema {"title":"Event","type":"object","properties":{"name":{"type":"string"},"details":{},"more":{"anyOf":[{},{"type":"null"}]}},"required":["name","details","more"],"additionalProperties":false}
+[INFO] object {"a":"x","b":[1,2.5,null]} and nil in {"details":{"a":"x","b":[1,2.5,null]},"more":null,"name":"a"}
+[INFO] text "5" and 5 in {"details":"5","more":5,"name":"a"}
+[INFO] twice invalid JSON: 'b' appears a second time at line 1, column 30
+[INFO] missing details is missing
+[INFO] argument [] [1,{"a":true}]
+[INFO] made here [ {"n":1}]

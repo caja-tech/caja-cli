@@ -1,17 +1,22 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
 
 	"caja-cli/internal/ilruntime"
+	"caja-cli/internal/pipeline/analyzer/symbol"
+	"caja-cli/internal/pipeline/il"
 	"caja-cli/internal/watch"
 
 	"github.com/spf13/cobra"
@@ -30,14 +35,36 @@ func addWatchFlag(cmd *cobra.Command) {
 // runScript runs a script once, or with --watch after each change too.
 func runScript(cmd *cobra.Command, filePath string, options ilruntime.Options) error {
 	if isWatching, _ := cmd.Flags().GetBool("watch"); isWatching {
-		return watchScript(filePath, options, generateIL)
+		return watchScript(filePath, options, compileWith)
 	}
 	return runIL(filePath, options)
 }
 
+// agentPatience is how long a program may take, after a change, to answer the
+// calls that it has.
+const agentPatience = 5 * time.Second
+
+// watcher runs a script, and again whenever its source changes.
+type watcher struct {
+	filePath string
+	options  ilruntime.Options
+	compile  func(filePath string, report io.Writer) (*il.Module, error)
+	source   *watch.Source
+	program  *watchedProgram
+	// agent is there once an agent could be connected.
+	agent *agentConnection
+	// hasAgent is set once one was: it has said something, or the program was
+	// for one. From then on, standard output is only for it.
+	hasAgent bool
+	// isAlone is set when the agent is gone. Then the program is the last one.
+	isAlone bool
+}
+
 // watchScript runs a script, and again whenever its source changes, until a
-// signal ends it. Code that doesn't compile leaves the last program running.
-func watchScript(filePath string, options ilruntime.Options, compile func(string) ([]byte, error)) error {
+// signal ends it. Code that doesn't compile leaves the last program running,
+// except for agents: they get the errors as the answer to every call, since the
+// rules from before could mislead them. It also ends when its agent is gone.
+func watchScript(filePath string, options ilruntime.Options, compile func(string, io.Writer) (*il.Module, error)) error {
 	if _, err := os.Stat(filePath); err != nil {
 		return fmt.Errorf("failed to read file '%s': %w", filePath, err)
 	}
@@ -47,46 +74,201 @@ func watchScript(filePath string, options ilruntime.Options, compile func(string
 	ticker := time.NewTicker(watchInterval)
 	defer ticker.Stop()
 
-	source := watch.New(filePath)
-	var program *watchedProgram
-	defer func() { program.stop() }()
-	start := func() {
-		compiled, err := compile(filePath)
-		switch {
-		case err == nil:
-			program.stop()
-			program = startWatched(filePath, compiled, options)
-		case program.isRunning():
-			notify("%v. The program from before the change is still running", err)
-		default:
-			notify("%v. Waiting for a change", err)
-		}
+	w := &watcher{filePath: filePath, options: options, compile: compile, source: watch.New(filePath)}
+	defer func() { w.program.stop() }()
+	// A question from the command line isn't for agents. And reading from a
+	// terminal could stop a program in the background.
+	if len(options.Args) == 0 && !isTerminal(os.Stdin) {
+		w.agent = connectAgent(os.Stdin, os.Stdout)
 	}
-	start()
+	if err := w.start(); err != nil {
+		return err
+	}
 	for {
 		select {
 		case s := <-signals:
-			program.stop()
+			w.program.stop()
 			// What a shell reports for a program that a signal ended.
 			return &ilruntime.ExitError{Code: 128 + int(s.(syscall.Signal))}
-		case err := <-program.finished():
-			program = nil
-			var exit *ilruntime.ExitError
-			if errors.As(err, &exit) && len(options.Args) > 0 {
-				// It answered a question, and the code is a part of that.
-				notify("exit code %d. Waiting for a change", exit.Code)
-			} else if err != nil {
-				notify("the program failed: %v. Waiting for a change", err)
-			} else {
-				notify("the program ended. Waiting for a change")
+		case result := <-w.program.finished():
+			if w.isAlone {
+				w.program = nil
+				return result
+			}
+			if err := w.finish(result); err != nil {
+				return err
+			}
+		case line, isOpen := <-w.agentLines():
+			if !isOpen {
+				if !w.hangUp() {
+					return nil
+				}
+				continue
+			}
+			// First, so that no answer comes from code that has changed.
+			if err := w.update(); err != nil {
+				return err
+			}
+			if err := w.pass(line); err != nil {
+				return err
 			}
 		case <-ticker.C:
-			if changed := source.Changed(); len(changed) > 0 {
-				notify("%s changed", fileNames(filepath.Dir(filePath), changed))
-				start()
+			if err := w.update(); err != nil {
+				return err
 			}
 		}
 	}
+}
+
+func isTerminal(file *os.File) bool {
+	info, err := file.Stat()
+	return err != nil || info.Mode()&os.ModeCharDevice != 0
+}
+
+func (w *watcher) agentLines() <-chan []byte {
+	if w.agent == nil || w.isAlone {
+		return nil
+	}
+	return w.agent.lines
+}
+
+// update starts the script again if it has changed.
+func (w *watcher) update() error {
+	if w.isAlone {
+		return nil
+	}
+	changed := w.source.Changed()
+	if len(changed) == 0 {
+		return nil
+	}
+	notify("%s changed", fileNames(filepath.Dir(w.filePath), changed))
+	return w.start()
+}
+
+// start compiles the script, and runs it if that works.
+func (w *watcher) start() error {
+	var report bytes.Buffer
+	module, err := w.compile(w.filePath, &report)
+	_, _ = os.Stderr.Write(report.Bytes())
+	offersTools := err == nil && len(w.options.Args) == 0 && slices.Contains(module.Needs, symbol.MCPModule)
+	switch {
+	case err != nil && w.hasAgent:
+		notify("%v. Agents get this as their answer", err)
+		return w.explain(fmt.Sprintf("nothing can be asked until this is fixed: %v\n%s", err, &report))
+	case err != nil && w.program.isRunning():
+		notify("%v. The program from before the change is still running", err)
+		return nil
+	case err != nil:
+		notify("%v. Waiting for a change", err)
+		return nil
+	case offersTools:
+		if w.agent == nil {
+			w.agent = connectAgent(os.Stdin, os.Stdout)
+		}
+		w.hasAgent = true
+		return w.replace([]byte(module.String()), false)
+	case w.hasAgent:
+		return w.explain(w.noTools())
+	}
+	w.program.stop()
+	w.program = startWatched(w.filePath, []byte(module.String()), w.options)
+	return nil
+}
+
+func (w *watcher) noTools() string {
+	problem := fmt.Sprintf("%s offers no tools. Suggestion: exposeMCP(...) from @caja/domain, or mcp.listen", filepath.Base(w.filePath))
+	notify("%s", problem)
+	return problem
+}
+
+// explain replaces the program by one that gives every call this answer.
+func (w *watcher) explain(problem string) error { return w.replace([]byte(problem), true) }
+
+// replace puts another program behind the connection to the agent. The one
+// before it first answers the calls that it has, if that doesn't take long.
+func (w *watcher) replace(program []byte, isProblem bool) error {
+	if w.program.isRunning() && w.program.input != nil {
+		for deadline := time.Now().Add(agentPatience); w.program.isRunning() && w.agent.openCount() > 0 && time.Now().Before(deadline); {
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	w.program.stop()
+	if !isProblem {
+		w.agent.refuseCalls("the program has changed before this had an answer. Ask again")
+	}
+	input, reading, err := newAgentInput()
+	if err != nil {
+		return err
+	}
+	options := w.options
+	options.Stdin, options.Stdout, options.Stderr = reading, &agentOutput{agentConnection: w.agent}, os.Stderr
+	options.IsWatched, options.IsProblem = !isProblem, isProblem
+	input.send(w.agent.introduction())
+	w.program = startWatched(w.filePath, program, options)
+	w.program.input, w.program.isProblem = input, isProblem
+	w.agent.announce()
+	return nil
+}
+
+// pass gives a message of the agent to the program.
+func (w *watcher) pass(line []byte) error {
+	isForProgram := w.program.isRunning() && w.program.input != nil
+	if !isForProgram && !w.hasAgent && !slices.ContainsFunc(readMessages(line), func(m message) bool { return m.Method != "" }) {
+		return nil // nothing that a program of ours could read
+	}
+	w.hasAgent = true
+	w.agent.note(line)
+	if isForProgram {
+		w.program.input.send(line)
+		return nil
+	}
+	// Now somebody wants to know what is wrong. The new program gets the line,
+	// as one without an answer.
+	return w.start()
+}
+
+// finish handles the end of a program that nobody has stopped.
+func (w *watcher) finish(result error) error {
+	ended := w.program
+	w.program = nil
+	var exit *ilruntime.ExitError
+	switch {
+	case errors.As(result, &exit) && len(w.options.Args) > 0:
+		// It answered a question, and the code is a part of that.
+		notify("exit code %d. Waiting for a change", exit.Code)
+	case result != nil:
+		notify("the program failed: %v. Waiting for a change", result)
+	default:
+		notify("the program ended. Waiting for a change")
+	}
+	if ended.input == nil {
+		return nil
+	}
+	if ended.isProblem {
+		// It has no reason to, and another one would end too.
+		return result
+	}
+	reason := "the program behind this server has ended"
+	if result != nil {
+		reason = "the program behind this server has failed: " + strings.TrimPrefix(strings.TrimSpace(ended.errors.String()), "error: ")
+	}
+	return w.replace([]byte(reason+"\nIt starts again when its source changes."), true)
+}
+
+// hangUp handles that the agent is gone, and returns whether there is still
+// something to do.
+func (w *watcher) hangUp() bool {
+	if w.program != nil && w.program.input != nil {
+		w.program.input.end()
+		w.isAlone = true
+		return true
+	}
+	if w.hasAgent {
+		return false
+	}
+	// There was none, so this only has to watch.
+	w.agent = nil
+	return true
 }
 
 // notify tells what --watch does. Standard output is only for the program.
@@ -109,17 +291,46 @@ func fileNames(folder string, paths []string) string {
 type watchedProgram struct {
 	cancel context.CancelFunc
 	ended  chan error
+	// input is there for a program that answers an agent.
+	input *agentInput
+	// isProblem is set if this only tells the agent what is wrong.
+	isProblem bool
+	// errors has the last lines of standard error.
+	errors *lastLines
 }
 
 func startWatched(filePath string, program []byte, options ilruntime.Options) *watchedProgram {
 	ctx, cancel := context.WithCancel(context.Background())
-	started := &watchedProgram{cancel: cancel, ended: make(chan error, 1)}
+	started := &watchedProgram{cancel: cancel, ended: make(chan error, 1), errors: &lastLines{}}
+	if options.Stdin == nil {
+		options.Stdin, options.Stdout, options.Stderr = os.Stdin, os.Stdout, os.Stderr
+	} else {
+		options.Stderr = io.MultiWriter(options.Stderr, started.errors)
+	}
 	go func() {
 		defer cancel()
-		started.ended <- runProgram(ctx, filePath, program, options)
+		err := runProgramWith(ctx, filePath, program, options)
+		if reading, isFile := options.Stdin.(*os.File); isFile && reading != os.Stdin {
+			reading.Close()
+		}
+		started.ended <- err
 	}()
 	return started
 }
+
+// lastLines keeps the end of a text.
+type lastLines struct{ text []byte }
+
+func (l *lastLines) Write(text []byte) (int, error) {
+	const most = 4000
+	l.text = append(l.text, text...)
+	if extra := len(l.text) - most; extra > 0 {
+		l.text = slices.Clone(l.text[extra:])
+	}
+	return len(text), nil
+}
+
+func (l *lastLines) String() string { return string(l.text) }
 
 // finished receives the result once the program has ended by itself.
 func (p *watchedProgram) finished() <-chan error {

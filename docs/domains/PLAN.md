@@ -2,7 +2,7 @@
 
 This plan builds what [DESIGN.md](DESIGN.md) describes: Caja programs that answer questions about their own rules, from the command line, over MCP and over HTTP.
 
-**Status:** phases 1 to 12 are implemented. Phases 11 to 14 came later, and replace parts of phases 8 and 9.
+**Status:** phases 1 to 13 are implemented. Phases 11 to 14 came later, and replace parts of phases 8 and 9.
 
 ## Rules
 
@@ -39,7 +39,7 @@ Phases 1 to 5 are general language features, useful without domains. Phase 7 is 
 
 ```
 ./accounting verify ...  ─┐
-./accounting mcp         ─┼─→  caja-rt  ─→  the oracle function  ─→  the domain library
+exposeMCP(finance)       ─┼─→  caja-rt  ─→  the oracle function  ─→  the domain library
 ./accounting serve       ─┘    (Rust)       (made by the compiler)     (Caja)
 ```
 
@@ -323,6 +323,20 @@ What came up while building it:
 - `./accounting mcp` and `caja ask ... mcp` are gone, once that works. `caja ask` only answers single questions.
 
 **Done when** the tests of phase 8 pass with `exposeMCP`, a program without it offers nothing, an action that logs is refused with its line, and an agent stays connected to `caja run --watch` through changes, broken code and a program that fails.
+
+What came up while building it:
+
+- **The tools are written in Caja now.** The library makes them, with descriptions and names, as any program could. The runtime knows nothing about domains any more, except for questions from the command line and `serve`.
+- **`rule`, `action` and `generator` refuse effects while compiling,** in every program, also if nobody asks it. The compiler only sees a shape that is written in the call, as in `action(::save)`. The library finds the others, and says so as a mistake in the domains.
+- **The top level is stricter on the command line.** A program that logs and exposes a domain answers agents, but not `./accounting verify`, which would run that line for each question.
+- **`exposeMCP` goes below all domains.** Above one, the program stops and names the constant without a value.
+- **One call, one family.** To offer several domains, put them under a common one: there is only one standard input.
+- **Rules count although their domain isn't exposed.** `valid` would claim too much otherwise.
+- **Failures of a call are also written to standard error,** with their lines, as for every program with `mcp.listen`.
+- **Broken code answers through a stand-in.** `caja run --watch` puts the runtime itself behind the connection, with the text of the problem. It has one tool, `problem`, and gives the reason to calls of all others. The same happens if the program fails, or offers nothing any more.
+- **Running calls have 5 seconds after a change.** Then they get an error that says to ask again. Asking the new program by itself could do something twice.
+- **It also works if the script is broken at first.** The first message of the agent shows that there is one.
+- **When the agent is gone,** `caja run --watch` ends, so that nothing is left behind.
 
 ## Phase 14: `exposeHTTP`
 

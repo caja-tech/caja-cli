@@ -62,6 +62,7 @@ func Generate(program *ast.Program, a *analyzer.Analyzer) (module *Module, err e
 		helpers:        map[string]*Function{},
 		annotated:      map[*ast.Annotation]*itemAnnotations{},
 		builtinStructs: map[Named]bool{},
+		domainParts:    map[ast.Expression]bool{},
 	}
 	// Generation is deeply recursive and stops at the first problem, so fail
 	// unwinds with a panic. Anything else keeps panicking.
@@ -100,6 +101,8 @@ type generator struct {
 	module *Module
 	// units holds every source file by the ID that the analyzer gives it.
 	units map[string]*unit
+	// files has them in the order in which they run.
+	files []*unit
 	// moduleNames counts the files that asked for each name.
 	moduleNames map[string]int
 	needs       map[string]bool
@@ -135,7 +138,11 @@ type generator struct {
 	unwritten []func()
 	// effects holds the functions that tell the effects of others.
 	effects []effectsOf
-	current *body
+	// domainParts holds the shapes that a domain is made of, and answering the
+	// functions behind them.
+	domainParts map[ast.Expression]bool
+	answering   []answering
+	current     *body
 }
 
 // global is a top-level variable. It lives in a register of the entry
@@ -198,6 +205,7 @@ func (g *generator) program(program *ast.Program, a *analyzer.Analyzer) {
 	g.module.Functions = append(g.module.Functions, entry)
 	g.enter(entry, nil)
 	files := g.load(program, a)
+	g.files = files
 	g.declareTypes(files)
 	g.unit = files[len(files)-1]
 	g.current.scopes[0] = g.scope
@@ -205,12 +213,13 @@ func (g *generator) program(program *ast.Program, a *analyzer.Analyzer) {
 
 	g.statements(program.Statements)
 	annotations := g.annotationsOf(files)
-	g.oracle(files)
+	g.oracle()
 	g.writeUnwritten()
 	g.leave()
 
 	g.dropUnusedGlobals(entry)
 	g.checkAnnotations(annotations)
+	g.checkDomains()
 	g.fillEffects()
 	g.findRefusals()
 	for need := range g.needs {
@@ -2037,6 +2046,9 @@ func (g *generator) call(n *ast.CallExpression, target func(Type) string) string
 	}
 	if module, name, ok := g.builtinName(n.Function); ok {
 		_, arguments := g.resolve(n)
+		if module == symbol.ReflectionModule && name == "constants" {
+			return g.findConstants(n, target)
+		}
 		if module == symbol.ReflectionModule {
 			return g.findAnnotation(n, arguments[0], target)
 		}
@@ -2044,6 +2056,7 @@ func (g *generator) call(n *ast.CallExpression, target func(Type) string) string
 	}
 	function, arguments := g.resolve(n)
 	if function != nil {
+		g.noteDomainParts(function, arguments)
 		registers := g.arguments(arguments, function.source, function.Type())
 		return g.emitCall("call", Call("@"+function.Name, registers), function.Result, target)
 	}

@@ -1,0 +1,28 @@
+import "http"
+import "log"
+import "reflection"
+type Description struct { text String }
+const description = fn(text: String) -> Description { return Description { text: text } }
+type Event struct {
+	name String
+	# It can hold whatever the sender wants.
+	@description("Not used by the library")
+	details reflection.JSON
+	more reflection.JSON?
+}
+const sizeOf = fn(event: Event, extra: [reflection.JSON]) -> String { return "${event.details.text} ${http.toJSON(extra)}" }
+log.info("schema", (::Event).schema)
+const read = fn(json: String) -> String {
+	let reading = (::Event).read(json)
+	let event = reading.value
+	if (event == nil) { return "${reading.problem}" }
+	return "${event.details.text} and ${event.more?.text} in ${http.toJSON(event)}"
+}
+log.info("object", read("{\"name\":\"a\",\"details\":{\"b\": [1, 2.50, null], \"a\": \"x\"},\"more\":null}"))
+log.info("text", read("{\"name\":\"a\",\"details\":\"5\",\"more\":5}"))
+# Not even inside may a key be there twice.
+log.info("twice", read("{\"name\":\"a\",\"details\":{\"b\":1,\"b\":2},\"more\":null}"))
+log.info("missing", read("{\"name\":\"a\",\"more\":null}"))
+log.info("argument", (::sizeOf).call("{\"event\":{\"name\":\"a\",\"details\":[],\"more\":null},\"extra\":[1,{\"a\":true}]}").value)
+log.info("made here", http.toJSON([reflection.JSON { text: " {\"n\":1}" }]))
+log.info("wrong", http.toJSON(reflection.JSON { text: "{" }))

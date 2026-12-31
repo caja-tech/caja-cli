@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"os/exec"
 	"reflect"
 	"strings"
@@ -23,6 +22,8 @@ type agent struct {
 	number int
 	// isCurrent makes each request say its version, instead of a handshake.
 	isCurrent bool
+	// fails is set if calls fail, which the program writes down too.
+	fails bool
 }
 
 type mcpAnswer struct {
@@ -36,9 +37,15 @@ type mcpAnswer struct {
 	}
 }
 
-func newAgent(o *oracle, isCurrent bool, options ...string) *agent {
+// exposing makes a program offer its domain to agents. The call takes the first
+// line, so all others move down by one.
+func exposing(source, call string) string {
+	return "import { exposeMCP } from \"@caja/domain\"\n" + source + "\n" + call + "\n"
+}
+
+func newAgent(o *oracle, isCurrent bool) *agent {
 	o.t.Helper()
-	return startAgent(o.t, isCurrent, append([]string{o.path, "mcp"}, options...)...)
+	return startAgent(o.t, isCurrent, o.path)
 }
 
 func startAgent(t *testing.T, isCurrent bool, arguments ...string) *agent {
@@ -75,7 +82,7 @@ func startAgent(t *testing.T, isCurrent bool, arguments ...string) *agent {
 			_ = command.Process.Kill()
 			<-done
 		}
-		if err := command.Wait(); err != nil || stderr.Len() > 0 {
+		if err := command.Wait(); err != nil || (stderr.Len() > 0) != a.fails {
 			t.Errorf("it ended with %v\n%s", err, &stderr)
 		}
 	})
@@ -166,7 +173,7 @@ func (a *agent) refused(code int, message, method, params string) any {
 // TestMCP goes through every tool of the design's example, in both ways to
 // speak the protocol.
 func TestMCP(t *testing.T) {
-	o := newOracle(t, map[string]string{"main.caja": designExample(t)})
+	o := newOracle(t, map[string]string{"main.caja": exposing(designExample(t), "exposeMCP(finance)")})
 	for _, isCurrent := range []bool{false, true} {
 		t.Run(fmt.Sprintf("current=%t", isCurrent), func(t *testing.T) {
 			o := &oracle{t, o.program, o.path}
@@ -205,16 +212,16 @@ func TestMCP(t *testing.T) {
 
 			// The agent can correct these, so they are results of the tool.
 			a.call("verify", `{"name":"Invoice","data":{"total":"5"}}`, "error: this doesn't fit Invoice: total: expected a Number, got a String", true)
-			a.call("verify", `{"name":"Invoice","data":{"total":5,"total":6}}`, "error: this doesn't fit Invoice: invalid JSON: 'total' appears a second time at line 1, column 12", true)
-			a.call("verify", `{"data":{}}`, "error: verify needs a name. describe lists them", true)
-			a.call("verify", `{"name":"Invoice"}`, "error: verify needs data", true)
-			a.call("verify", `{"name":5,"data":{}}`, "error: name: expected a name, got 5", true)
-			a.call("describe", `{"name":"Invoice"}`, "error: describe has no 'name'. It takes nothing", true)
-			a.call("generate", `{"name":"Invoice","amount":5}`, "error: generate has no 'amount'. It takes name, count, seed, invalid, breaks", true)
-			a.call("generate", `{"name":"BalanceSheet","count":1001}`, "error: count: expected a number from 1 to 1000, got 1001", true)
-			a.call("generate", `{"name":"BalanceSheet","seed":1.5}`, "error: seed: expected a whole number, got 1.5", true)
-			a.call("generate", `{"name":"BalanceSheet","invalid":"yes"}`, `error: invalid: expected true or false, got "yes"`, true)
-			a.call("generate", `{"name":"BalanceSheet","seed":1,"seed":2}`, "error: 'seed' appears a second time", true)
+			a.call("verify", `{"name":"Invoice","data":{"total":5,"total":6}}`, "error: invalid JSON: 'total' appears a second time at line 1, column 37", true)
+			a.call("verify", `{"data":{}}`, "error: name is missing", true)
+			a.call("verify", `{"name":"Invoice"}`, "error: data is missing", true)
+			a.call("verify", `{"name":5,"data":{}}`, "error: name: expected a String, got a Number", true)
+			a.call("describe", `{"name":"Invoice"}`, "error: describeQuestion has no 'name'", true)
+			a.call("generate", `{"name":"Invoice","amount":5}`, "error: generateQuestion has no 'amount'", true)
+			a.call("generate", `{"name":"BalanceSheet","count":1001}`, "error: count: 1001 isn't a valid SampleCount", true)
+			a.call("generate", `{"name":"BalanceSheet","seed":1.5}`, "error: seed: 1.5 isn't a valid Seed", true)
+			a.call("generate", `{"name":"BalanceSheet","invalid":"yes"}`, "error: invalid: expected a Boolean, got a String", true)
+			a.call("generate", `{"name":"BalanceSheet","seed":1,"seed":2}`, "error: invalid JSON: 'seed' appears a second time at line 1, column 33", true)
 			a.call("run_netWorthOf", `{}`, "error: this doesn't fit netWorthOf(sheet: BalanceSheet): sheet is missing", true)
 
 			a.refused(-32602, "Unknown tool: netWorthOf", "tools/call", `{"name":"netWorthOf"}`)
@@ -233,7 +240,7 @@ func TestMCP(t *testing.T) {
 
 // TestMCPMessages checks the protocol itself.
 func TestMCPMessages(t *testing.T) {
-	o := newOracle(t, map[string]string{"main.caja": designExample(t)})
+	o := newOracle(t, map[string]string{"main.caja": exposing(designExample(t), "exposeMCP(finance)")})
 	a := newAgent(o, true)
 	discovered := a.ask("server/discover", "{}").Result
 	versions := []any{"2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"}
@@ -311,8 +318,9 @@ const slow = domain("Slow") {
 
 // TestMCPTimeLimit checks that no question can stop the next one.
 func TestMCPTimeLimit(t *testing.T) {
-	o := newOracle(t, map[string]string{"main.caja": slowDomain})
-	a := newAgent(o, false, "--timeout", "0.3")
+	o := newOracle(t, map[string]string{"main.caja": exposing(slowDomain, "exposeMCP(slow, 0.3)")})
+	a := newAgent(o, false)
+	a.fails = true
 	for _, call := range []struct{ name, arguments, place string }{
 		{"run_spin", `{"n":1}`, "\n    at main.spin (main.caja:"},
 		{"run_wait", `{}`, ""},
@@ -330,7 +338,7 @@ func TestMCPTimeLimit(t *testing.T) {
 	}
 	// A failure ends only its question.
 	result := a.ask("tools/call", `{"name":"run_divide","arguments":{"by":0}}`).Result
-	if got := result["content"].([]any)[0].(map[string]any)["text"].(string); !strings.HasPrefix(got, "error: division by zero\n    at main.divide (main.caja:16)\n") {
+	if got := result["content"].([]any)[0].(map[string]any)["text"].(string); !strings.HasPrefix(got, "error: division by zero\n    at main.divide (main.caja:17)\n") {
 		t.Errorf("got %s", got)
 	}
 	a.call("run_divide", `{"by":4}`, "0.25", false)
@@ -340,23 +348,16 @@ func TestMCPTimeLimit(t *testing.T) {
 		t.Errorf("no %q in %s", want, tools)
 	}
 
-	for option, want := range map[string]string{
-		"--timeout=0":   "error: --timeout is a number of seconds, at most 86400, not '0'\n",
-		"--timeout=x":   "error: --timeout is a number of seconds, at most 86400, not 'x'\n",
-		"--timeout=NaN": "error: --timeout is a number of seconds, at most 86400, not 'NaN'\n",
-		"--timeout":     "error: --timeout needs a value\n",
-		"--json":        "error: 'mcp' doesn't take '--json', only --timeout\n",
-	} {
-		if got, code := o.ask("", "mcp", option); got != want || code != 2 {
-			t.Errorf("%s gives %d and %s", option, code, got)
-		}
+	o = newOracle(t, map[string]string{"main.caja": exposing(slowDomain, "exposeMCP(slow, timeoutSeconds: 0)")})
+	if got, code := o.ask(""); !strings.HasPrefix(got, "error: a call of a tool may take from 0.001 to 86400 seconds, and not 0\n") || code != 1 {
+		t.Errorf("a time limit of 0 gives %d and %s", code, got)
 	}
 }
 
 // TestMCPCancel cancels a running question and one that waits. With more
 // threads, both run.
 func TestMCPCancel(t *testing.T) {
-	o := newOracle(t, map[string]string{"main.caja": slowDomain})
+	o := newOracle(t, map[string]string{"main.caja": exposing(slowDomain, "exposeMCP(slow, 60)")})
 	for _, threads := range []string{"1", "4"} {
 		t.Run(threads, func(t *testing.T) {
 			t.Setenv("CAJA_THREADS", threads)
@@ -366,7 +367,7 @@ func TestMCPCancel(t *testing.T) {
 }
 
 func testCancel(t *testing.T, o *oracle) {
-	a := newAgent(o, true, "--timeout=60")
+	a := newAgent(o, true)
 	start := time.Now()
 	var numbers []int
 	for _, call := range []string{`"run_spin","arguments":{"n":4}`, `"run_wait","arguments":{}`, `"run_divide","arguments":{"by":4}`} {
@@ -411,10 +412,10 @@ func (a *agent) receiveResult() (int, any) {
 
 // TestMCPTogether asks while another question is still running.
 func TestMCPTogether(t *testing.T) {
-	o := newOracle(t, map[string]string{"main.caja": slowDomain})
+	o := newOracle(t, map[string]string{"main.caja": exposing(slowDomain, "exposeMCP(slow, 60)")})
 	t.Setenv("CAJA_THREADS", "3")
 	for _, isCurrent := range []bool{true, false} {
-		a := newAgent(o, isCurrent, "--timeout=60")
+		a := newAgent(o, isCurrent)
 		// Two threads are busy, so the last one answers everything else.
 		slow := []int{
 			a.request("tools/call", `{"name":"run_spin","arguments":{"n":1}}`),
@@ -454,43 +455,6 @@ func TestMCPTogether(t *testing.T) {
 	}
 }
 
-// TestMCPChangeWhileAsking changes the program after a question. That one is
-// still about the old program, and the next one about the new one.
-func TestMCPChangeWhileAsking(t *testing.T) {
-	source := func(result int) string {
-		return fmt.Sprintf(domainImports+`import "time"
-const slowly = fn() -> Number {
-	time.sleep(time.milliseconds(700))
-	return %d
-}
-const quickly = fn() -> Number { return %d }
-const changing = domain("Changing") {
-	actions {
-		action(::slowly)
-		action(::quickly)
-	}
-}
-`, result, result)
-	}
-	o := newOracle(t, map[string]string{"main.caja": source(1)})
-	next := newOracle(t, map[string]string{"main.caja": source(2)})
-	a := startAgent(t, true, "--reload", o.path, "mcp")
-	slow := a.request("tools/call", `{"name":"run_slowly","arguments":{}}`)
-	// An answer to this shows that the first one was read before the change.
-	a.call("run_quickly", `{}`, "1", false)
-	replacement := o.path + ".next"
-	if err := os.WriteFile(replacement, next.program, 0644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(replacement, o.path); err != nil {
-		t.Fatal(err)
-	}
-	a.call("run_quickly", `{}`, "2", false)
-	if number, got := a.receiveResult(); number != slow || got != 1.0 {
-		t.Errorf("%d gives %v, but %d was asked before the change", number, got, slow)
-	}
-}
-
 // TestMCPTools checks the names of tools when names clash, and programs that
 // can't answer.
 func TestMCPTools(t *testing.T) {
@@ -504,48 +468,134 @@ func TestMCPTools(t *testing.T) {
 		return found
 	}
 	o := newOracle(t, map[string]string{
-		"main.caja": domainImports + `import "./other"
+		"main.caja": exposing(domainImports+`import { every } from "./every"
+import "./other"
 type A struct { n Number }
 const total = fn() -> Number { return 1 }
 const only = fn() -> Number { return 3 }
 @description("Two words")
-const own = domain("My Shop") {
+const own = subdomain("My Shop", every) {
 	concepts { concept(::A) }
 	actions {
 		action(::total)
 		action(::only)
 	}
 }
-`,
-		"other.caja": domainImports + "type A struct { n Number }\nconst total = fn() -> Number { return 2 }\nconst other = domain(\"Other\") {\n\tconcepts { concept(::A) }\n\tactions { action(::total) }\n}\n",
+`, "exposeMCP(every)"),
+		"every.caja": domainImports + "const every = domain(\"Every\")\n",
+		"other.caja": domainImports + "import { every } from \"./every\"\ntype A struct { n Number }\nconst total = fn() -> Number { return 2 }\nconst other = subdomain(\"Other\", every) {\n\tconcepts { concept(::A) }\n\tactions { action(::total) }\n}\n",
 	})
 	found := names(o)
-	if !strings.HasSuffix(found["verify"], "\nConcepts: Other.A, My Shop.A\nRules: none") {
+	if !strings.HasSuffix(found["verify"], "\nConcepts: Every.Other.A, Every.My Shop.A\nRules: none") {
 		t.Errorf("verify says %s", found["verify"])
 	}
 	if len(found) != 6 {
 		t.Errorf("got %v", found)
 	}
 	a := newAgent(o, true)
-	a.call("run_My_Shop_total", "{}", "1", false)
-	a.call("run_Other_total", "{}", "2", false)
+	a.call("run_Every_My_Shop_total", "{}", "1", false)
+	a.call("run_Every_Other_total", "{}", "2", false)
 	a.call("run_only", "{}", "3", false)
 
 	// A mistake in the domains is the answer to every question.
-	o = newOracle(t, map[string]string{"main.caja": domainImports + "const a = domain(\"A\")\nconst b = domain(\"A\")\n"})
+	o = newOracle(t, map[string]string{"main.caja": exposing(domainImports+"const a = domain(\"A\")\nconst b = domain(\"A\")", "exposeMCP(a)")})
 	if found := names(o); len(found) != 3 {
 		t.Errorf("got %v", found)
 	}
 	newAgent(o, true).call("describe", "{}", "error: the domains have mistakes:\n  there are two domains called A", true)
+}
 
-	// These don't even start.
-	for source, want := range map[string]string{
-		"const a = 1\n": "error: this program has no domains, so it can't answer questions\n",
-		"import \"log\"\n" + domainImports + "const a = domain(\"A\")\nlog.info(\"a\", 1)\n": "error: this program can't answer questions, because it does more than that:\n  main.caja:4 uses log\n",
-	} {
-		o := newOracle(t, map[string]string{"main.caja": source})
-		if got, code := o.ask("", "mcp"); got != want || code != 2 {
-			t.Errorf("got %d and %s", code, got)
+// TestExposedDomains checks what a program offers: what it says, and no more.
+func TestExposedDomains(t *testing.T) {
+	const source = domainImports + `type Trip struct { days Number }
+type Hotel struct { stars Number }
+const isShort = fn(trip: Trip) -> Boolean { return trip.days < 5 }
+const isGood = fn(hotel: Hotel) -> Boolean { return hotel.stars > 3 }
+const inHotel = fn(hotel: Hotel, trip: Trip) -> Boolean { return true }
+const travel = domain("Travel") {
+	concepts { concept(::Trip) }
+	rules {
+		rule(::isShort)
+		rule(::isGood)
+		rule(::inHotel)
+	}
+}
+const hotels = subdomain("Hotels", travel) { concepts { concept(::Hotel) } }
+const travelers = domain("Travelers")
+`
+	description := func(program string) string {
+		t.Helper()
+		a := newAgent(newOracle(t, map[string]string{"main.caja": program}), true)
+		content := a.ask("tools/call", `{"name":"describe","arguments":{}}`).Result["content"].([]any)
+		return content[0].(map[string]any)["text"].(string)
+	}
+	const hotelPart = "Travel.Hotels\n  Concepts\n    Hotel\n      stars Number"
+	if got := description(exposing(source, "exposeMCP(hotels)")); got != hotelPart {
+		t.Errorf("a subdomain alone gives\n%s", got)
+	}
+	if got := description(exposing(source, "exposeMCP(travel)")); !strings.HasPrefix(got, "Travel\n") || !strings.HasSuffix(got, "\n\n"+hotelPart) {
+		t.Errorf("a domain gives\n%s", got)
+	}
+	// One that nothing else can name has no description, but works.
+	if got := description(exposing(source, `exposeMCP(domain("Own") { concepts { concept(::Hotel) } })`)); got != "Own\n  Concepts\n    Hotel\n      stars Number" {
+		t.Errorf("a domain without a constant gives\n%s", got)
+	}
+
+	// A rule counts, although its domain isn't exposed. Otherwise "valid" would
+	// say more than is true.
+	a := newAgent(newOracle(t, map[string]string{"main.caja": exposing(source, "exposeMCP(hotels)")}), true)
+	a.call("verify", `{"name":"Hotel","data":{"stars":2}}`, "Not valid. It breaks 1 rule:\n  isGood\n\nNot checked, because it needs something else:\n  inHotel(hotel: Hotel, trip: Trip)", false)
+	a.call("verify", `{"name":"Trip","data":{"days":2}}`, "error: there is no concept or rule called 'Trip'. There is: Hotel", true)
+
+	// It is above a domain, which has no value yet.
+	early := strings.Replace(source, "const travelers", "exposeMCP(travel)\nconst travelers", 1)
+	o := newOracle(t, map[string]string{"main.caja": exposing(early, "")})
+	if got, code := o.ask(""); code != 1 || !strings.HasPrefix(got, "error: 'main.travelers' is read before it has a value\n") {
+		t.Errorf("too early gives %d and %s", code, got)
+	}
+
+	// Nothing is offered without a word about it, and a question from the
+	// command line doesn't start what is.
+	o = newOracle(t, map[string]string{"main.caja": source})
+	if got, code := o.ask(""); got != "" || code != 0 {
+		t.Errorf("a program that exposes nothing gives %d and %s", code, got)
+	}
+	if got, code := o.ask("", "mcp"); code != 2 || !strings.HasPrefix(got, "error: unknown command 'mcp'\n") {
+		t.Errorf("mcp gives %d and %s", code, got)
+	}
+	o = newOracle(t, map[string]string{"main.caja": exposing(source, "exposeMCP(travel)")})
+	o.expect(0, "Valid. It follows 1 rule.\n\nBut not checked, because it needs something else:\n  inHotel(hotel: Hotel, trip: Trip)", "verify", "Trip", `{"days":2}`)
+}
+
+// TestDomainEffects refuses parts of a domain that do more than calculate. The
+// rest of the program can do what it wants.
+func TestDomainEffects(t *testing.T) {
+	const functions = `import "log"
+import "date"
+type A struct { n Number }
+const note = fn(n: Number) -> Number {
+	log.info("n", n)
+	return n
+}
+const isNoted = fn(a: A) -> Boolean { return note(a.n) > 0 }
+const save = fn(n: Number) -> Number { return note(n) }
+const makeA = fn(seed: Number) -> A { return A { n: note(seed) } }
+const age = fn(on: Date) -> Number { return date.diffDays(on, date.today()) }
+`
+	for name, part := range map[string]string{"isNoted": "rules { rule(::isNoted) }", "save": "actions { action(::save) }", "makeA": "generators { generator(::makeA) }"} {
+		_, err := compileWithDomains(t, t.TempDir(), map[string]string{"main.caja": domainImports + functions + "const a = domain(\"A\") {\n\tconcepts { concept(::A) }\n\t" + part + "\n}\n"})
+		if want := "'" + name + "' is a part of a domain, so it must only calculate, but it needs 'log' at main.caja:6 (main.caja:15)"; err == nil || err.Error() != want {
+			t.Errorf("got %v, want %s", err, want)
 		}
+	}
+	// The compiler doesn't follow a variable, so the library says it.
+	o := newOracle(t, map[string]string{"main.caja": exposing(domainImports+functions+"const shape = ::save\nconst a = domain(\"A\") { actions { action(shape) } }", "exposeMCP(a)")})
+	newAgent(o, true).call("describe", "{}", "error: the domains have mistakes:\n  A.save must only calculate, but it needs: log", true)
+
+	// The clock is fine. And log goes to standard error.
+	o = newOracle(t, map[string]string{"main.caja": exposing(domainImports+functions+"const a = domain(\"A\") { actions { action(::age) } }\nlog.info(\"started\", 1)", "exposeMCP(a)")})
+	answers, stderr, err := o.talk(handshake, toolCall(1, "run_age", `{"on":"9999-12-31"}`))
+	if err != nil || stderr != "[INFO] started 1\n" || len(answers) != 2 || !strings.Contains(answers[1], `"structuredContent":{"result":-29`) {
+		t.Errorf("got %v, %v and %s", answers, err, stderr)
 	}
 }

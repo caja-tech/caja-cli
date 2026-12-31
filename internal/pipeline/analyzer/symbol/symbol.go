@@ -164,12 +164,15 @@ func GetStandardModule(moduleName string) (map[string]Symbol, map[string]Symbol,
 		return mcpModule()
 	case ReflectionModule:
 		return map[string]Symbol{
-				"annotation": NewBuiltinSymbol(moduleName, 1, "annotation::<T>(of: Shape | FunctionShape | Field) -> T?", "of: Shape | FunctionShape | Field"),
+				"annotation": NewBuiltinSymbol(moduleName, 1, "annotation::<T>(of: Shape | FunctionShape | Field | Constant) -> T?", "of: Shape | FunctionShape | Field | Constant"),
+				"constants":  NewBuiltinSymbol(moduleName, 0, "constants::<T>() -> [Constant<T>]"),
 			}, map[string]Symbol{
 				"Shape":         shapeSymbol,
 				"FunctionShape": functionShapeSymbol,
 				"Field":         fieldSymbol,
 				"Reading":       readingSymbol,
+				"Constant":      constantSymbol,
+				"JSON":          jsonSymbol,
 			}, true
 	case "doc":
 		return map[string]Symbol{

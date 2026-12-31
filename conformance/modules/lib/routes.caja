@@ -1,0 +1,10 @@
+import "array"
+import "reflection"
+type Route struct {
+	path String
+	handle fn(Number) -> Number
+}
+const make = fn(path: String) -> Route { return Route { path: path, handle: fn(n: Number) -> Number { return n * 2 } } }
+const fromModule = make("/module")
+# It finds those of the whole project, and not only of this file.
+const count = fn() -> Number { return array.len(reflection.constants::<Route>()) }

@@ -77,13 +77,19 @@ Not valid. It breaks 1 rule:
 
 `caja ask -f <file.caja> help` shows the other options. The exit code is 4 if the data breaks a rule, and 2 if the question can't be answered. An executable from `caja build` answers the same questions: `./accounting describe`.
 
-`caja ask -f <file.caja> mcp` lets an agent ask, over MCP on standard input and output. For Claude Code:
+Agents can ask too, over MCP on standard input and output, if the script says so in its last line:
 
-```bash
-claude mcp add accounting -- caja ask -f /path/to/accounting.caja mcp
+```caja
+exposeMCP(finance)
 ```
 
-It notices when you change the script. An executable has `./accounting mcp`.
+For Claude Code:
+
+```bash
+claude mcp add accounting -- caja run --watch -f /path/to/accounting.caja
+```
+
+With `--watch`, the agent stays connected when you change the script, and always gets answers from the current code. For an executable, the command is only its path.
 
 `caja ask -f <file.caja> serve`, or `./accounting serve`, answers over HTTP on port 8080. The [package's README](domain/README.md) has the requests, and how to open it for others.
 
@@ -99,7 +105,7 @@ mcp.listen([
 ])
 ```
 
-The command for the agent is then `caja run -f <file.caja>`, or the executable. `log` writes to standard error in such a program.
+The command for the agent is `caja run -f <file.caja>` here too, with or without `--watch`, or the executable. `log` writes to standard error in such a program.
 
 ### 4. Build a Program
 Compile a script to a single executable. It needs neither Caja nor anything else on the machine it runs on.

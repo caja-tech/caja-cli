@@ -1,5 +1,6 @@
 import "array"
 import "http"
+import "mcp"
 import "reflection"
 import "string"
 
@@ -7,9 +8,10 @@ import "string"
 # agents can ask a program about it: what is there, is this valid, what does
 # this action give, and can I have an example?
 #
-# This is an ordinary library. The compiler only knows the type Domain and the
+# This is an ordinary library. The compiler only knows the type Domain, the
 # function answer, which it calls with every domain of the program, and
-# description, whose texts it also puts into JSON Schemas.
+# description, whose texts it also puts into JSON Schemas. And it refuses what
+# rule, action and generator get if that does more than calculate.
 
 type Description struct { text String }
 
@@ -73,6 +75,7 @@ type Generator struct {
 	parameters [reflection.Field]
 	result String
 	resultId String
+	effects [String]
 	make fn(String) -> Result
 }
 
@@ -137,6 +140,7 @@ const generator = fn<T>(shape: reflection.FunctionShape<T>) -> Generator {
 		parameters: shape.parameters,
 		result: shape.result,
 		resultId: shape.resultId,
+		effects: shape.effects,
 		make: callOf(shape),
 	}
 }
@@ -265,18 +269,27 @@ private type Model struct {
 	rules [Rule]
 	actions [Action]
 	generators [Generator]
+	# What decides whether data is valid, also if it isn't exposed.
+	allConcepts [Concept]
+	allRules [Rule]
 }
 
-private const collect = fn(domains: [Domain], constants: [reflection.Field], model: Model) -> Model {
-	if (array.len(domains) == 0) { return model }
-	let first = domains[0]
-	return collect(array.tail(domains), array.tail(constants), Model {
-		domains: array.push(model.domains, Exposed { domain: first, description: textOf(reflection.annotation::<Description>(constants[0])) }),
-		concepts: array.join(model.concepts, first.concepts),
-		rules: array.join(model.rules, first.rules),
-		actions: array.join(model.actions, first.actions),
-		generators: array.join(model.generators, first.generators),
-	})
+private const exposedBy = fn(constant: reflection.Constant<Domain>) -> Exposed {
+	return Exposed { domain: constant.value, description: textOf(reflection.annotation::<Description>(constant)) }
+}
+
+private const modelOf = fn(domains: [Exposed], all: [Exposed]) -> Model {
+	let conceptsOf = fn(exposed: Exposed) -> [Concept] { return exposed.domain.concepts }
+	let rulesOf = fn(exposed: Exposed) -> [Rule] { return exposed.domain.rules }
+	return Model {
+		domains: domains,
+		concepts: joinAll(domains |>> conceptsOf),
+		rules: joinAll(domains |>> rulesOf),
+		actions: joinAll(domains |>> fn(exposed: Exposed) -> [Action] { return exposed.domain.actions }),
+		generators: joinAll(domains |>> fn(exposed: Exposed) -> [Generator] { return exposed.domain.generators }),
+		allConcepts: joinAll(all |>> conceptsOf),
+		allRules: joinAll(all |>> rulesOf),
+	}
 }
 
 private const partNames = fn(domain: Domain) -> [String] {
@@ -298,13 +311,24 @@ private const generatorMistakes = fn(item: Generator, domain: Domain) -> [String
 	return array.join(noConcept, noSeed)
 }
 
+# The compiler refuses these with their line, except if a shape comes here in a
+# variable. An answer can depend on the clock and on random numbers.
+private const effectMistakes = fn(label: Label, effects: [String]) -> [String] {
+	let others = keep(effects, fn(effect: String) -> Boolean { return effect != "time" and effect != "rand" })
+	return if (array.len(others) == 0) { [] } else { ["${fullName(label)} must only calculate, but it needs: ${string.join(others, ", ")}"] }
+}
+private const ruleEffects = fn(item: Rule) -> [String] { return effectMistakes(item.label, item.effects) }
+private const actionEffects = fn(item: Action) -> [String] { return effectMistakes(item.label, item.effects) }
+private const generatorEffects = fn(item: Generator) -> [String] { return effectMistakes(item.label, item.effects) }
+
 private const domainMistakes = fn(exposed: Exposed) -> [String] {
 	let domain = exposed.domain
 	let twice = repeated(partNames(domain)) |>> fn(name: String) -> String { return "${domain.name} has two parts called ${name}" }
 	let generated = domain.generators |>> fn(item: Generator) -> String { return item.result }
 	let twoGenerators = repeated(generated) |>> fn(name: String) -> String { return "${domain.name} has two generators for ${name}" }
 	let wrong = joinAll(domain.generators |>> generatorMistakes(domain))
-	return joinAll([twice, twoGenerators, wrong])
+	let effects = [domain.rules |>> ruleEffects, domain.actions |>> actionEffects, domain.generators |>> generatorEffects]
+	return joinAll([twice, twoGenerators, wrong, joinAll(joinAll(effects))])
 }
 
 private const mistakesOf = fn(model: Model) -> [String] {
@@ -469,7 +493,7 @@ private const mentions = fn(rule: Rule, id: String) -> Boolean {
 # The types that a rule about a concept can be about: the concept, what is
 # inside of it, and the unions that it belongs to. Only structs have fields.
 private const typesOf = fn(model: Model, concept: Concept) -> [String] {
-	let unions = keep(model.concepts, fn(other: Concept) -> Boolean {
+	let unions = keep(model.allConcepts, fn(other: Concept) -> Boolean {
 		return array.len(other.fields) == 0 and contains(other.parts, concept.id)
 	})
 	return joinAll([[concept.id], concept.parts, unions |>> fn(other: Concept) -> String { return other.id }])
@@ -477,11 +501,11 @@ private const typesOf = fn(model: Model, concept: Concept) -> [String] {
 
 # The rules for one concept alone, and those that need more.
 private const rulesFor = fn(model: Model, concept: Concept) -> [Rule] {
-	return keep(model.rules, fn(rule: Rule) -> Boolean { return takesOnly(rule, concept) })
+	return keep(model.allRules, fn(rule: Rule) -> Boolean { return takesOnly(rule, concept) })
 }
 private const otherRulesFor = fn(model: Model, concept: Concept) -> [Rule] {
 	let types = typesOf(model, concept)
-	return keep(model.rules, fn(rule: Rule) -> Boolean {
+	return keep(model.allRules, fn(rule: Rule) -> Boolean {
 		let mentioned = keep(types, fn(id: String) -> Boolean { return mentions(rule, id) })
 		return array.len(mentioned) > 0 and !takesOnly(rule, concept)
 	})
@@ -665,13 +689,7 @@ private const generate = fn(model: Model, name: String, question: Question) -> A
 	return samplesFor(makers[0], known, fn(broken: [Label]) -> Boolean { return array.len(broken) > 0 }, question)
 }
 
-# Answers a question about the domains of a program. The constants are those
-# that hold the domains, in the same order.
-const answer = fn(domains: [Domain], constants: [reflection.Field], question: String) -> Answer {
-	let reading = (::Question).read(question)
-	let asked = reading.value
-	if (asked == nil) { return failure(2, "this isn't a question: ${reading.problem}") }
-	let model = collect(domains, constants, Model { domains: [], concepts: [], rules: [], actions: [], generators: [] })
+private const reply = fn(model: Model, asked: Question) -> Answer {
 	let mistakes = mistakesOf(model)
 	if (array.len(mistakes) > 0) {
 		return failure(1, lines(array.join(["the domains have mistakes:"], mistakes |>> fn(mistake: String) -> String { return "  " + mistake })))
@@ -685,4 +703,144 @@ const answer = fn(domains: [Domain], constants: [reflection.Field], question: St
 	if (asked.ask == "verify") { return verify(model, name, data) }
 	if (asked.ask == "run") { return run(model, name, data) }
 	return failure(2, "'${asked.ask}' isn't a question. There is: describe, verify, run and generate")
+}
+
+# Answers a question about the domains of a program.
+const answer = fn(domains: [reflection.Constant<Domain>], question: String) -> Answer {
+	let reading = (::Question).read(question)
+	let asked = reading.value
+	if (asked == nil) { return failure(2, "this isn't a question: ${reading.problem}") }
+	let all = domains |>> exposedBy
+	return reply(modelOf(all, all), asked)
+}
+
+# ---------------------------------------------------------------------
+# Agents. The questions are the same, each as a tool.
+# ---------------------------------------------------------------------
+
+private const about = fn(ask: String, name: String? = nil, data: String? = nil) -> Question {
+	return Question { ask: ask, name: name, data: data, count: 1, seed: 1, isInvalid: false, breaks: nil }
+}
+
+private define SampleCount constraints Number with: fn(count: Number) -> Boolean { return count >= 1 and count <= 1000 and count % 1 == 0 }
+private define Seed constraints Number with: fn(seed: Number) -> Boolean { return seed % 1 == 0 }
+
+# What the tools take. Their shapes read it.
+private const describeQuestion = fn() -> Question { return about("describe") }
+private const verifyQuestion = fn(name: String, data: reflection.JSON) -> Question { return about("verify", name, data.text) }
+private const generateQuestion = fn(name: String, count: SampleCount? = nil, seed: Seed? = nil, invalid: Boolean? = nil, breaks: String? = nil) -> Question {
+	return Question {
+		ask: "generate",
+		name: name,
+		data: nil,
+		count: if (count == nil) { 1 } else { count },
+		seed: if (seed == nil) { 1 } else { seed },
+		isInvalid: invalid == true,
+		breaks: breaks,
+	}
+}
+
+private const noArguments = "{\"type\":\"object\",\"additionalProperties\":false}"
+private const verifySchema = "{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\",\"description\":\"A concept or a rule\"},\"data\":{\"description\":\"The data itself, not a text with JSON in it\"}},\"required\":[\"name\",\"data\"],\"additionalProperties\":false}"
+private const generateSchema = "{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\",\"description\":\"A concept\"},\"count\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":1000,\"description\":\"How many samples, 1 if left out\"},\"seed\":{\"type\":\"integer\",\"description\":\"Where to start, 1 if left out\"},\"invalid\":{\"type\":\"boolean\",\"description\":\"Samples that break any rule\"},\"breaks\":{\"type\":\"string\",\"description\":\"Samples that break this rule\"}},\"required\":[\"name\"],\"additionalProperties\":false}"
+
+# A question that has no answer is an error, which the agent can correct. Data
+# that breaks a rule is none.
+private const toolAnswer = fn(answer: Answer) -> mcp.Answer {
+	let isError = answer.code == 1 or answer.code == 2
+	return mcp.Answer { text: if (isError) { "error: ${answer.text}" } else { answer.text }, data: answer.data, isError: isError }
+}
+
+private const questionTool = fn(model: Model, name: String, description: String, schema: String, read: fn(String) -> reflection.Reading<Question>) -> mcp.Tool {
+	return mcp.Tool { name: name, description: description, schema: schema, isReadOnly: true, call: fn(json: String) -> mcp.Answer {
+		let reading = read(json)
+		let asked = reading.value
+		if (asked == nil) { return toolAnswer(failure(2, "${reading.problem}")) }
+		return toolAnswer(reply(model, asked))
+	} }
+}
+
+# The name that means only this one of them.
+private const shortestName = fn(label: Label, all: [Label]) -> String {
+	let same = keep(all, fn(other: Label) -> Boolean { return other.name == label.name })
+	return if (array.len(same) == 1) { label.name } else { fullName(label) }
+}
+private const namesOf = fn(labels: [Label], all: [Label]) -> String {
+	return if (array.len(labels) == 0) { "none" } else { string.join(labels |>> shortestName(all), ", ") }
+}
+
+private const letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+private const longestName = 56
+
+# Some clients refuse other names, and longer ones.
+private const allowed = fn(name: String) -> String {
+	let marks = string.split(name, "") |>> fn(mark: String) -> String { return if (string.contains(letters, mark)) { mark } else { "_" } }
+	return string.join(if (array.len(marks) > longestName) { array.slice(marks, 0, longestName) } else { marks }, "")
+}
+private const freeName = fn(name: String, taken: [String], number: Number = 1) -> String {
+	let next = if (number == 1) { name } else { "${name}_${number}" }
+	if (!contains(taken, next)) { return next }
+	return freeName(name, taken, number + 1)
+}
+
+private const actionAbout = fn(item: Action) -> String {
+	let label = item.label
+	let own = if (label.description == nil) { "" } else { "${label.description}\n" }
+	let causes = if (array.len(item.effects) == 0) { "" } else { " It can be another one next time, because it uses: ${string.join(item.effects, ", ")}." }
+	return "${own}The action ${label.name} of ${label.domain}. Its result is a ${item.result}.${causes}"
+}
+
+private const actionTools = fn(model: Model, actions: [Action], names: [String] = [], tools: [mcp.Tool] = []) -> [mcp.Tool] {
+	if (array.len(actions) == 0) { return tools }
+	let item = actions[0]
+	let name = freeName("run_" + allowed(shortestName(item.label, model.actions |>> actionLabel)), names)
+	let tool = mcp.Tool { name: name, description: actionAbout(item), schema: item.schema, isReadOnly: true, call: fn(json: String) -> mcp.Answer {
+		return toolAnswer(reply(model, about("run", fullName(item.label), json)))
+	} }
+	return actionTools(model, array.tail(actions), array.push(names, name), array.push(tools, tool))
+}
+
+private const toolsOf = fn(model: Model) -> [mcp.Tool] {
+	let someConcepts = model.concepts |>> conceptLabel
+	let someRules = model.rules |>> ruleLabel
+	# Both can be verified, so a name has to tell them apart too.
+	let checkable = array.join(someConcepts, someRules)
+	let made = keep(model.concepts, fn(item: Concept) -> Boolean {
+		return array.len(keep(model.generators, fn(other: Generator) -> Boolean { return other.resultId == item.id and other.label.domain == item.label.domain })) > 0
+	})
+	let aboutDescribe = "Lists what this program knows: its domains with their concepts, rules and actions, what they mean, and the JSON Schema of their data. Ask this first."
+	let aboutVerify = "Checks data against the business rules, and says which it breaks. Give a concept with its data, to check every rule about that concept alone. Or give one rule, with an object that has the rule's parameters. The answer also lists rules that weren't checked.\nConcepts: ${namesOf(someConcepts, checkable)}\nRules: ${namesOf(someRules, checkable)}"
+	let aboutGenerate = "Makes sample data for a concept: valid by the rules, or with 'invalid' or 'breaks' data that breaks them. The same seed gives the same sample.\nConcepts with samples: ${namesOf(made |>> conceptLabel, someConcepts)}"
+	let questions = [
+		questionTool(model, "describe", aboutDescribe, noArguments, (::describeQuestion).call),
+		questionTool(model, "verify", aboutVerify, verifySchema, (::verifyQuestion).call),
+		questionTool(model, "generate", aboutGenerate, generateSchema, (::generateQuestion).call),
+	]
+	# With mistakes, nothing else can be answered than what they are.
+	if (array.len(mistakesOf(model)) > 0) { return questions }
+	return array.join(questions, actionTools(model, model.actions))
+}
+
+private const instructionsOf = fn(model: Model) -> String {
+	let names = model.domains |>> fn(exposed: Exposed) -> String { return "- " + withDescription(exposed.domain.name, exposed.description) }
+	return lines(array.join(["This server answers questions about business rules, by running them. Use its tools instead of guessing, start with describe, and say so if the model doesn't cover a question."], names))
+}
+
+# The domains of the program, with this one. It can be private, or in no
+# constant at all.
+private const domainsWith = fn(domain: Domain) -> [Exposed] {
+	let all = reflection.constants::<Domain>() |>> exposedBy
+	let same = keep(all, fn(other: Exposed) -> Boolean { return other.domain.name == domain.name })
+	return if (array.len(same) > 0) { all } else { array.join([Exposed { domain: domain, description: nil }], all) }
+}
+
+# Lets agents ask about a domain and its subdomains, on standard input and
+# output, until the input ends. It goes below all of them.
+const exposeMCP = fn(domain: Domain, timeoutSeconds: Number = 10) -> Nothing {
+	let all = domainsWith(domain)
+	let family = keep(all, fn(other: Exposed) -> Boolean {
+		return other.domain.name == domain.name or string.startsWith(other.domain.name, "${domain.name}.")
+	})
+	let model = modelOf(family, all)
+	mcp.listen(toolsOf(model), instructionsOf(model), timeoutSeconds)
 }

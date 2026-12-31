@@ -1,7 +1,7 @@
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use caja_rt::VERSION;
@@ -9,7 +9,7 @@ use caja_rt::ask;
 use caja_rt::bundle;
 use caja_rt::host::{Host, standard_output};
 use caja_rt::interpreter::{self, Limits};
-use caja_rt::oracle::{self, Source};
+use caja_rt::mcp;
 use caja_rt::program::Program;
 use caja_rt::recording::{Recorder, Replayer, Tape};
 use caja_rt::serve::{self, Origin};
@@ -38,8 +38,11 @@ options:
   --trace-limit=<count>   how many events at most
   --record=<path>         keep what the program learns from outside
   --replay=<path>         run with what was recorded instead
-  --reload                with 'mcp' or 'serve' after the file: read it again
-                          when it changes. If it holds no IL, its text says why";
+  --reload                with 'serve' after the file: read it again when it
+                          changes. If it holds no IL, its text says why
+  --watched               tell agents that the tools of the program can change
+  --problem               the file only has a text, which says why there is no
+                          program. Give it to every agent that asks";
 
 /// What the options ask for.
 #[derive(Default)]
@@ -52,6 +55,8 @@ struct Options {
     record: Option<PathBuf>,
     replay: Option<PathBuf>,
     reload: bool,
+    watched: bool,
+    problem: bool,
 }
 
 impl Options {
@@ -80,6 +85,8 @@ impl Options {
             ("--record", path) if !path.is_empty() => self.record = Some(path.into()),
             ("--replay", path) if !path.is_empty() => self.replay = Some(path.into()),
             ("--reload", "") => self.reload = true,
+            ("--watched", "") => self.watched = true,
+            ("--problem", "") => self.problem = true,
             ("--trace-limit", count) => match count.parse() {
                 Ok(limit) => self.limit = Some(limit),
                 Err(_) => return Err(format!("--trace-limit is no whole number: '{count}'")),
@@ -189,16 +196,19 @@ fn main() -> ExitCode {
             .collect();
         let command = arguments.first().map(String::as_str);
         let code = match command {
-            Some("mcp") => oracle::serve(Source::File(first.into()), &arguments[1..]),
             Some("serve") => serve::run(Origin::File(first.into()), &arguments[1..]),
             _ => {
-                eprintln!("error: --reload is only for 'mcp' and 'serve'");
+                eprintln!("error: --reload is only for 'serve'");
                 EXIT_NOT_RUN
             }
         };
         return ExitCode::from(code);
     }
     match std::fs::read_to_string(&first) {
+        Ok(text) if options.problem => {
+            mcp::explain(mcp::name_of(Some(Path::new(&first))), text.trim_end());
+            ExitCode::SUCCESS
+        }
         Ok(text) => {
             let name = first.display().to_string();
             start(&name, &text, &options, arguments.collect())
@@ -243,7 +253,8 @@ fn start(name: &str, text: &str, options: &Options, arguments: Vec<OsString>) ->
     let host = Host::new(&mut output)
         .with_export(export.map(PathBuf::from))
         .with_tape(tape.as_mut())
-        .with_threads(threads);
+        .with_threads(threads)
+        .with_watch(options.watched);
     let result = interpreter::run_traced(&program, host, Limits::default(), tracer);
     let failure = result.err();
     if let Some(trap) = &failure {

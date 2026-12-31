@@ -500,6 +500,8 @@ var builtinFields = map[Named][]string{
 	"reflection.FunctionShape": {"name", "parameters", "result", "resultId", "effects", "schema", "call"},
 	"reflection.Field":         {"name", "kind", "id"},
 	"reflection.Reading":       {"value", "problem"},
+	"reflection.Constant":      {"name", "kind", "value"},
+	"reflection.JSON":          {"text"},
 	"mcp.Tool":                 {"name", "description", "schema", "isReadOnly", "call"},
 	"mcp.Answer":               {"text", "data", "isError"},
 }

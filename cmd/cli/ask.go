@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"caja-cli/internal/ilruntime"
+	"caja-cli/internal/pipeline/il"
 	"caja-cli/internal/project"
 
 	"github.com/spf13/cobra"
@@ -25,7 +26,6 @@ func NewAskCmd() (*cobra.Command, error) {
   caja ask -f shop.caja verify Order '{"total": 5}'
   caja ask -f shop.caja run totalOf '{"order": {"total": 5}}'
   caja ask -f shop.caja generate Order --count 3
-  caja ask -f shop.caja mcp
   caja ask -f shop.caja serve --port 8080
 
 'caja ask -f shop.caja help' shows all of their options. An executable from
@@ -41,11 +41,8 @@ func NewAskCmd() (*cobra.Command, error) {
 				_ = cmd.Help()
 				return fmt.Errorf("the --file flag is required to ask a script (or run this from a directory containing %s)", project.ManifestFile)
 			}
-			// These stay, and always answer from the current code.
-			switch args[0] {
-			case "mcp":
-				return askMCP(filePath, args)
-			case "serve":
+			// It stays, and always answers from the current code.
+			if args[0] == "serve" {
 				return askServe(filePath, args)
 			}
 			options := ilruntime.Options{Args: args}
@@ -55,11 +52,11 @@ func NewAskCmd() (*cobra.Command, error) {
 				}
 				return watchScript(filePath, options, compileOracle)
 			}
-			program, err := compileOracle(filePath)
+			module, err := compileOracle(filePath, os.Stdout)
 			if err != nil {
 				return err
 			}
-			return runProgram(context.Background(), filePath, program, options)
+			return runProgram(context.Background(), filePath, []byte(module.String()), options)
 		},
 	}
 	cmd.Flags().StringP("file", "f", "", "File path of the script to ask")
@@ -70,11 +67,7 @@ func NewAskCmd() (*cobra.Command, error) {
 }
 
 // compileOracle compiles a script that has domains.
-func compileOracle(filePath string) ([]byte, error) {
-	return compileOracleWith(filePath, os.Stdout)
-}
-
-func compileOracleWith(filePath string, report io.Writer) ([]byte, error) {
+func compileOracle(filePath string, report io.Writer) (*il.Module, error) {
 	module, err := compileWith(filePath, report)
 	if err != nil {
 		return nil, err
@@ -82,5 +75,5 @@ func compileOracleWith(filePath string, report io.Writer) ([]byte, error) {
 	if module.Oracle == "" {
 		return nil, fmt.Errorf("%s has no domains to ask about. A domain is a constant with the result of domain(...), from @caja/domain", filePath)
 	}
-	return []byte(module.String()), nil
+	return module, nil
 }

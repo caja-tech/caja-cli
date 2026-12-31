@@ -77,6 +77,13 @@ pub fn write(value: &Value) -> Result<String, String> {
                 }
                 rest.push(Part::Text("}"));
             }
+            Value::Struct(value) if value.ty.is_json => {
+                let text = value.fields[0].to_string();
+                // A program can make one by itself.
+                parse_any(&text)
+                    .map_err(|problem| format!("this reflection.JSON holds {problem}"))?;
+                json.push_str(&text);
+            }
             Value::Struct(value) => {
                 json.push('{');
                 let mut fields: Vec<_> = value.ty.fields.iter().zip(&value.fields).collect();

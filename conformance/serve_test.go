@@ -105,7 +105,7 @@ func decoded(t *testing.T, text string) any {
 
 // TestSameAnswers asks the same random questions in all three ways.
 func TestSameAnswers(t *testing.T) {
-	o := newOracle(t, map[string]string{"main.caja": designExample(t)})
+	o := newOracle(t, map[string]string{"main.caja": exposing(designExample(t), "exposeMCP(finance)")})
 	s := newSite(o, nil)
 	a := newAgent(o, true)
 	random := rand.New(rand.NewSource(9))

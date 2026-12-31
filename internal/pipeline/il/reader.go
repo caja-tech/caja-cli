@@ -349,6 +349,9 @@ func (g *generator) readUnion(json string, typ *symbol.UnionSymbol) string {
 }
 
 func (g *generator) readStruct(json string, def *symbol.StructDefSymbol) string {
+	if symbol.IsJSON(def) {
+		return g.shapeStruct("reflection.JSON", g.temporary, []string{"text", g.native("http.toJSON", json)})
+	}
 	fields := g.structFields(def)
 	object := g.readObject(json, def.String(), fields, ": ")
 	typ := g.typeFor(def).(Named)

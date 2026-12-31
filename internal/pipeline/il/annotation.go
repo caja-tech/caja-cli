@@ -9,7 +9,7 @@ import (
 	"caja-cli/internal/pipeline/ast"
 )
 
-// Every shape and every reflection.Field has a hidden field with the
+// Every shape, reflection.Field and reflection.Constant has a hidden field with the
 // annotations of its item: a function that makes them, or nil. So an annotation
 // only runs when the program looks for one.
 
@@ -19,7 +19,11 @@ var annotationsType = OrNil(NewCallable(nil, Array{Any}))
 
 // hasAnnotations tells whether a struct has the hidden field.
 func hasAnnotations(typ Named) bool {
-	return typ == "reflection.Shape" || typ == "reflection.FunctionShape" || typ == "reflection.Field"
+	switch typ {
+	case "reflection.Shape", "reflection.FunctionShape", "reflection.Field", constantType:
+		return true
+	}
+	return false
 }
 
 // annotatedItem is a declaration or a field with its annotations, if any.

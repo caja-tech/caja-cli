@@ -53,6 +53,12 @@ func compileWith(filePath string, report io.Writer) (*il.Module, error) {
 // terminal, until it ends or the context is canceled. The name is for the errors
 // of the runtime.
 func runProgram(ctx context.Context, name string, program []byte, options ilruntime.Options) error {
+	options.Stdin, options.Stdout, options.Stderr = os.Stdin, os.Stdout, os.Stderr
+	return runProgramWith(ctx, name, program, options)
+}
+
+// runProgramWith is runProgram for one that isn't connected to this terminal.
+func runProgramWith(ctx context.Context, name string, program []byte, options ilruntime.Options) error {
 	dir, err := os.MkdirTemp("", "caja-run-*")
 	if err != nil {
 		return fmt.Errorf("failed to create temp directory: %w", err)
@@ -62,7 +68,6 @@ func runProgram(ctx context.Context, name string, program []byte, options ilrunt
 	if err := os.WriteFile(path, program, 0644); err != nil {
 		return err
 	}
-	options.Stdin, options.Stdout, options.Stderr = os.Stdin, os.Stdout, os.Stderr
 	return ilruntime.Run(ctx, path, options)
 }
 

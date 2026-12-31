@@ -1,0 +1,28 @@
+import "log"
+import "reflection"
+import "./lib/routes"
+import { Route, fromModule } from "./lib/routes"
+type Label struct { text String }
+const label = fn(text: String) -> Label { return Label { text: text } }
+type Other struct { path String }
+const show = fn(found: reflection.Constant<Route>) -> String {
+	let about = reflection.annotation::<Label>(found)
+	return "${found.name}: ${found.kind} ${found.value.path} ${if (about == nil) { "-" } else { about.text }}"
+}
+@label("The first page")
+const home = Route { path: "/", handle: fn(n: Number) -> Number { return n + 1 } }
+const about = routes.make("/about")
+# None of these counts.
+const other = Other { path: "/other" }
+const sameAsHome = home
+const sameAsModule = routes.fromModule
+private const hidden = Route { path: "/hidden", handle: fn(n: Number) -> Number { return n } }
+let variable = Route { path: "/variable", handle: fn(n: Number) -> Number { return n } }
+const inside = fn() -> Number {
+	const local = Route { path: "/local", handle: fn(n: Number) -> Number { return n } }
+	return local.handle(1)
+}
+log.info("all", reflection.constants::<Route>() |>> show)
+log.info("in the module", routes.count())
+log.info("used", (reflection.constants::<Route>())[1].value.handle(41))
+log.info("none", reflection.constants::<Label>())
