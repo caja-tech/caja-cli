@@ -27,6 +27,8 @@ go test ./conformance -run 'TestPrograms/numbers'
 | `collections_test.go` | The programs of [@caja/collections](../collections), and how long it takes with many values |
 | `threads_test.go` | Servers that answer on several threads |
 | `shared_test.go` | Shared memory that all threads of a server change at the same time |
+| `options_test.go` | Files that a program is started with, as in `--data prices.json` |
+| `universe_test.go`, `living_universe_test.go` | Checking a file with a universe, and adding to one over MCP and HTTP, by many at once |
 | `tasks_test.go` | Random programs with tasks, which must give the same with any number of threads. `CAJA_TASK_PROGRAMS=1000` tries more of them |
 | `replay_test.go` | Recordings of servers, and of programs that changed since |
 

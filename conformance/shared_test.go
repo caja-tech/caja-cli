@@ -161,14 +161,15 @@ func TestRefusedShared(t *testing.T) {
 // TestUpdatesOnlyCompute gives shared.update functions that do more, directly
 // and through others.
 func TestUpdatesOnlyCompute(t *testing.T) {
-	const start = "import \"shared\"\nimport \"log\"\nconst n = shared.new(1)\nconst noisy = fn(old: Number) -> Number {\n\tlog.info(\"old\", old)\n\treturn old\n}\nconst plain = fn(old: Number) -> Number { return old }\n"
+	const start = "import \"shared\"\nimport \"time\"\nimport \"log\"\nconst n = shared.new(1)\nconst noisy = fn(old: Number) -> Number {\n\tlog.info(\"old\", old)\n\treturn old\n}\nconst plain = fn(old: Number) -> Number { return old }\n"
 	const message = "the function of shared.update can only compute, because others wait for it, but it needs "
 	for name, test := range map[string]struct{ source, want string }{
-		"log":           {"shared.update(n, noisy)", message + "'log' at main.caja:5 (main.caja:9)"},
-		"log elsewhere": {"shared.update(n, fn(old: Number) -> Number { return noisy(old) })", message + "'log' at main.caja:5 (main.caja:9)"},
-		"another value": {"const m = shared.new(1)\nshared.update(n, fn(old: Number) -> Number { return shared.read(m) })", message + "'shared' at main.caja:10 (main.caja:10)"},
-		"an update":     {"shared.update(n, fn(old: Number) -> Number { return shared.update(n, plain) })", message + "'shared' at main.caja:9 (main.caja:9)"},
-		"a task":        {"shared.update(n, fn(old: Number) -> Number {\n\tconst t = async plain(old)\n\tconst r = unwrap t\n\treturn r\n})", message + "a task at main.caja:10 (main.caja:9)"},
+		"log":           {"shared.update(n, noisy)", message + "'log' at main.caja:6 (main.caja:10)"},
+		"log elsewhere": {"shared.update(n, fn(old: Number) -> Number { return noisy(old) })", message + "'log' at main.caja:6 (main.caja:10)"},
+		"another value": {"const m = shared.new(1)\nshared.update(n, fn(old: Number) -> Number { return shared.read(m) })", message + "'shared' at main.caja:11 (main.caja:11)"},
+		"an update":     {"shared.update(n, fn(old: Number) -> Number { return shared.update(n, plain) })", message + "'shared' at main.caja:10 (main.caja:10)"},
+		"in a task":     {"shared.update(n, fn(old: Number) -> Number {\n\tconst t = async noisy(old)\n\tconst r = unwrap t\n\treturn r\n})", message + "'log' at main.caja:6 (main.caja:10)"},
+		"sleeping":      {"shared.update(n, fn(old: Number) -> Number {\n\ttime.sleep(time.seconds(1))\n\treturn old\n})", message + "time.sleep at main.caja:11 (main.caja:10)"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := compileWithDomains(t, t.TempDir(), map[string]string{"main.caja": start + test.source})

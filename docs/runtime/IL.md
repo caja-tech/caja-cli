@@ -65,7 +65,7 @@ With arguments after the file, as in `caja-rt shop.cajail verify Order '{...}'`,
 {"ask":"verify","name":"Order","data":"{...}","count":1,"seed":1,"isInvalid":false,"breaks":null}
 ```
 
-`ask` is `describe`, `verify`, `run`, `generate` or `universe`. For the last one, `data` is the text of the file, and the name can be missing. The runtime only reads the command line. Everything about domains is in the package, and the compiler writes the oracle, which calls the function `answer` of the package with `@reflection.constants.Domain`.
+`ask` is `describe`, `verify`, `run`, `generate` or `universe`. For the last one, `data` is the text of the file, and the name can be missing. A first argument that begins with `--` is no question, but an option of the program (section 9). The runtime only reads the command line. Everything about domains is in the package, and the compiler writes the oracle, which calls the function `answer` of the package with `@reflection.constants.Domain`.
 
 A question must change nothing. `.refuse` has an effect (section 9), a file and a line: one for each line that the entry or the oracle can reach and that does more than use the clock or random numbers, or prepare something for others, such as a router or tools. If there is any, the runtime names them and doesn't start. While it answers, `mcp.listen` and `http.serve` return at once, and every other `sys` call traps as well.
 
@@ -309,6 +309,7 @@ A built-in is `native` or `sys`, and never both. The split is what makes a progr
 | `redis` | `http.limitSharedRate` |
 | `mcp` | `mcp.listen` |
 | `shared` | `shared.new`, `shared.read`, `shared.startUpdate`, `shared.endUpdate` |
+| `options` | `options.file`, `options.refuse` |
 
 The verifier rejects a `sys` call whose effect isn't listed in `.needs`. `.needs` can list more than the program uses.
 
@@ -339,11 +340,25 @@ A built-in used as a value, as in `let up = string.toUpper`, becomes a function 
 
 - `shared.update(s, change)` in Caja is a `shared.startUpdate`, a call of `change`, and a `shared.endUpdate`. Its result is the new value.
 - **Turns** go to the tasks in the order in which they asked, whatever their thread. So no change gets lost, and no function has to run again because another was faster.
-- **Between the two, a task can only compute.** Any other `sys`, a new task and `wait` trap there. So nobody waits for a task that waits itself, and two updates can't wait for each other. The compiler already refuses a `change` that names such a function. Only for one that it can't know, such as a parameter, does the program find out while it runs.
+- **Between the two, a task can only compute.** It can ask for the time and random numbers, and start tasks to help it, but any other `sys` traps. The tasks are held to the same, and so are those that they start. It can only wait for these tasks, and not for one that began before. So nobody waits for a task that waits itself, and two updates can't wait for each other. The compiler already refuses a `change` that names such a function. Only for one that it can't know, such as a parameter, does the program find out while it runs.
 - **If the task ends before** `shared.endUpdate`, by a trap, a time limit or because it was cancelled, the value stays as it was, and it is the next one's turn.
 - An update makes a new value, and whoever has read the old one keeps that. For a list, only the list itself is copied, and not what is in it: about 1 ms for 100,000 elements.
 - In Caja, only a constant at the top level can have this type, and only `shared.read` and `shared.update` can use it. Its value has to be data of a known type: no functions, tasks, routers or `Any`.
 - A trace shows it like other built-ins. A recording doesn't mention it, because a replay does the same.
+
+### Options of a program
+
+Whoever starts a program can give it files by name, as in `./shop --universe data.json` or `--universe=data.json`.
+
+| Call | Effect |
+|---|---|
+| `options.file(%name)` | Give the text of the file for `--name`, or `nil` if there is none |
+| `options.refuse(%name, %reason)` | End the program with exit code 1 and `error: --universe data.json: reason`, without a list of calls |
+
+- `.option "universe"` declares one. The compiler writes a line for each that the entry can lead to, so in Caja the name has to be a literal text: small letters, digits, and single `-` between them.
+- The runtime reads the files before the program runs. An unknown option, a missing file and one that can't be read end it with exit code 2, and the message lists the options that there are.
+- A recording has the text of the files, so a replay needs none.
+- With `caja run` and `caja listen`, options of the program come after `--`. `caja start` takes them right after the file.
 
 ### HTTP
 
@@ -444,17 +459,20 @@ The last row compiles to `is` and `check`, and the others to `cast.to`.
 
 ```
 .type struct reflection.Field { name: String, kind: String, id: String, hidden annotations: (fn() -> [Any])? }
-.type struct reflection.Shape { name: String, id: String, parts: [String], fields: [reflection.Field], schema: String, read: fn(String) -> reflection.Reading, inside: fn(Any) -> [reflection.Part], hidden annotations: (fn() -> [Any])? }
-.type struct reflection.FunctionShape { name: String, parameters: [reflection.Field], result: String, resultId: String, effects: [String], schema: String, call: fn(String) -> reflection.Reading, hidden annotations: (fn() -> [Any])? }
+.type struct reflection.Shape { name: String, id: String, parts: [String], fields: [reflection.Field], schema: String, read: fn(String) -> reflection.Reading, inside: fn(Any) -> [reflection.Part], hold: fn(Any) -> reflection.Reading, hidden annotations: (fn() -> [Any])? }
+.type struct reflection.FunctionShape { name: String, parameters: [reflection.Field], result: String, resultId: String, effects: [String], schema: String, call: fn(String) -> reflection.Reading, callHeld: fn({String: [reflection.Value]}) -> reflection.Reading, hidden annotations: (fn() -> [Any])? }
 .type struct reflection.Reading { value: Any, problem: String? }
 .type struct reflection.Part { path: String, id: String, json: String }
 .type struct reflection.Constant { name: String, kind: String, value: Any, hidden annotations: (fn() -> [Any])? }
 .type struct reflection.JSON { text: String }
+.type struct reflection.Value { id: String, hidden held: Any }
 ```
 
 The compiler knows everything in them, so a shape compiles to `const`, `array`, `struct` and `closure` instructions. `schema` is a JSON Schema (2020-12) of the JSON that `http.toJSON` writes for a value of the type, or of an object with the arguments of the function. A parameter with a default value isn't required.
 
 `id` and `resultId` tell types with the same name apart. They are like `kind` and `result`, but with the module in front of each declared name: `[shop.Order]`. `(shop.Order)?` is one that can be `nil`. `parts` has the same for every declared type that a value can have inside, at any depth.
+
+`hold` gives a `reflection.Value`: data together with the `id` of its type, or a problem for something that isn't data, such as a function. `callHeld` calls the function with such values. A parameter that is a list gets all values under its name, and any other needs exactly one. Their `id` has to be that of the parameter, or of its elements.
 
 `inside` gives those values: each value of a declared type inside of one, in the order of the fields. `path` is where it is, such as `.items[1].price`, so that it can go behind a name. One value can be there with several types, such as a union and its variant, or a constrained type and the one below it. Keys of a map count, except for structs, of which a map only has the text.
 

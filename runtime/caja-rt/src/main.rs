@@ -7,7 +7,7 @@ use std::process::ExitCode;
 use caja_rt::VERSION;
 use caja_rt::ask;
 use caja_rt::bundle;
-use caja_rt::host::{Host, standard_output};
+use caja_rt::host::{Host, read_options, standard_output};
 use caja_rt::interpreter::{self, Limits};
 use caja_rt::mcp;
 use caja_rt::program::Program;
@@ -218,6 +218,19 @@ fn start(name: &str, text: &str, options: &Options, arguments: Vec<OsString>) ->
         let arguments = arguments.iter().map(|a| a.to_string_lossy().into_owned());
         return ExitCode::from(ask::answer_command(&program, arguments.collect()));
     }
+    // One without options or domains does nothing with its arguments.
+    let arguments: Vec<_> = arguments
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .filter(|_| !program.options.is_empty() || program.oracle.is_some())
+        .collect();
+    let given = match read_options(&program.options, &arguments) {
+        Ok(given) => given,
+        Err(error) => {
+            eprintln!("error: {error}");
+            return ExitCode::from(EXIT_NOT_RUN);
+        }
+    };
     let opened = options
         .tracer(&program)
         .and_then(|tracer| Ok((tracer, threads(text)?, options.tape(text)?)));
@@ -235,7 +248,8 @@ fn start(name: &str, text: &str, options: &Options, arguments: Vec<OsString>) ->
         .with_export(export.map(PathBuf::from))
         .with_tape(tape.as_mut())
         .with_threads(threads)
-        .with_watch(options.watched);
+        .with_watch(options.watched)
+        .with_options(given);
     let result = interpreter::run_traced(&program, host, Limits::default(), tracer);
     let failure = result.err();
     if let Some(trap) = &failure {

@@ -57,7 +57,7 @@ If the program is in a container image, the command is `docker run -i --rm <imag
 - **It goes below all domains.** The subdomains of `travel` are offered too, and a subdomain can be offered alone. To offer several domains, put them under a common one.
 - **Rules count although their domain isn't offered,** because data that breaks them isn't valid.
 
-Several questions can run at the same time. The tools are `describe`, `verify`, `generate`, and one for each action, such as `run_pricePerDay`. An agent doesn't see the source. `@description` is what it has to understand your domain by, so describe what a name alone doesn't say.
+Several questions can run at the same time. The tools are `describe`, `verify`, `generate`, `add` and `universe`, and one for each action, such as `run_pricePerDay`. An agent doesn't see the source. `@description` is what it has to understand your domain by, so describe what a name alone doesn't say.
 
 - **While you write a model,** let the agent start `caja run --watch -f travel.caja`. It stays connected, and always gets answers from the current code. If that has errors, every question gets them as its answer.
 - **A question may take 10 seconds.** `exposeMCP(travel, timeoutSeconds: 60)` changes that.
@@ -72,6 +72,8 @@ curl localhost:8080/describe
 curl localhost:8080/verify/Trip -d '{"days": 0, "price": 10}'
 curl localhost:8080/run/pricePerDay -d '{"trip": {"days": 2, "price": 10}}'
 curl localhost:8080/generate/Trip -d '{"count": 3, "invalid": true}'
+curl localhost:8080/add -d '{"Travel.Trip": [{"days": 2, "price": 10}]}'
+curl localhost:8080/universe
 ```
 
 The answers are what `--json` gives. The status is 200 also for data that breaks a rule, 400 for a question that can't be answered, and 500 for a failure.
@@ -160,6 +162,30 @@ This universe isn't valid:
 ```
 
 Positions begin at 0. `universe trips.json Trip` shows only the trips, and `--json` gives what is wrong for a program. Rules that couldn't be checked are listed on standard error.
+
+### While the program runs
+
+A program with `exposeMCP` or `exposeHTTP` keeps a universe in its memory. It's empty at first, and only `add` changes it:
+
+| As a tool | Over HTTP | |
+|---|---|---|
+| `add` | `POST /add` | Adds instances, in the format of the file |
+| `universe` | `GET /universe`, `GET /universe/Trip` | Shows what is there |
+
+- **`add` adds all or nothing.** If something breaks a rule or a law, the answer says what, and nothing changes. What is there already is no error.
+- **Add together what belongs together,** and as much as possible at once. Each law runs once for each `add`, if it is about a concept with new instances.
+- **As a tool, `universe` shows 100 of each concept,** and says how to get more. Over HTTP, it's all of them.
+- **There can be 100,000 instances,** and 100 million characters of JSON.
+- **With `exposeHTTP`, everybody shares one universe.** With `exposeMCP`, each agent starts its own program, and so has its own. Agents that work together should use `/mcp`.
+- **It's gone when the program ends.** To keep it, save it, and start with it again:
+
+```bash
+curl localhost:8080/universe > trips.json
+./travel --universe trips.json
+caja run -f travel.caja -- --universe trips.json
+```
+
+If anything in the file is wrong, the program says what, and doesn't start.
 
 ## Questions
 

@@ -36,8 +36,14 @@ type site struct {
 // newSite starts a program that exposes its domain, on a free port.
 func newSite(o *oracle, environment ...string) *site {
 	o.t.Helper()
+	return newSiteWith(o, nil, environment...)
+}
+
+// newSiteWith also gives the program options.
+func newSiteWith(o *oracle, options []string, environment ...string) *site {
+	o.t.Helper()
 	port := freePort(o.t)
-	command := exec.Command(runtimetest.Build(o.t), o.path)
+	command := exec.Command(runtimetest.Build(o.t), append([]string{o.path}, options...)...)
 	command.Env = append(command.Environ(), fmt.Sprintf("%s=%d", ilruntime.PortVariable, port))
 	command.Env = append(command.Env, environment...)
 	var output strings.Builder
@@ -230,8 +236,17 @@ func newAgentOnFreePort(o *oracle) *agent {
 // call calls a tool at /mcp, and returns its structured result.
 func (s *site) call(tool, arguments, want string, isError bool) any {
 	s.t.Helper()
+	got, gotError, data := s.useTool(tool, arguments)
+	if got != want || gotError != isError {
+		s.t.Errorf("%s %s gives %t and\n%s\nwant\n%s", tool, arguments, gotError, got, want)
+	}
+	return data
+}
+
+func (s *site) useTool(tool, arguments string) (text string, isError bool, data any) {
+	s.t.Helper()
 	body := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{%s,"name":%q,"arguments":%s}}`, currentMeta, tool, arguments)
-	status, text, _ := s.request("POST", "/mcp", body, "MCP-Protocol-Version", "2026-07-28", "Mcp-Method", "tools/call", "Mcp-Name", tool)
+	status, answered, _ := s.request("POST", "/mcp", body, "MCP-Protocol-Version", "2026-07-28", "Mcp-Method", "tools/call", "Mcp-Name", tool)
 	var answer struct {
 		Result struct {
 			Content           []struct{ Text string }
@@ -239,13 +254,10 @@ func (s *site) call(tool, arguments, want string, isError bool) any {
 			IsError           bool
 		}
 	}
-	if err := json.Unmarshal([]byte(text), &answer); err != nil || status != 200 || len(answer.Result.Content) != 1 {
-		s.t.Fatalf("%s %s gives %d and %s (%v)", tool, arguments, status, text, err)
+	if err := json.Unmarshal([]byte(answered), &answer); err != nil || status != 200 || len(answer.Result.Content) != 1 {
+		s.t.Fatalf("%s %s gives %d and %s (%v)", tool, arguments, status, answered, err)
 	}
-	if got := answer.Result.Content[0].Text; got != want || answer.Result.IsError != isError {
-		s.t.Errorf("%s %s gives %t and\n%s\nwant\n%s", tool, arguments, answer.Result.IsError, got, want)
-	}
-	return answer.Result.StructuredContent
+	return answer.Result.Content[0].Text, answer.Result.IsError, answer.Result.StructuredContent
 }
 
 func TestServe(t *testing.T) {

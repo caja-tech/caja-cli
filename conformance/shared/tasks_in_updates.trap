@@ -1,0 +1,4 @@
+error: waiting for a task that began before it isn't allowed in the function of shared.update, which can only compute
+at tasks_in_updates.wait.fn1 (tasks_in_updates.caja:51)
+at tasks_in_updates.wait (tasks_in_updates.caja:50)
+at main (tasks_in_updates.caja:55)

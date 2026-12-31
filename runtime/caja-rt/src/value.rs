@@ -119,6 +119,8 @@ pub struct Task {
     /// Different for each task.
     pub number: u64,
     pub origin: Origin,
+    /// The update of a shared value that started it, or 0.
+    pub within: u64,
     state: Slot<TaskState>,
     /// Whether a failure has been raised in a task that waited.
     pub is_noticed: AtomicBool,
@@ -289,10 +291,11 @@ impl Value {
 }
 
 impl Task {
-    pub fn new(number: u64, origin: Origin) -> Arc<Task> {
+    pub fn new(number: u64, origin: Origin, within: u64) -> Arc<Task> {
         Arc::new(Task {
             number,
             origin,
+            within,
             state: Slot::new(TaskState::Running),
             is_noticed: AtomicBool::new(false),
             _live: Live::new(),

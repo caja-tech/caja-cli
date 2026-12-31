@@ -14,6 +14,8 @@ func NewRunCmd() (*cobra.Command, error) {
 		Use:   "run",
 		Short: "run a caja language script file.",
 		Long:  "parse and evaluate a caja script file in order to run it.",
+		Example: `  caja run -f shop.caja
+  caja run -f shop.caja -- --universe data.json`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			filePath, err := cmd.Flags().GetString("file")
 			if err != nil {

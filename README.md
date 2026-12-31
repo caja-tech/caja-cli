@@ -41,6 +41,8 @@ caja run -f report.caja --replay monday.cajarec --trace
 
 This repeats a failure that happened once, or shows what a change to the script makes different. The exit code is 3 if anything is. `caja start` and `caja listen` have both options too. A recording holds requests, answers and logs, so keep it as safe as those.
 
+- `-- --<name> <file>` (Optional): Give the script a file that it asks for with `options.file("name")`, as in `caja run -f shop.caja -- --data prices.json`. An executable takes the same: `./shop --data prices.json`.
+
 ### 2. Check what a Script Touches
 Show each line of a script, and of the modules it imports, that does or learns something outside of the script. It doesn't run the script.
 
@@ -77,6 +79,8 @@ Not valid. It breaks 1 rule:
 - `-w, --watch` (Optional, before the question): Ask again whenever the script changes.
 
 `caja ask -f <file.caja> help` shows the other options. The exit code is 4 if the data breaks a rule, and 2 if the question can't be answered. An executable from `caja build` answers the same questions: `./accounting describe`.
+
+An executable also keeps data while it runs, which agents can add to if it breaks no rule. See [Laws and universes](domain/README.md#laws-and-universes).
 
 Agents can ask too, over MCP on standard input and output, if the script says so in its last line:
 

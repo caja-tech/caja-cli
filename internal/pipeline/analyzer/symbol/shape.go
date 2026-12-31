@@ -24,6 +24,10 @@ var (
 	functionShapeSymbol = NewStructDefSymbol("FunctionShape", []string{"R"}, functionShapeFields(NewGenericSymbol("R")), ReflectionModule)
 	readingSymbol       = NewStructDefSymbol("Reading", []string{"T"}, readingFields(NewGenericSymbol("T")), ReflectionModule)
 
+	// valueSymbol is a value that a shape holds, for code that doesn't know its
+	// type. The value itself is in a hidden field.
+	valueSymbol = NewStructDefSymbol("Value", nil, map[string]StructFieldSymbol{"id": {Type: textSymbol}}, ReflectionModule)
+
 	constantSymbol = NewStructDefSymbol("Constant", []string{"T"}, constantFields(NewGenericSymbol("T")), ReflectionModule)
 	jsonSymbol     = NewStructDefSymbol("JSON", nil, map[string]StructFieldSymbol{"text": {Type: textSymbol}}, ReflectionModule)
 
@@ -38,6 +42,7 @@ func shapeFields(of Symbol) map[string]StructFieldSymbol {
 		"fields": {Type: NewArraySymbol(fieldSymbol)},
 		"schema": {Type: textSymbol},
 		"read":   {Type: readerOf("read", of)},
+		"hold":   {Type: NewFunctionSymbol("", "hold", []string{"value"}, nil, 1, []Symbol{of}, reading(valueSymbol))},
 		"inside": {Type: NewFunctionSymbol("", "inside", []string{"value"}, nil, 1, []Symbol{of}, NewArraySymbol(partSymbol))},
 	}
 }
@@ -51,6 +56,7 @@ func functionShapeFields(result Symbol) map[string]StructFieldSymbol {
 		"effects":    {Type: NewArraySymbol(textSymbol)},
 		"schema":     {Type: textSymbol},
 		"call":       {Type: readerOf("call", result)},
+		"callHeld":   {Type: takerOf("callHeld", "arguments", NewMapSymbol(textSymbol, NewArraySymbol(valueSymbol)), result)},
 	}
 }
 
@@ -84,12 +90,17 @@ func IsJSON(def *StructDefSymbol) bool {
 }
 
 // readerOf is the type of a function that takes JSON.
-func readerOf(name string, result Symbol) Symbol {
-	if result.Type() == "Nothing" {
-		result = AnySymbol()
+func readerOf(name string, result Symbol) Symbol { return takerOf(name, "json", textSymbol, result) }
+
+func takerOf(name, parameter string, takes, result Symbol) Symbol {
+	return NewFunctionSymbol("", name, []string{parameter}, nil, 1, []Symbol{takes}, reading(result))
+}
+
+func reading(of Symbol) Symbol {
+	if of.Type() == "Nothing" {
+		of = AnySymbol()
 	}
-	reading := instanceOf(readingSymbol, result, readingFields(result))
-	return NewFunctionSymbol("", name, []string{"json"}, nil, 1, []Symbol{textSymbol}, reading)
+	return instanceOf(readingSymbol, of, readingFields(of))
 }
 
 // Shape is the type of ::T.
@@ -138,5 +149,5 @@ func Unreadable(typ Symbol) string {
 // something has.
 func HasAnnotations(typ Symbol) bool {
 	def := StructDefinition(typ)
-	return def != nil && def.FilePath == ReflectionModule && def.Name != "Reading" && def.Name != "Part" && !IsJSON(def)
+	return def != nil && def.FilePath == ReflectionModule && def.Name != "Reading" && def.Name != "Part" && def.Name != "Value" && !IsJSON(def)
 }

@@ -142,6 +142,8 @@ type generator struct {
 	// functions behind them.
 	domainParts map[ast.Expression]bool
 	answering   []answering
+	// options are the names that the source gives to options.file.
+	options []option
 	// updates holds the functions given to shared.update.
 	updates []update
 	current *body
@@ -225,6 +227,7 @@ func (g *generator) program(program *ast.Program, a *analyzer.Analyzer) {
 	g.checkUpdates()
 	g.fillEffects()
 	g.findRefusals()
+	g.findOptions()
 	for need := range g.needs {
 		g.module.Needs = append(g.module.Needs, need)
 	}
@@ -1748,9 +1751,7 @@ func (g *generator) structure(n *ast.StructLiteral, target func(Type) string) st
 		register := g.ensure(g.evaluateAs(n.Fields[field], wanted, ""), g.structs[typ][field])
 		registers = append(registers, field, register)
 	}
-	if hasAnnotations(typ) {
-		registers = append(registers, annotationsField, g.noAnnotations())
-	}
+	registers = g.emptyHidden(typ, registers)
 	register := target(typ)
 	g.emit("struct", Register(register), Operand(typ)+" "+Pairs(registers))
 	return register

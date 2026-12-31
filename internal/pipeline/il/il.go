@@ -137,8 +137,10 @@ type Module struct {
 	// Oracle is the function that answers questions about the program's
 	// domains, or empty if it has none. Refusals are the lines because of which
 	// nobody can ask it.
-	Oracle    string
-	Refusals  []Use
+	Oracle   string
+	Refusals []Use
+	// Options are the files that whoever starts the program can name.
+	Options   []string
 	Types     []TypeDeclaration
 	Globals   []Variable
 	Functions []*Function
@@ -319,6 +321,9 @@ func (m *Module) String() string {
 	}
 	for _, use := range m.Refusals {
 		fmt.Fprintf(&b, ".refuse %s %d %d\n", use.Effect, use.File, use.Line)
+	}
+	for _, name := range m.Options {
+		fmt.Fprintf(&b, ".option %s\n", Text(name))
 	}
 	if len(m.Types) > 0 {
 		b.WriteByte('\n')

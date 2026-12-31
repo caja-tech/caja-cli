@@ -44,8 +44,8 @@ struct StructInfo<'a> {
     fields: &'a [syntax::Variable],
 }
 
-const EFFECTS: [&str; 9] = [
-    "log", "time", "rand", "fs.read", "fs.write", "http", "redis", "mcp", "shared",
+const EFFECTS: [&str; 10] = [
+    "log", "time", "rand", "fs.read", "fs.write", "http", "redis", "mcp", "shared", "options",
 ];
 
 /// Everything a function body can refer to.
@@ -530,6 +530,7 @@ fn verify(module: Module, is_traced: bool) -> Result<Program> {
         oracle,
         structs: structs.collect(),
         refusals: module.refusals,
+        options: module.options,
         functions,
         globals: module.globals.iter().map(|g| g.name.clone()).collect(),
         files: module.files,

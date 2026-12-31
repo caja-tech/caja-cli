@@ -39,21 +39,30 @@ func (g *generator) readFunction(typ symbol.Symbol) *Function {
 // callFunction makes the function behind FunctionShape.call: it reads the
 // arguments and calls the function. Here, that may have captures.
 func (g *generator) callFunction(shaped shapedFunction, target func(Type) string) (closure string, function *Function) {
-	parameters := shaped.parameters
-	readers := make([]*Function, len(parameters))
-	for i, parameter := range parameters {
+	readers := make([]*Function, len(shaped.parameters))
+	for i, parameter := range shaped.parameters {
 		readers[i] = g.reader(parameter.typ)
 	}
-	function = &Function{Name: g.functionName(shaped.name + ".call"), Result: g.builtinStruct(readingType)}
+	return g.callWith(shaped, ".call", String, target,
+		func(text string) string { return g.parseJSON(text) },
+		func(object string, i int) string {
+			return g.readField(object, shaped.parameters[i].name, "", readers[i])
+		})
+}
+
+// callWith makes a function that finds the arguments for another one in what it
+// takes, and calls it. open makes an object of that, and argument takes one
+// from there.
+func (g *generator) callWith(shaped shapedFunction, suffix string, takes Type, target func(Type) string, open func(given string) string, argument func(object string, index int) string) (closure string, function *Function) {
+	parameters := shaped.parameters
+	function = &Function{Name: g.functionName(shaped.name + suffix), Result: g.builtinStruct(readingType)}
 	g.module.Functions = append(g.module.Functions, function)
 	g.enter(function, nil)
 	g.current.hidden = true
-	object := g.readObject(g.parseJSON(g.parameter("text", String)), shaped.name, parameters, "")
+	object := g.readObject(open(g.parameter("given", takes)), shaped.name, parameters, "")
 	arguments := make([]string, len(parameters))
 	for i, parameter := range parameters {
-		read := func() string {
-			return g.ensure(g.readField(object, parameter.name, "", readers[i]), g.typeFor(parameter.typ))
-		}
+		read := func() string { return g.ensure(argument(object, i), g.typeFor(parameter.typ)) }
 		if !parameter.isOptional {
 			arguments[i] = read()
 			continue
@@ -360,9 +369,7 @@ func (g *generator) readStruct(json string, def *symbol.StructDefSymbol) string 
 		value := g.readField(object, field.name, ".", g.reader(field.typ))
 		values = append(values, field.name, g.ensure(value, g.structs[typ][field.name]))
 	}
-	if hasAnnotations(typ) {
-		values = append(values, annotationsField, g.noAnnotations())
-	}
+	values = g.emptyHidden(typ, values)
 	register := g.newRegister("", typ)
 	g.emit("struct", Register(register), Operand(typ)+" "+Pairs(values))
 	return register

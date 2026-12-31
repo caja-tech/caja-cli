@@ -942,6 +942,13 @@ impl Members {
             SystemCall::Send => return Ok(Answer::Later),
             SystemCall::Admit if id.is_some() => return Ok(Answer::Later),
             SystemCall::Admit => return self.decision().map(Answer::Decision),
+            SystemCall::OptionFile => {
+                let text = self.get("result").map(|_| self.text("result"));
+                return Ok(Answer::Value(
+                    text.transpose()?
+                        .map_or(Value::Nil, |text| Value::String(text.into())),
+                ));
+            }
             _ => {
                 let text = self.text("result")?;
                 match call {

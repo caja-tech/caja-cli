@@ -77,6 +77,9 @@ const PortVariable = "CAJA_HTTP_PORT"
 // arguments, in the current folder.
 type Options struct {
 	Args []string
+	// ProgramOptions come before Args, such as --universe data.json. The
+	// runtime checks them.
+	ProgramOptions []string
 	// Dir is the folder that the program starts in.
 	Dir string
 	// ExportPath is a CSV file for the values of log.export, if any. It is
@@ -163,7 +166,7 @@ func Run(ctx context.Context, file string, options Options) error {
 	if path, err = filepath.Abs(path); err != nil {
 		return err
 	}
-	cmd := exec.CommandContext(ctx, path, slices.Concat(options.arguments(), []string{file}, options.Args)...)
+	cmd := exec.CommandContext(ctx, path, slices.Concat(options.arguments(), []string{file}, options.ProgramOptions, options.Args)...)
 	cmd.Cancel = func() error {
 		if cmd.Process.Signal(syscall.SIGTERM) != nil {
 			// Windows can't send it.

@@ -2,7 +2,7 @@
 
 A Caja program holds business rules. This design lets people and agents ask a program about them: what is a valid balance sheet, is this one valid, and can you give me an example?
 
-**Status:** implemented, except for [the universe](#the-universe), which phases 15 to 20 of the plan build. It says what we want and why. [PLAN.md](PLAN.md) has the phases, and what turned out differently.
+**Status:** implemented, except for a universe that outlives a change of the code, which phase 19 of the plan builds. It says what we want and why. [PLAN.md](PLAN.md) has the phases, and what turned out differently.
 
 ## The goal
 
@@ -302,7 +302,7 @@ Reading is strict, because an oracle shouldn't guess what someone meant. A missi
 
 ## The universe
 
-**Only checking a file is implemented yet,** with `caja ask -f shop.caja universe data.json`. Without a universe, every question stands alone: `generate` makes an invoice and forgets it. A universe is the memory of a domain: a set of instances of its concepts that are valid, each alone and all together. Agents can fill it, and get consistent data from it at any time.
+Without a universe, every question stands alone: `generate` makes an invoice and forgets it. A universe is the memory of a domain: a set of instances of its concepts that are valid, each alone and all together. Agents can fill it, and get consistent data from it at any time.
 
 It lives in memory while the program runs, and is empty at first, unless the program starts with one.
 
@@ -312,8 +312,8 @@ It lives in memory while the program runs, and is empty at first, unless the pro
 |---|---|
 | `verify` | Nothing, as today |
 | `generate` | Nothing. Whoever wants to keep the samples passes them to `add` |
-| `add` (new) | Verifies instances and adds them, or says which rules they break |
-| `universe` (new) | Nothing. It returns all instances, or those of one concept |
+| `add` | Verifies instances and adds them, or says which rules they break |
+| `universe` | Nothing. It returns all instances, or those of one concept |
 
 **Adding is always explicit.** Agents verify data to try something out. If that alone added it, ten variants of one invoice would all stay, and asking would change the next answer. `add` is the only question that changes something. So agents can still use all others without asking their user.
 
@@ -396,7 +396,9 @@ The file has a list for each concept, by its full name. It's read strictly, and 
 
 **Agents that need the same universe connect to the same server,** at `/mcp`. There is no way to share it between programs that agents start for themselves: each is a process of its own, and a universe that belongs to one of them would be gone with its agent. So the designer decides with the line in the code: `exposeMCP` is for trying things out alone, and `exposeHTTP` for working on the same data.
 
-The library keeps the universe in a value of the built-in module `shared`, as any program can do.
+Each domain that a program exposes has its own universe, with its subdomains.
+
+The library keeps it in a value of the built-in module `shared`, as any program can do.
 
 **Rules, actions and generators don't see the universe.** Only laws get it, as arguments. So all answers still depend only on what they're given.
 
@@ -404,7 +406,7 @@ The library keeps the universe in a value of the built-in module `shared`, as an
 
 1. **Changing and removing.** Both need a way to say which invoice is meant, such as a field that identifies a concept. Not in the first version.
 2. **Rules that use the clock.** What was valid when it was added may not be tomorrow. Checking again when someone asks would be exact, but slow.
-3. **A limit.** Every addition runs the laws that it can break for the whole universe, and with HTTP others can fill the memory. Laws that look things up in a set are fast enough for 100,000 instances. Those that compare every pair aren't for 10,000.
+3. **A limit.** Every addition runs the laws that it can break for the whole universe, and with HTTP others can fill the memory. Laws that look things up in a set are fast enough for 100,000 instances. Those that compare every pair aren't for 10,000. For now, a universe can have 100,000 instances and 100 million characters of JSON.
 4. **A smaller sample of it.** Some orders without their customers would break the laws. What was there after an earlier addition is always consistent, since the laws were checked then. But a file is a single addition.
 5. **Generators that build on it,** such as one that makes a payment for an invoice that is there.
 

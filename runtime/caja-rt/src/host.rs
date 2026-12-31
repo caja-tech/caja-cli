@@ -1,6 +1,7 @@
 //! What a program does to the world around it, and learns from it. Everything
 //! else in the runtime only depends on the program.
 
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::hash::{BuildHasher, RandomState};
 use std::io::Write;
@@ -38,6 +39,7 @@ pub struct Shared {
     export_path: Option<PathBuf>,
     export_file: ExportFile,
     started: Option<(Instant, time::Instant)>,
+    options: Options,
 }
 
 pub struct Host<'a> {
@@ -57,6 +59,16 @@ pub struct Host<'a> {
     pub(crate) threads: Option<Threads>,
     /// Whether another program will take over once the source changes.
     pub(crate) is_watched: bool,
+    /// The files that whoever started the program named, by their option.
+    pub(crate) options: Options,
+}
+
+pub type Options = HashMap<String, OptionFile>;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct OptionFile {
+    pub path: String,
+    pub text: Arc<str>,
 }
 
 impl<'a> Host<'a> {
@@ -70,7 +82,12 @@ impl<'a> Host<'a> {
             tape: None,
             threads: None,
             is_watched: false,
+            options: Options::new(),
         }
+    }
+
+    pub fn with_options(self, options: Options) -> Host<'a> {
+        Host { options, ..self }
     }
 
     pub fn with_watch(self, is_watched: bool) -> Host<'a> {
@@ -89,6 +106,7 @@ impl<'a> Host<'a> {
             export_path: shared.export_path,
             export_file: shared.export_file,
             started: shared.started,
+            options: shared.options,
             ..Host::new(output)
         }
     }
@@ -100,6 +118,7 @@ impl<'a> Host<'a> {
             export_path: self.export_path.clone(),
             export_file: self.export_file.clone(),
             started: self.started,
+            options: self.options.clone(),
         })
     }
 
@@ -204,6 +223,41 @@ impl<'a> Host<'a> {
         };
         write().map_err(|e| cannot_write(path, &e))
     }
+}
+
+/// Reads the options of a program, such as `--universe data.json`. `known` are
+/// those that it has.
+pub fn read_options(known: &[String], arguments: &[String]) -> Result<Options> {
+    let mut options = Options::new();
+    let mut arguments = arguments.iter();
+    while let Some(argument) = arguments.next() {
+        let Some(option) = argument.strip_prefix("--") else {
+            return Err(format!("unknown argument '{argument}'"));
+        };
+        let (name, path) = match option.split_once('=') {
+            Some((name, path)) => (name, Some(path.to_string())),
+            None => (option, None),
+        };
+        if !known.iter().any(|known| known == name) {
+            let known: Vec<_> = known.iter().map(|name| format!("--{name}")).collect();
+            let known = match known.as_slice() {
+                [] => "It takes none".to_string(),
+                known => format!("There is: {}", known.join(", ")),
+            };
+            return Err(format!("this program has no option '--{name}'. {known}"));
+        }
+        let path = path.or_else(|| arguments.next().cloned());
+        let path = path.ok_or_else(|| format!("--{name} needs a file"))?;
+        let text = fs::read_to_string(&path).map_err(|e| format!("cannot read '{path}': {e}"))?;
+        let text = text.into();
+        if options
+            .insert(name.to_string(), OptionFile { path, text })
+            .is_some()
+        {
+            return Err(format!("give --{name} only once"));
+        }
+    }
+    Ok(options)
 }
 
 fn cannot_print(error: std::io::Error) -> String {

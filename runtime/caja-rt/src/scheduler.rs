@@ -47,6 +47,9 @@ pub struct Context<'a> {
     pub away: Option<Box<Away>>,
     /// Set while it computes a new shared value.
     pub update: Option<Update>,
+    /// The update of a shared value that it helps with, or has itself. Others
+    /// wait for that, so it can only compute. 0 for none.
+    pub within: u64,
 }
 
 /// Where the response to a request goes.
@@ -178,6 +181,7 @@ impl<'a> Scheduler<'a> {
                 context.registers[context.frame.base + register as usize] = update.value();
             }
             context.update = Some(update);
+            context.within = number;
             self.ready.push_back(context);
         }
     }

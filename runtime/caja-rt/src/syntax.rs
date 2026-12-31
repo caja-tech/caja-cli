@@ -132,6 +132,8 @@ pub struct Module {
     pub oracle: Option<(usize, String)>,
     /// Why the program can't be asked: what it does, and where.
     pub refusals: Vec<Refusal>,
+    /// The files that whoever starts the program can name.
+    pub options: Vec<String>,
     pub types: Vec<TypeDeclaration>,
     pub globals: Vec<Variable>,
     pub functions: Vec<Function>,
@@ -873,6 +875,10 @@ fn read_directive(
                 line: at,
             });
         }
+        ".option" => match cursor.tokens.next() {
+            Some(Token::Text(name)) => module.options.push(name.to_string()),
+            found => return cursor.unexpected(found, "the name of an option"),
+        },
         ".type" => {
             let kind = cursor.word("'struct' or 'union'")?;
             let name = cursor.word("a type name")?;

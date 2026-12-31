@@ -155,7 +155,12 @@ fn refusal(program: &Program) -> Option<String> {
 /// nothing with its arguments, but a question must not just run it.
 pub fn is_question(program: &Program, arguments: &[OsString]) -> bool {
     let is_command = |a: &OsString| a.to_str().is_some_and(|a| COMMANDS.contains(&a));
+    let is_option = |a: &OsString| {
+        let name = a.to_str().and_then(|a| a.strip_prefix("--"));
+        name.is_some_and(|a| a != "help")
+    };
     match arguments.first() {
+        Some(first) if is_option(first) => false,
         Some(first) => program.oracle.is_some() || is_command(first),
         None => false,
     }

@@ -104,6 +104,11 @@ math.sqrt(Number) -> Number
 
 ; startUpdate waits until no other task computes the value. Then nobody else can
 ; before endUpdate, so the two always come together.
+; The text of a file that whoever starts the program names, and the end of the
+; program because of it.
+options.file(String) -> String? needs options
+options.refuse(String, String) -> Nothing needs options
+
 shared.new(T) -> Shared<T> needs shared
 shared.read(Shared<T>) -> T needs shared
 shared.startUpdate(Shared<T>) -> T needs shared

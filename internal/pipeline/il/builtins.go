@@ -218,6 +218,8 @@ func (g *generator) builtin(module, function string, given []ast.Expression, tar
 		return g.cast(given[0], given[1], target)
 	case isResponse(name):
 		return g.response(name, g.responseArguments(name, given), target)
+	case module == symbol.OptionsModule:
+		g.noteOption(function, given[0])
 	case name == "string.format":
 		if format, ok := given[0].(*ast.StringLiteral); ok && !isValidFormat(format.Value) {
 			g.fail("invalid format '%s': it needs exactly one of %%s, %%v, %%d, %%f and %%t", format.Value)
@@ -505,13 +507,14 @@ func (g *generator) response(name string, arguments []string, target func(Type) 
 var builtinFields = map[Named][]string{
 	"http.Request":             {"method", "path", "pathParams", "query", "queryAll", "headers", "headersAll", "body", "ip"},
 	"http.Response":            {"status", "headers", "body"},
-	"reflection.Shape":         {"name", "id", "parts", "fields", "schema", "read", "inside"},
-	"reflection.FunctionShape": {"name", "parameters", "result", "resultId", "effects", "schema", "call"},
+	"reflection.Shape":         {"name", "id", "parts", "fields", "schema", "read", "hold", "inside"},
+	"reflection.FunctionShape": {"name", "parameters", "result", "resultId", "effects", "schema", "call", "callHeld"},
 	"reflection.Field":         {"name", "kind", "id"},
 	"reflection.Reading":       {"value", "problem"},
 	"reflection.Part":          {"path", "id", "json"},
 	"reflection.Constant":      {"name", "kind", "value"},
 	"reflection.JSON":          {"text"},
+	"reflection.Value":         {"id"},
 	"mcp.Tool":                 {"name", "description", "schema", "isReadOnly", "call"},
 	"mcp.Answer":               {"text", "data", "isError"},
 }
@@ -535,9 +538,9 @@ func (g *generator) builtinStruct(typ Named) Named {
 		g.structs[typ][field] = g.typeFor(fields[field].Type)
 		declaration.Fields = append(declaration.Fields, Variable{Name: field, Type: g.structs[typ][field]})
 	}
-	if hasAnnotations(typ) {
-		g.structs[typ][annotationsField] = annotationsType
-		declaration.Hidden = &Variable{Name: annotationsField, Type: annotationsType}
+	if hidden := hiddenField(typ); hidden != nil {
+		g.structs[typ][hidden.Name] = hidden.Type
+		declaration.Hidden = hidden
 	}
 	g.module.Types = append(g.module.Types, declaration)
 	return typ

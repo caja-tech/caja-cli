@@ -23,6 +23,7 @@ All notable changes to the Caja Language and CLI will be documented in this file
 - **Explanations**: `caja run --explain` answers "why is this the result?". For each logged value, and for a failure, it shows only the calls, decisions and values that led to it. It has the same options as `--trace`.
 - **Record and replay**: `caja run --record <file>` keeps the time, random numbers and network answers that a script got. `--replay <file>` runs it again with those, without touching anything outside, and shows what is different. It also works with `caja start` and `caja listen`.
 - **Shared memory**: the built-in module `shared` holds a value that all requests of a server see and change, such as `const visits = shared.new(0)`. `shared.read(visits)` gives it, and `shared.update(visits, addOne)` replaces it with what a function makes of it. Updates come one after the other, so none gets lost.
+- **Options of a program**: `options.file("data")`, in the new built-in module `options`, gives the text of the file that somebody starts the program with, as in `./shop --data prices.json` or `caja run -f shop.caja -- --data prices.json`. `options.refuse("data", reason)` ends the program if the file is wrong.
 - **Servers use every core**: `http.listen` answers requests on several threads, as many as the machine has cores or as `CAJA_THREADS` says. Limiters still count exactly.
 - **Tasks use every core**: `async` and `|>>` compute on several threads when what they run is pure and takes long enough. The output is the same with any number of threads.
 - **Checks for nil count**: after `if (coupon == nil) { return 0 }`, `coupon.percent` works, and so it does inside `if (coupon != nil) { ... }` and in `coupon != nil and coupon.percent > 0`. This is for variables and parameters. Copy a field into a variable first.
@@ -38,6 +39,8 @@ All notable changes to the Caja Language and CLI will be documented in this file
 - **Any JSON in a field**: a field of the type `reflection.JSON` takes whatever is there, and keeps it as text.
 - **Tools for agents**: the new built-in module `mcp` offers any function to agents over MCP, as in `mcp.listen([mcp.tool(::toCelsius, "Converts a temperature")])`. Arguments are read strictly, calls run at the same time, and each may take 30 seconds, or `timeoutSeconds`.
 - **Laws and universes**: `laws { law(::ordersAreUnique) }` in a domain says what has to be true for all instances of its concepts together. `caja ask -f shop.caja universe data.json` checks a whole file of them: each instance and what is inside with the rules, and then all with the laws.
+- **A living universe**: a program with `exposeMCP` or `exposeHTTP` keeps instances while it runs. `add`, or `POST /add`, adds several at once if they break no rule and no law, and otherwise none. `universe`, or `GET /universe`, shows them, in a format that can start another program: `./shop --universe data.json`.
+- **Values of any type**: `(::Order).hold(order)` gives a `reflection.Value`, and `(::total).callHeld(arguments)` calls a function with such values, without JSON in between.
 - **`inside` in shapes**: `(::Order).inside(order)` lists the values of declared types in a value, with their type, their JSON and where they are.
 - **`@caja/collections`**, a new package: sets, dictionaries with any key, stacks, queues and priority queues, and functions for lists such as `filter`, `sortedBy`, `distinct` and `groupBy`.
 - **Domains over HTTP**: with `exposeHTTP(shop)` in the code, the program answers `GET /describe` and `POST /verify/Order`, `/run/totalOf` and `/generate/Order` with JSON, and agents over MCP at `/mcp`. Only this machine can reach it. `host: "0.0.0.0"` opens it for others, who need the token in `CAJA_ORACLE_TOKEN`, unless it has `isPublic: true`. Other websites are always refused.
@@ -87,6 +90,7 @@ All notable changes to the Caja Language and CLI will be documented in this file
   - WebAssembly output and the `browser` module are gone. Use `@caja/ui` with `@caja/js` for behavior in the page.
 
 ### Fixed
+- **Recursion after `and` and `or`** isn't refused any more as recursion that never ends: `return isEmpty(list) or (isSmall(list[0]) and areSmall(array.tail(list)))`.
 - **`lines = []` with structs**: an empty list or map could not be assigned to a variable, a field or an item that holds structs, unions or enums.
 - Importing a module and one of its functions separately made a method call such as `3.add(1)` ambiguous.
 - Two structs with the same name in different modules counted as the same type, and the program failed to start. Mixing them up is now a type error.

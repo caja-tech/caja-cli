@@ -25,7 +25,8 @@ func (g *generator) shape(n *ast.ShapeExpression, target func(Type) string) stri
 		for i, parameter := range shaped.Function.Parameters {
 			parameters[i] = shapeField{name: parameter.Name, typ: signature.ParamTypes()[i], isOptional: parameter.Default != nil}
 		}
-		call, function := g.callFunction(g.shapedFunction(n, parameters), g.temporary)
+		named := g.shapedFunction(n, parameters)
+		call, function := g.callFunction(named, g.temporary)
 		if g.domainParts[n] {
 			g.answering = append(g.answering, answering{shaped.Name, function, g.file, g.current.line})
 		}
@@ -37,6 +38,7 @@ func (g *generator) shape(n *ast.ShapeExpression, target func(Type) string) stri
 			"effects", g.effectsOf(function),
 			"schema", g.text(g.schemaOf(func(s *schemas) string { return s.object(parameters) })),
 			"call", call,
+			"callHeld", g.callHeldFunction(named),
 			annotationsField, g.annotations(g.declarationOf(n, shaped)),
 		})
 	}
@@ -50,6 +52,7 @@ func (g *generator) shape(n *ast.ShapeExpression, target func(Type) string) stri
 		"parts", g.texts(g.partsOf(shaped.Type)),
 		"fields", g.shapeFields(fields),
 		"schema", g.text(g.schemaOf(func(s *schemas) string { return s.of(shaped.Type) })),
+		"hold", g.closure(g.holdFunction(shaped.Type), nil, g.temporary),
 		"read", g.closure(g.readFunction(shaped.Type), nil, g.temporary),
 		"inside", g.closure(g.insideFunction(shaped.Type), nil, g.temporary),
 		annotationsField, g.annotations(g.declarationOf(n, shaped)),

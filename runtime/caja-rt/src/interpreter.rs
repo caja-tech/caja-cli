@@ -182,6 +182,7 @@ fn new_context(function: &Function, mut registers: Vec<Value>, role: Role) -> Co
         next_offer: 0,
         away: None,
         update: None,
+        within: 0,
     }
 }
 
@@ -875,6 +876,7 @@ impl<'a> Machine<'a> {
             next_offer: 0,
             away: None,
             update: None,
+            within: 0,
         };
         std::mem::replace(&mut self.now, nothing)
     }
@@ -909,6 +911,9 @@ impl<'a> Machine<'a> {
             Role::Request(_) => None,
             _ => self.now.job.clone(),
         };
+        if !matches!(context.role, Role::Request(_)) {
+            context.within = self.now.within;
+        }
         self.trace(|tracer, now| tracer.started(now, &context));
         self.others.add(context);
     }
@@ -917,18 +922,23 @@ impl<'a> Machine<'a> {
     fn spawn(&mut self, index: usize, arguments: Vec<Value>) -> Result<Value, String> {
         let function = &self.program.functions[index];
         self.check_room(function)?;
-        let task = Task::new(self.others.next_number(), Origin::Spawned(index));
+        let task = Task::new(
+            self.others.next_number(),
+            Origin::Spawned(index),
+            self.now.within,
+        );
         let role = Role::Task(task.clone());
         self.start(function, arguments, role);
         Ok(Value::Task(task))
     }
 
-    /// While a task computes a new shared value, others wait for that. So it must
-    /// not wait for them.
-    fn check_no_update(&self) -> Result<(), String> {
-        match self.now.update {
-            Some(_) => Err(not_in_update("a task")),
-            None => Ok(()),
+    /// Others wait while a task computes a new shared value. So it can only wait
+    /// for tasks that it started for that, which can't do more either.
+    fn check_wait(&self, task: &Task) -> Result<(), String> {
+        match self.now.within {
+            0 => Ok(()),
+            within if within == task.within => Ok(()),
+            _ => Err(not_in_update("waiting for a task that began before it")),
         }
     }
 
@@ -1114,13 +1124,11 @@ impl<'a> Machine<'a> {
                     self.tail_call(&self.program.functions[*function], arguments);
                 }
                 Op::Spawn(d, function, arguments) => {
-                    self.check_no_update()?;
                     let arguments = self.take_all(arguments);
                     let task = self.spawn(*function, arguments)?;
                     self.set(*d, task);
                 }
                 Op::SpawnValue(d, function, arguments) => {
-                    self.check_no_update()?;
                     let closure = self.closure(*function);
                     let mut arguments = self.take_all(arguments);
                     arguments.extend(held_values(&closure));
@@ -1128,10 +1136,10 @@ impl<'a> Machine<'a> {
                     self.set(*d, task);
                 }
                 Op::Wait(d, task) => {
-                    self.check_no_update()?;
                     let Value::Task(task) = self.get(*task) else {
                         unreachable!("the verifier checks the type of every operand");
                     };
+                    self.check_wait(task)?;
                     match task.state() {
                         TaskState::Running => {
                             let task = task.clone();
@@ -1155,7 +1163,6 @@ impl<'a> Machine<'a> {
                     }
                 }
                 Op::Stream(d, items, stages) => {
-                    self.check_no_update()?;
                     let Value::Array(items) = self.take(*items) else {
                         unreachable!("the verifier checks the type of every operand");
                     };
@@ -1168,7 +1175,7 @@ impl<'a> Machine<'a> {
                         .collect();
                     let number = self.others.next_number();
                     let last = stages.last().map_or(0, |stage| stage.function.function);
-                    let task = Task::new(number, Origin::Streamed(last));
+                    let task = Task::new(number, Origin::Streamed(last), self.now.within);
                     self.advance(&Rc::new(Stream::new(task.clone(), items, stages)));
                     self.set(*d, Value::Task(task));
                 }
@@ -1236,9 +1243,7 @@ impl<'a> Machine<'a> {
                 // A question from the command line gets its answer there, so
                 // nobody else can ask.
                 Op::System(_, SystemCall::Offer | SystemCall::Serve, _) if self.is_answering => {}
-                Op::System(_, call, _)
-                    if self.now.update.is_some() && *call != SystemCall::EndUpdate =>
-                {
+                Op::System(_, call, _) if self.now.within != 0 && !call.fits_in_update() => {
                     let name = crate::builtins::system_name(*call);
                     let name = name.replace("startUpdate", "update");
                     return Err(not_in_update(&name));
@@ -1256,11 +1261,26 @@ impl<'a> Machine<'a> {
                         self.set(*d, update.value());
                     }
                     self.now.update = Some(update);
+                    self.now.within = number;
                 }
                 // The compiler names these lines, so nobody gets this far.
                 Op::System(_, call, _) if self.is_answering && !call.is_harmless() => {
                     let name = crate::builtins::system_name(*call);
                     return Err(format!("{name} isn't allowed while answering a question"));
+                }
+                // Its text is for whoever started the program, so it has no
+                // calls. Nobody can go on after that.
+                Op::System(_, SystemCall::RefuseOption, arguments) => {
+                    let (name, reason) = (self.get(arguments[0]), self.get(arguments[1]));
+                    let name = name.to_string();
+                    let message = match self.host.options.get(&name) {
+                        Some(file) => format!("--{name} {}: {reason}", file.path),
+                        None => format!("--{name}: {reason}"),
+                    };
+                    let calls = Calls::default();
+                    self.given_up = Some(Failure { message, calls });
+                    self.pause();
+                    return Ok(Stop::Parked);
                 }
                 Op::System(_, SystemCall::Sleep, arguments) => {
                     self.act(SystemCall::Sleep, arguments, |_| Ok(()))?;
@@ -1730,7 +1750,7 @@ impl<'a> Machine<'a> {
                 })?;
                 Ok(Value::Nil)
             }
-            Now | Today | Since | Random => {
+            Now | Today | Since | Random | SystemCall::OptionFile => {
                 let answer = self.ask(call, arguments, None, |machine| {
                     machine.perform(call, arguments).map(Answer::Value)
                 })?;
@@ -1869,6 +1889,10 @@ impl<'a> Machine<'a> {
                 };
                 return Ok(Value::Duration(host.now()?.since(*start)));
             }
+            SystemCall::OptionFile => {
+                let file = host.options.get(&get(0).to_string());
+                return Ok(file.map_or(Value::Nil, |file| Value::String(file.text.clone())));
+            }
             SystemCall::WriteFile => {
                 let (Value::String(path), Value::String(text)) = (get(0), get(1)) else {
                     unreachable!("the verifier checks the type of every operand");
@@ -1926,6 +1950,7 @@ impl<'a> Machine<'a> {
                         "this is another shared value than the one whose update has begun";
                     return Err(message.to_string());
                 }
+                self.now.within = 0;
                 update.finish(value);
             }
             SystemCall::Refusal => {
@@ -1956,6 +1981,7 @@ impl<'a> Machine<'a> {
             SystemCall::Sleep
             | SystemCall::Serve
             | SystemCall::Offer
+            | SystemCall::RefuseOption
             | SystemCall::Respond
             | SystemCall::Attempt
             | SystemCall::Send

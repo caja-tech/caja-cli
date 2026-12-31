@@ -20,6 +20,8 @@ pub struct Program {
     pub oracle: Option<usize>,
     /// Why nobody can ask the program: what it does, and where.
     pub refusals: Vec<Refusal>,
+    /// The files that whoever starts the program can name.
+    pub options: Vec<String>,
     /// In the order of the file.
     pub structs: Vec<Arc<StructType>>,
     /// The structs of the `http` module, if the program needs it.
@@ -131,6 +133,8 @@ pub enum SystemCall {
     Prepare,
     Respond,
     Attempt,
+    OptionFile,
+    RefuseOption,
     NewShared,
     ReadShared,
     StartUpdate,
@@ -144,8 +148,8 @@ impl SystemCall {
     pub fn is_harmless(self) -> bool {
         use SystemCall::{
             AddMiddleware, AddRoute, EndUpdate, Handlers, LimitConcurrency, LimitRate, Middleware,
-            NewRouter, NewShared, Now, Prepare, Random, ReadShared, Since, Sleep, StartUpdate,
-            Today,
+            NewRouter, NewShared, Now, OptionFile, Prepare, Random, ReadShared, Since, Sleep,
+            StartUpdate, Today,
         };
         matches!(
             self,
@@ -161,11 +165,19 @@ impl SystemCall {
                 | LimitRate
                 | LimitConcurrency
                 | Prepare
+                | OptionFile
                 | NewShared
                 | ReadShared
                 | StartUpdate
                 | EndUpdate
         )
+    }
+
+    /// Whether a function that computes a shared value can do this. It must
+    /// neither wait nor change anything.
+    pub fn fits_in_update(self) -> bool {
+        use SystemCall::{EndUpdate, Now, Random, Since, Today};
+        matches!(self, EndUpdate | Now | Today | Since | Random)
     }
 
     /// Whether the task may have to wait for it.

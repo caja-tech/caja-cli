@@ -162,6 +162,8 @@ func GetStandardModule(moduleName string) (map[string]Symbol, map[string]Symbol,
 		return getHTTPStandardModule(moduleName)
 	case MCPModule:
 		return mcpModule()
+	case OptionsModule:
+		return optionsModule()
 	case SharedModule:
 		return sharedModule()
 	case ReflectionModule:
@@ -175,6 +177,7 @@ func GetStandardModule(moduleName string) (map[string]Symbol, map[string]Symbol,
 				"Reading":       readingSymbol,
 				"Part":          partSymbol,
 				"Constant":      constantSymbol,
+				"Value":         valueSymbol,
 				"JSON":          jsonSymbol,
 			}, true
 	case "doc":

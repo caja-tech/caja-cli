@@ -17,13 +17,26 @@ const annotationsField = "annotations"
 
 var annotationsType = OrNil(NewCallable(nil, Array{Any}))
 
-// hasAnnotations tells whether a struct has the hidden field.
-func hasAnnotations(typ Named) bool {
+// hiddenField returns the field of a struct that the source can't see, or nil.
+func hiddenField(typ Named) *Variable {
 	switch typ {
 	case "reflection.Shape", "reflection.FunctionShape", "reflection.Field", constantType:
-		return true
+		return &Variable{Name: annotationsField, Type: annotationsType}
+	case heldType:
+		return &Variable{Name: heldField, Type: Any}
 	}
-	return false
+	return nil
+}
+
+// emptyHidden adds the hidden field to those of a struct that the source makes.
+func (g *generator) emptyHidden(typ Named, fields []string) []string {
+	hidden := hiddenField(typ)
+	if hidden == nil {
+		return fields
+	}
+	register := g.newRegister("", hidden.Type)
+	g.emit("const", Register(register), "nil")
+	return append(fields, hidden.Name, register)
 }
 
 // annotatedItem is a declaration or a field with its annotations, if any.

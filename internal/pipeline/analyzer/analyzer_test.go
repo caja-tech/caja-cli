@@ -990,6 +990,25 @@ let alwaysLoops = fn(n: Number) -> Number {
 			},
 		},
 		{
+			name: "Recursion on the right of 'and' and 'or'",
+			input: `
+let isDone = fn(n: Number) -> Boolean {
+	return n == 0 or n > 5 and isDone(n - 1)
+}
+`,
+		},
+		{
+			name: "Unconditional recursion on the left of 'or'",
+			input: `
+let isDone = fn(n: Number) -> Boolean {
+	return isDone(n - 1) or n == 0
+}
+`,
+			expectedErrors: []string{
+				"semantic error: function 'isDone' contains unconditional recursion and will infinitely loop",
+			},
+		},
+		{
 			name: "Unconditional recursion in infix expression",
 			input: `
 let count = fn(n: Number) -> Number {

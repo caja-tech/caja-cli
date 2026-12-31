@@ -46,7 +46,7 @@ func TestTableMatchesAnalyzer(t *testing.T) {
 	for name := range signatures() {
 		missing[name] = !slices.Contains(notInAnalyzer, name)
 	}
-	for _, module := range []string{"array", "cast", "date", "doc", "http", "js", "log", "map", "math", "mcp", "shared", "string", "time"} {
+	for _, module := range []string{"array", "cast", "date", "doc", "http", "js", "log", "map", "math", "mcp", "options", "shared", "string", "time"} {
 		members, _, ok := symbol.GetStandardModule(module)
 		if !ok {
 			t.Fatalf("there is no module %s", module)
@@ -113,6 +113,9 @@ func describe(t *testing.T, s symbol.Symbol) string {
 	case *symbol.ArraySymbol:
 		return "[" + describe(t, s.ElementSymbol()) + "]"
 	case *symbol.NullableSymbol:
+		if _, isBasic := s.Underlying.(*symbol.BasicSymbol); isBasic {
+			return describe(t, s.Underlying) + "?"
+		}
 		return "(" + describe(t, s.Underlying) + ")?"
 	case *symbol.MapSymbol:
 		return "map[" + describe(t, s.Key) + "]" + describe(t, s.Value)

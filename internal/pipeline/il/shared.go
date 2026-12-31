@@ -2,12 +2,18 @@ package il
 
 import (
 	"fmt"
+	"slices"
 
 	"caja-cli/internal/pipeline/analyzer/symbol"
 	"caja-cli/internal/pipeline/ast"
 )
 
 const sharedEffect = "shared"
+
+// fitInUpdate are the system calls that a function for shared.update can use.
+// They neither wait nor change anything. The runtime has the same list, in
+// SystemCall::fits_in_update.
+var fitInUpdate = []string{"time.now", "time.since", "date.today", "math.rand"}
 
 // update is a function that computes a shared value, and where the program
 // gives it to shared.update.
@@ -68,19 +74,19 @@ func (g *generator) noteUpdate(lines []Line) {
 }
 
 // checkUpdates refuses a function for shared.update that does more than
-// compute, because others wait for it. The runtime does the same with functions
-// that only turn up there.
+// compute, because others wait for it. Tasks for that are fine. The runtime does
+// the same with functions that only turn up there, and also makes sure that it
+// doesn't wait for a task from before.
 func (g *generator) checkUpdates() {
 	for _, update := range g.updates {
 		g.module.follow(update.function, false, func(line Instruction, from Location) {
-			what := ""
-			switch line.Name {
-			case "sys":
-				what = fmt.Sprintf("'%s'", Effects(line.Operands[1].target())[0])
-			case "spawn", "stream", "wait":
-				what = "a task"
-			default:
+			if line.Name != "sys" || slices.Contains(fitInUpdate, line.Operands[1].target()) {
 				return
+			}
+			name := line.Operands[1].target()
+			what := fmt.Sprintf("'%s'", Effects(name)[0])
+			if name == "time.sleep" {
+				what = "time.sleep"
 			}
 			panic(&SourceError{
 				Message: fmt.Sprintf("the function of shared.update can only compute, because others wait for it, but it needs %s at %s:%d", what, g.module.Files[from.File], from.Line),

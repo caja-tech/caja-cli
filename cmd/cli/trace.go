@@ -31,7 +31,11 @@ func addRecordFlags(cmd *cobra.Command) {
 func debugOptions(cmd *cobra.Command) ilruntime.Options {
 	record, _ := cmd.Flags().GetString("record")
 	replay, _ := cmd.Flags().GetString("replay")
-	return ilruntime.Options{Trace: traceOptions(cmd), Record: record, Replay: replay}
+	options := ilruntime.Options{Trace: traceOptions(cmd), Record: record, Replay: replay}
+	if after := cmd.ArgsLenAtDash(); after >= 0 {
+		options.ProgramOptions = cmd.Flags().Args()[after:]
+	}
+	return options
 }
 
 func traceOptions(cmd *cobra.Command) ilruntime.Trace {

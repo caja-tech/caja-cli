@@ -339,3 +339,34 @@ fn checks_the_oracle() {
         assert!(error.contains(message), "{to}: {error}");
     }
 }
+
+#[test]
+fn a_program_gets_the_files_of_its_options() {
+    let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let program = folder.join("options.cajail");
+    let data = folder.join("options.txt");
+    std::fs::write(&data, "some data").unwrap();
+    std::fs::write(
+        &program,
+        ".il 1\n.file 0 \"t.caja\"\n.needs log, options\n.option \"data\"\n.entry @main\n.func @main() -> Nothing\n\
+         .reg %name: String\n.reg %text: String?\n.loc 0 1\nconst %name, \"data\"\nsys %text, options.file(%name)\n\
+         sys _, log.info(%name, %text)\nsys _, options.refuse(%name, %name)\nret\n.end\n",
+    )
+    .unwrap();
+    let program = program.to_str().unwrap();
+    let data = data.to_str().unwrap();
+    let out = caja_rt(&[program, "--data", data]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(text(&out.stdout), "[INFO] data some data\n");
+    assert_eq!(text(&out.stderr), format!("error: --data {data}: data\n"));
+
+    let out = caja_rt(&[program, "--other", data]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(
+        text(&out.stderr),
+        "error: this program has no option '--other'. There is: --data\n"
+    );
+
+    let out = run_file("no_name.cajail", ".il 1\n.option data\n.entry @main\n");
+    assert!(text(&out.stderr).contains("the name of an option"));
+}

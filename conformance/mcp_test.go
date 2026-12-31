@@ -187,7 +187,7 @@ func TestMCP(t *testing.T) {
 					t.Errorf("%s takes %v", tool["name"], schema)
 				}
 			}
-			if want := []string{"describe", "verify", "generate", "run_netWorthOf"}; !reflect.DeepEqual(names, want) {
+			if want := []string{"describe", "verify", "generate", "add", "universe", "run_netWorthOf"}; !reflect.DeepEqual(names, want) {
 				t.Errorf("got the tools %v", names)
 			}
 			if _, hasLifetime := list["ttlMs"]; hasLifetime != isCurrent {
@@ -513,7 +513,7 @@ const own = subdomain("My Shop", every) {
 	if !strings.HasSuffix(found["verify"], "\nConcepts: Every.Other.A, Every.My Shop.A\nRules: none\nLaws: none") {
 		t.Errorf("verify says %s", found["verify"])
 	}
-	if len(found) != 6 {
+	if len(found) != 8 {
 		t.Errorf("got %v", found)
 	}
 	a := newAgent(o, true)

@@ -2,7 +2,7 @@
 
 This plan builds what [DESIGN.md](DESIGN.md) describes: Caja programs that answer questions about their own rules, from the command line, over MCP and over HTTP.
 
-**Status:** phases 1 to 17 are implemented. Phases 11 to 14 came later, and replace parts of phases 8 and 9. Phases 15 to 20 are for [the universe](DESIGN.md#the-universe), and begin with a library that its laws need.
+**Status:** phases 1 to 18 are implemented. Phases 11 to 14 came later, and replace parts of phases 8 and 9. Phases 15 to 20 are for [the universe](DESIGN.md#the-universe), and begin with a library that its laws need.
 
 ## Rules
 
@@ -454,7 +454,7 @@ What came up while building it:
 
 - **A module instead of a type for the library only,** which this plan had before. Counting visits or keeping a list between requests is useful without a domain, too.
 - **An update waits for its turn.** The first idea was to compute at once, and again if another was faster. Then a slow addition to a universe could lose against quick ones forever, and the work would be for nothing. Now the turns go by who came first. Who only reads never waits.
-- **Its function can only compute,** because others wait for it. That also makes it impossible that two updates wait for each other.
+- **Its function can only compute,** because others wait for it. That also makes it impossible that two updates wait for each other. (Since phase 18 it can start tasks, too.)
 - **Values are shared between threads, not copied.** Their counters had to work for several threads (`Arc` instead of `Rc`). That makes programs 2.5% slower on average. Eight threads that read the same 100,000 structs all the time are as fast as with a copy for each.
 - **An addition copies the list, but not what is in it.** One element more in a list of 100,000 takes 0.9 ms. Avoiding that would need other data structures, which make reading slower.
 - **Sets with a fast lookup** come from `@caja/collections`, instead of the runtime.
@@ -474,6 +474,18 @@ What came up while building it:
 - A limit for the size, with a message that says so.
 
 **Done when** the same random additions give the same universe over `exposeMCP`, at the HTTP addresses and at `/mcp`, several agents at once never make it invalid, and a saved universe starts a new program.
+
+What came up while building it:
+
+- **Laws use `|>>` and the clock,** and they run while the universe is being changed. So the function of `shared.update` can now start tasks, and ask for the time and random numbers. It still can't wait for tasks that began before it.
+- **Options are for every program.** `--universe` needed a way to give a program a file. `options.file("universe")`, a new built-in module, isn't about domains. An option that a program doesn't have is refused, and so is `--universe` for one that exposes nothing.
+- **Laws got their lists as JSON** and read all of it again for each addition. That took most of the time. `reflection.Value` now holds data of any type, and `callHeld` calls a function with such data.
+- **Rules are checked before it's one's turn,** since they don't need the universe. Only the duplicates, the size and the laws have to wait for others.
+- **The limit is 100,000 instances, and 100 million characters of JSON.** Phase 20 measures whether that is right. With 100,000 small ones and two laws that use sets, an addition takes 0.1 seconds, the start 2 seconds, and the program needs 380 MB.
+- **Each exposed domain has its own universe.** Exposing the same one in two ways shares it. `describe` and `/universe` only show that domain and its subdomains, so an instance of another one would be invisible.
+- **Whether something was added isn't in the HTTP status.** It's 200 also if a rule or a law is broken, as for `verify`.
+- **The last part of a long list was empty.** `array.slice` gives nothing if the range ends after the list. The test found that.
+- **`a or b and f()` in `f` was refused** as recursion that never ends, though `f` may not be called. The compiler now knows that the right side of `and` and `or` doesn't always run.
 
 ## Phase 19: Changing the code
 
