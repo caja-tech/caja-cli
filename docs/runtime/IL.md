@@ -59,13 +59,13 @@ A program that uses the package `@caja/domain` can have an oracle: a function th
 .func @main.oracle(%question: String) -> index.Answer
 ```
 
-With arguments after the file, as in `caja-rt shop.cajail verify Order '{...}'`, the runtime runs the entry, which makes the domains, and then the oracle. Its result must be a struct with exactly the fields `code: Number, text: String, data: String`: the exit code, the answer for people, and the same as JSON. The question is JSON too:
+With arguments after the file, as in `caja-rt shop.cajail verify Order '{...}'`, the runtime runs the entry, which makes the domains, and then the oracle. Its result must be a struct with exactly the fields `code: Number, text: String, data: String, notes: String?`: the exit code, the answer for people, the same as JSON, and more for people. The notes go to standard error, because the text can be the content of a file. The question is JSON too:
 
 ```
 {"ask":"verify","name":"Order","data":"{...}","count":1,"seed":1,"isInvalid":false,"breaks":null}
 ```
 
-`ask` is `describe`, `verify`, `run` or `generate`. The runtime only reads the command line. Everything about domains is in the package, and the compiler writes the oracle, which calls the function `answer` of the package with `@reflection.constants.Domain`.
+`ask` is `describe`, `verify`, `run`, `generate` or `universe`. For the last one, `data` is the text of the file after `--universe`, and both it and the name can be missing. The runtime only reads the command line. Everything about domains is in the package, and the compiler writes the oracle, which calls the function `answer` of the package with `@reflection.constants.Domain`.
 
 A question must change nothing. `.refuse` has an effect (section 9), a file and a line: one for each line that the entry or the oracle can reach and that does more than use the clock or random numbers, or prepare something for others, such as a router or tools. If there is any, the runtime names them and doesn't start. While it answers, `mcp.listen` and `http.serve` return at once, and every other `sys` call traps as well.
 
@@ -422,9 +422,10 @@ The last row compiles to `is` and `check`, and the others to `cast.to`.
 
 ```
 .type struct reflection.Field { name: String, kind: String, id: String, hidden annotations: (fn() -> [Any])? }
-.type struct reflection.Shape { name: String, id: String, parts: [String], fields: [reflection.Field], schema: String, read: fn(String) -> reflection.Reading, hidden annotations: (fn() -> [Any])? }
+.type struct reflection.Shape { name: String, id: String, parts: [String], fields: [reflection.Field], schema: String, read: fn(String) -> reflection.Reading, inside: fn(Any) -> [reflection.Part], hidden annotations: (fn() -> [Any])? }
 .type struct reflection.FunctionShape { name: String, parameters: [reflection.Field], result: String, resultId: String, effects: [String], schema: String, call: fn(String) -> reflection.Reading, hidden annotations: (fn() -> [Any])? }
 .type struct reflection.Reading { value: Any, problem: String? }
+.type struct reflection.Part { path: String, id: String, json: String }
 .type struct reflection.Constant { name: String, kind: String, value: Any, hidden annotations: (fn() -> [Any])? }
 .type struct reflection.JSON { text: String }
 ```
@@ -432,6 +433,8 @@ The last row compiles to `is` and `check`, and the others to `cast.to`.
 The compiler knows everything in them, so a shape compiles to `const`, `array`, `struct` and `closure` instructions. `schema` is a JSON Schema (2020-12) of the JSON that `http.toJSON` writes for a value of the type, or of an object with the arguments of the function. A parameter with a default value isn't required.
 
 `id` and `resultId` tell types with the same name apart. They are like `kind` and `result`, but with the module in front of each declared name: `[shop.Order]`. `(shop.Order)?` is one that can be `nil`. `parts` has the same for every declared type that a value can have inside, at any depth.
+
+`inside` gives those values: each value of a declared type inside of one, in the order of the fields. `path` is where it is, such as `.items[1].price`, so that it can go behind a name. One value can be there with several types, such as a union and its variant, or a constrained type and the one below it. Keys of a map count, except for structs, of which a map only has the text.
 
 `effects` has the effects of the function (section 9), also through others that it calls. They are known only when all of the code is, so the shape calls a function such as `@shop.total.effects`, which returns them. For a function without effects there is just an empty array.
 

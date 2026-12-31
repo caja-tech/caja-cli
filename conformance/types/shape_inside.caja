@@ -1,0 +1,45 @@
+import "log"
+import "reflection"
+define Email constraints String with: fn(text: String) -> Boolean { return text != "" }
+enum Size { Small = "small" }
+type Item struct {
+	price Number
+	size Size?
+}
+type Paid struct { on Date }
+type Open struct { days Number }
+union State = Paid | Open
+define BigItem constraints Item with: fn(item: Item) -> Boolean { return item.price > 100 }
+type Order struct {
+	id Number
+	email Email
+	state State
+	items [Item]
+	extra [[Item?]]
+	named map[String]Item
+	by map[Email]Number
+	big BigItem?
+	any reflection.JSON
+}
+type Tree struct {
+	name String
+	children [Tree]
+}
+let show = fn(parts: [reflection.Part]) {
+	log.info("parts", parts |>> fn(part: reflection.Part) -> String { return "\n${part.path} ${part.id} ${part.json}" })
+}
+let json = "{\"id\": 1, \"email\": \"a@b\", \"state\": {\"days\": 3}, \"items\": [{\"price\": 1, \"size\": null}, {\"price\": 2, \"size\": \"small\"}], \"extra\": [[], [null, {\"price\": 3, \"size\": null}]], \"named\": {\"x y\": {\"price\": 4, \"size\": null}}, \"by\": {\"c@d\": 5}, \"big\": {\"price\": 500, \"size\": null}, \"any\": [1]}"
+let reading = (::Order).read(json)
+log.info("problem", reading.problem == nil)
+let order = reading.value
+if (order != nil) { show((::Order).inside(order)) }
+show((::Tree).inside(Tree { name: "a", children: [Tree { name: "b", children: [Tree { name: "c", children: [] }] }] }))
+let state: State = Paid { on: '2026-01-02' }
+show((::State).inside(state))
+show((::Number).inside(5))
+show((::Paid).inside(Paid { on: '2026-01-02' }))
+type Box<T> struct {
+	item T
+	more [T]
+}
+show((::Box::<Tree>).inside(Box::<Tree> { item: Tree { name: "a", children: [] }, more: [Tree { name: "b", children: [] }] }))

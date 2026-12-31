@@ -17,7 +17,7 @@ import (
 //
 //	answer(domains: [reflection.Constant<Domain>], question: String)
 //
-// which gives a struct with a code, a text and data, on the functions in
+// which gives a struct with a code, a text, data and notes, on the functions in
 // partMakers, and on description(text), whose texts are also in JSON Schemas.
 const (
 	domainLibrary = "@caja/domain"
@@ -26,7 +26,7 @@ const (
 
 // partMakers are the functions that take the shape of a function, and make a
 // part of a domain out of it.
-var partMakers = []string{"rule", "action", "generator"}
+var partMakers = []string{"rule", "law", "action", "generator"}
 
 // oracle writes the function that answers questions, if the program has
 // domains.
@@ -59,8 +59,9 @@ func (g *generator) answerFunction(library *unit) (*Function, symbol.Symbol) {
 		typ := Named(library.moduleName + ".Answer")
 		has := []Type{answer.Parameters[0].Type, answer.Parameters[1].Type, answer.Result}
 		result := g.structs[typ]
-		if slices.Equal([]Type{Array{constantType}, String, typ}, has) && len(result) == 3 &&
-			result["code"] == Number && result["text"] == String && result["data"] == String {
+		if slices.Equal([]Type{Array{constantType}, String, typ}, has) && len(result) == 4 &&
+			result["code"] == Number && result["text"] == String && result["data"] == String &&
+			result["notes"] == OrNil(String) {
 			item := answer.source.ParamTypes()[0].(*symbol.ArraySymbol).ElementSymbol()
 			domain := symbol.StructDefinition(symbol.StructDefinition(item).InstantiatedTypes[0])
 			if domain != nil && domain.FilePath == domainLibrary && domain.Name == "Domain" {
@@ -103,7 +104,7 @@ func (g *generator) noteDomainParts(called *Function, arguments []ast.Expression
 	}
 }
 
-// checkDomains refuses a rule, an action or a generator that does more than
+// checkDomains refuses a rule, a law, an action or a generator that does more than
 // calculate. Asking a question must not change anything.
 func (g *generator) checkDomains() {
 	for _, part := range g.answering {

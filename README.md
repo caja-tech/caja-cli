@@ -65,6 +65,7 @@ caja ask -f <file.caja> describe
 caja ask -f <file.caja> verify <concept or rule> <data>
 caja ask -f <file.caja> run <action> <data>
 caja ask -f <file.caja> generate <concept>
+caja ask -f <file.caja> --universe <file.json> universe
 ```
 ```
 $ caja ask -f accounting.caja verify BalanceSheet '{"assets": 5, "liabilities": 1, "netWorth": 1}'

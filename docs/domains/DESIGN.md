@@ -126,6 +126,7 @@ type Shape<T> struct {
 	fields [Field]
 	schema String               # a JSON Schema
 	read fn(String) -> Reading<T>  # from JSON
+	inside fn(T) -> [Part]      # the values in one that have a type of their own
 }
 
 type Reading<T> struct {
@@ -301,7 +302,7 @@ Reading is strict, because an oracle shouldn't guess what someone meant. A missi
 
 ## The universe
 
-**Not implemented yet.** Today, every question stands alone: `generate` makes an invoice and forgets it. A universe is the memory of a domain: a set of instances of its concepts that are valid, each alone and all together. Agents can fill it, and get consistent data from it at any time.
+**Only checking a file is implemented yet,** with `caja ask --universe`. Without a universe, every question stands alone: `generate` makes an invoice and forgets it. A universe is the memory of a domain: a set of instances of its concepts that are valid, each alone and all together. Agents can fill it, and get consistent data from it at any time.
 
 It lives in memory while the program runs, and is empty at first, unless the program starts with one.
 
@@ -351,6 +352,7 @@ const sales = subdomain("Sales", shop) {
 - Each parameter is a list of a concept, and gets all instances of it, with the new ones.
 - They run before something is added. If one is broken, nothing is added.
 - An empty universe has to satisfy them.
+- They run only if no rule is broken, so they can rely on the rules: a law about the first item of each order may expect that there is one.
 - They're not in `rules`, because a rule there can take a list too, such as the payments of a single invoice. Only the designer knows which of the two is meant.
 
 **A law can use a rule.** `isOldEnough(customer, product, day)` can't be checked alone, since nobody says who bought what. `adultsOnly` finds the customer and the products of each order, and calls it for them.
@@ -381,7 +383,7 @@ The instances of a concept are a set: the same value is there once. Adding it ag
 
 The file has a list for each concept, by its full name. It's read strictly, and checked like one large `add`.
 
-**If anything in it is wrong, the program doesn't start.** It lists each instance with the rule that it breaks. With an empty universe instead, an agent would conclude that there are no invoices.
+**If anything in it is wrong, the program doesn't start.** It lists each instance with the rule that it breaks, and where it is: `Shop.Order[2].items[1]`. Positions begin at 0, as in all messages about JSON. With an empty universe instead, an agent would conclude that there are no invoices.
 
 **The domain writes no file.** `universe` answers in the same format, so whoever asks can save it and start with it again.
 

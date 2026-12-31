@@ -171,6 +171,7 @@ func GetStandardModule(moduleName string) (map[string]Symbol, map[string]Symbol,
 				"FunctionShape": functionShapeSymbol,
 				"Field":         fieldSymbol,
 				"Reading":       readingSymbol,
+				"Part":          partSymbol,
 				"Constant":      constantSymbol,
 				"JSON":          jsonSymbol,
 			}, true

@@ -2,7 +2,7 @@
 
 This plan builds what [DESIGN.md](DESIGN.md) describes: Caja programs that answer questions about their own rules, from the command line, over MCP and over HTTP.
 
-**Status:** phases 1 to 15 are implemented. Phases 11 to 14 came later, and replace parts of phases 8 and 9. Phases 15 to 20 are for [the universe](DESIGN.md#the-universe), and begin with a library that its laws need.
+**Status:** phases 1 to 16 are implemented. Phases 11 to 14 came later, and replace parts of phases 8 and 9. Phases 15 to 20 are for [the universe](DESIGN.md#the-universe), and begin with a library that its laws need.
 
 ## Rules
 
@@ -409,13 +409,25 @@ Everything about a universe that needs no memory between questions, so it can be
 
 - The section `laws { law(...) }`. Laws only take lists of concepts of the domain or of those it's exposed with. Anything else is a mistake in the domain, with a message that names the parameter.
 - The file: a list for each concept, by its full name. It's read strictly. A name that isn't there, or a list that is missing its brackets, is refused like any other data.
-- Checking: first the rules for each instance and for the parts inside it, then the laws. A part can be in a list, a map, a field that can be `nil`, a union or another part. So the values have to be found by their types, for which shapes may need more than `parts`. The message lists each broken rule with the concept and position of its instance, such as `Invoice 3`, or `Order 1, items 2` for a part, and what wasn't checked.
+- Checking: first the rules for each instance and for the parts inside it, then the laws. A part can be in a list, a map, a field that can be `nil`, a union or another part. So the values have to be found by their types, for which shapes may need more than `parts`. The message lists each broken rule with the place of its instance, such as `Shop.Order[2]`, or `Shop.Order[0].items[1]` for a part, and what wasn't checked.
 - Duplicates are dropped while reading, and counted in the answer.
 - `caja ask -f shop.caja --universe data.json universe`, and the same for an executable. It gives the universe as JSON, or exit code 4 with what is wrong. `describe` lists the laws.
 - An empty universe that breaks a law is a mistake in the domain.
 - If the time limit ends a law, the message names it, so that its designer knows what to improve.
 
 **Done when** a file with a broken rule, one about a part, and a broken law is refused with every reason, a valid one comes back unchanged, and that answer can be read again.
+
+What came up while building it:
+
+- **Shapes got `inside`,** which finds the values of declared types in a value. The compiler writes it for each type, as it does for `read`.
+- **Three steps, one after the other:** does everything fit, are the rules kept, are the laws kept. Each step lists all that it finds. Laws come only when no rule is broken, because one that relies on a rule would fail with an error that hides the real reason.
+- **Places are written like paths,** `Shop.Order[2].items[1]`, and begin at 0. Messages about unreadable JSON did that already, and two ways to count would mislead.
+- **An answer can have notes,** which go to standard error. The answer itself is a file that can be saved, and still nothing that wasn't checked stays secret.
+- **A rule about a union is also checked for an instance of one of its types.** If the JSON fits several of them, it can't be, and is listed as not checked.
+- **Laws can be verified alone,** by name, like rules.
+- **The message for a slow law** named it already, with its line.
+- **A bug in the compiler:** `next.items = []` was refused for a list of structs.
+- **Speed:** a file with 50,000 instances and 75,000 parts takes 2.3 seconds, most of it for reading JSON. Laws read their lists again, which phase 18 should avoid.
 
 ## Phase 17: Shared memory
 

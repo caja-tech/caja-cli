@@ -243,20 +243,22 @@ fn oracle(directives: &str, before: &str) -> String {
 .entry @main
 .oracle @oracle
 {directives}
-.type struct t.Answer {{ code: Number, text: String, data: String }}
+.type struct t.Answer {{ code: Number, text: String, data: String, notes: String? }}
 .func @main() -> Nothing
 ret
 .end
 .func @oracle(%question: String) -> t.Answer
 .reg %code: Number
 .reg %data: String
+.reg %notes: String?
 .reg %answer: t.Answer
 .reg %now: Instant
 sys %now, time.now()
 {before}
 const %code, 4
 const %data, "data"
-struct %answer, t.Answer {{ code: %code, text: %question, data: %data }}
+const %notes, "notes"
+struct %answer, t.Answer {{ code: %code, text: %question, data: %data, notes: %notes }}
 ret %answer
 .end
 "#
@@ -308,7 +310,7 @@ fn refuses_to_do_more_than_answer() {
 #[test]
 fn checks_the_oracle() {
     let program = oracle("", "");
-    let wrong = "the oracle @main has to be (String) -> a struct { code: Number, text: String, data: String }";
+    let wrong = "the oracle @main has to be (String) -> a struct { code: Number, text: String, data: String, notes: String? }";
     for (from, to, message) in [
         (".oracle @oracle", ".oracle @main", wrong),
         (

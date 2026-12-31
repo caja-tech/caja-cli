@@ -1,0 +1,3 @@
+[INFO] variables [[], [], [P { n: 4 }]]
+[INFO] maps {}
+[INFO] fields S { a: [P { n: 2 }], b: {y: P { n: 3 }}, c: [[]], d: [], e: [], f: [], g: {1: []} }

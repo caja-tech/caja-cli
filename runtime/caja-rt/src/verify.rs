@@ -81,6 +81,7 @@ impl<'a> Names<'a> {
                 ("code", Type::Number),
                 ("text", Type::String),
                 ("data", Type::String),
+                ("notes", Type::Nullable(Rc::new(Type::String))),
             ];
             let fields = fields
                 .iter()
@@ -91,7 +92,8 @@ impl<'a> Names<'a> {
             && signature.captures.is_empty()
             && matches!(&signature.result, Type::Named(result) if has_fields(result));
         if !is_right {
-            let wanted = "(String) -> a struct { code: Number, text: String, data: String }";
+            let wanted =
+                "(String) -> a struct { code: Number, text: String, data: String, notes: String? }";
             return error(line, format!("the oracle @{name} has to be {wanted}"));
         }
         Ok(*index)

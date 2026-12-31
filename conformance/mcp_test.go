@@ -348,6 +348,30 @@ func TestMCPTimeLimit(t *testing.T) {
 		t.Errorf("no %q in %s", want, tools)
 	}
 
+	// The answer names a law that is too slow, also if it waits for another
+	// function.
+	o = newOracle(t, map[string]string{"main.caja": `import { domain, concepts, concept, laws, law, exposeMCP } from "@caja/domain"
+type A struct { n Number }
+const search = fn(all: [A], n: Number) -> Boolean {
+	if (n < 0) { return true }
+	return search(all, n + 1)
+}
+const isSlow = fn(all: [A]) -> Boolean {
+	return search(all, if (all == []) { -1 } else { 0 })
+}
+const own = domain("Own") {
+	concepts { concept(::A) }
+	laws { law(::isSlow) }
+}
+exposeMCP(own, 0.3)
+`})
+	a = newAgent(o, false)
+	a.fails = true
+	got := fmt.Sprint(a.ask("tools/call", `{"name":"verify","arguments":{"name":"isSlow","data":{"all":[{"n":1}]}}}`).Result["content"])
+	if !strings.Contains(got, "it took longer than the time limit of 0.3 seconds\n    at main.search ") || !strings.Contains(got, "\n    at main.isSlow (main.caja:8)\n") {
+		t.Errorf("a slow law gives %s", got)
+	}
+
 	o = newOracle(t, map[string]string{"main.caja": exposing(slowDomain, "exposeMCP(slow, timeoutSeconds: 0)")})
 	if got, code := o.ask(""); !strings.HasPrefix(got, "error: a call of a tool may take from 0.001 to 86400 seconds, and not 0\n") || code != 1 {
 		t.Errorf("a time limit of 0 gives %d and %s", code, got)
@@ -486,7 +510,7 @@ const own = subdomain("My Shop", every) {
 		"other.caja": domainImports + "import { every } from \"./every\"\ntype A struct { n Number }\nconst total = fn() -> Number { return 2 }\nconst other = subdomain(\"Other\", every) {\n\tconcepts { concept(::A) }\n\tactions { action(::total) }\n}\n",
 	})
 	found := names(o)
-	if !strings.HasSuffix(found["verify"], "\nConcepts: Every.Other.A, Every.My Shop.A\nRules: none") {
+	if !strings.HasSuffix(found["verify"], "\nConcepts: Every.Other.A, Every.My Shop.A\nRules: none\nLaws: none") {
 		t.Errorf("verify says %s", found["verify"])
 	}
 	if len(found) != 6 {
@@ -545,7 +569,7 @@ const travelers = domain("Travelers")
 	// say more than is true.
 	a := newAgent(newOracle(t, map[string]string{"main.caja": exposing(source, "exposeMCP(hotels)")}), true)
 	a.call("verify", `{"name":"Hotel","data":{"stars":2}}`, "Not valid. It breaks 1 rule:\n  isGood\n\nNot checked, because it needs something else:\n  inHotel(hotel: Hotel, trip: Trip)", false)
-	a.call("verify", `{"name":"Trip","data":{"days":2}}`, "error: there is no concept or rule called 'Trip'. There is: Hotel", true)
+	a.call("verify", `{"name":"Trip","data":{"days":2}}`, "error: there is no concept, rule or law called 'Trip'. There is: Hotel", true)
 
 	// It is above a domain, which has no value yet.
 	early := strings.Replace(source, "const travelers", "exposeMCP(travel)\nconst travelers", 1)

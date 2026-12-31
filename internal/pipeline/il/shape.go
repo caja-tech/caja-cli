@@ -51,6 +51,7 @@ func (g *generator) shape(n *ast.ShapeExpression, target func(Type) string) stri
 		"fields", g.shapeFields(fields),
 		"schema", g.text(g.schemaOf(func(s *schemas) string { return s.of(shaped.Type) })),
 		"read", g.closure(g.readFunction(shaped.Type), nil, g.temporary),
+		"inside", g.closure(g.insideFunction(shaped.Type), nil, g.temporary),
 		annotationsField, g.annotations(g.declarationOf(n, shaped)),
 	})
 }

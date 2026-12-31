@@ -1750,6 +1750,9 @@ func (a *Analyzer) analyzeAssignStatement(n *ast.AssignStatement) symbol.Symbol 
 	} else if entry.IsConstant {
 		a.reportError(n.Token, fmt.Sprintf("semantic error: cannot assign to constant variable '%s'", n.Name.Value))
 	} else {
+		if n.Value != nil && isEmptyLiteral(n.Value) {
+			sym = a.typeEmptyLiteral(n.Value, entry.Sym)
+		}
 		// Recorded so the IL generator can tell an active target apart from
 		// a plain one — this
 		// bypasses a.analyze(n.Name), which would otherwise also run
@@ -2988,6 +2991,9 @@ func (a *Analyzer) analyzeIndexAssignmentStatement(n *ast.IndexAssignmentStateme
 			a.reportError(n.Token, fmt.Sprintf("type error: array index must be Number, got %s", idxSym.Type()))
 		}
 		if arrSym, ok := leftSym.(*symbol.ArraySymbol); ok {
+			if isEmptyLiteral(n.Value) {
+				valSym = a.typeEmptyLiteral(n.Value, arrSym.ElementSymbol())
+			}
 			if !arrSym.ElementSymbol().Equals(valSym) && valSym.Type() != environment.ANY_OBJ {
 				a.reportError(n.Token, fmt.Sprintf("type error: cannot assign %s to array of %s", valSym, arrSym.ElementSymbol()))
 			}
@@ -2996,6 +3002,9 @@ func (a *Analyzer) analyzeIndexAssignmentStatement(n *ast.IndexAssignmentStateme
 		if mapSym, ok := leftSym.(*symbol.MapSymbol); ok {
 			if !mapSym.Key.Equals(idxSym) && idxSym.Type() != environment.ANY_OBJ {
 				a.reportError(n.Token, fmt.Sprintf("type error: map index must be %s, got %s", mapSym.Key, idxSym))
+			}
+			if isEmptyLiteral(n.Value) {
+				valSym = a.typeEmptyLiteral(n.Value, mapSym.Value)
 			}
 			if !mapSym.Value.Equals(valSym) && valSym.Type() != environment.ANY_OBJ {
 				a.reportError(n.Token, fmt.Sprintf("type error: cannot assign %s to map with value type %s", valSym, mapSym.Value))
@@ -3175,6 +3184,9 @@ func (a *Analyzer) analyzePropertyAssignmentStatement(n *ast.PropertyAssignmentS
 		} else {
 			// type check the assignment
 			valSym := a.analyze(n.Value)
+			if isEmptyLiteral(n.Value) {
+				valSym = a.typeEmptyLiteral(n.Value, fieldSym.Type)
+			}
 			if !fieldSym.Type.Equals(valSym) {
 				a.reportError(n.Token, fmt.Sprintf("type error: cannot assign %s to property '%s' of type %s", valSym.String(), n.Property.Value, fieldSym.Type.String()))
 			}

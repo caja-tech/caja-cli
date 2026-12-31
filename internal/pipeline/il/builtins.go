@@ -496,10 +496,11 @@ func (g *generator) response(name string, arguments []string, target func(Type) 
 var builtinFields = map[Named][]string{
 	"http.Request":             {"method", "path", "pathParams", "query", "queryAll", "headers", "headersAll", "body", "ip"},
 	"http.Response":            {"status", "headers", "body"},
-	"reflection.Shape":         {"name", "id", "parts", "fields", "schema", "read"},
+	"reflection.Shape":         {"name", "id", "parts", "fields", "schema", "read", "inside"},
 	"reflection.FunctionShape": {"name", "parameters", "result", "resultId", "effects", "schema", "call"},
 	"reflection.Field":         {"name", "kind", "id"},
 	"reflection.Reading":       {"value", "problem"},
+	"reflection.Part":          {"path", "id", "json"},
 	"reflection.Constant":      {"name", "kind", "value"},
 	"reflection.JSON":          {"text"},
 	"mcp.Tool":                 {"name", "description", "schema", "isReadOnly", "call"},

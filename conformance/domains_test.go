@@ -147,7 +147,7 @@ func TestAskTheDesignExample(t *testing.T) {
 	o.expect(2, `{"error":"there is no generator for Invoice"}`, "generate", "Invoice", "--json")
 	got, _ := o.ask("", "describe", "--json")
 	for _, want := range []string{
-		`{"domains":[{"name":"Finance","description":"Everything about the company's money","concepts":[],"rules":[],"actions":[]},{"name":"Finance.Accounting",`,
+		`{"domains":[{"name":"Finance","description":"Everything about the company's money","concepts":[],"rules":[],"laws":[],"actions":[]},{"name":"Finance.Accounting",`,
 		`{"name":"BalanceSheet","description":"What a company owns and owes on one day","canGenerate":true,"schema":{"title":"BalanceSheet","description":"What a company owns and owes on one day","type":"object","properties":{"assets":{"description":"Everything the company owns, in euros","type":"number"},`,
 		`{"name":"Invoice","description":null,"canGenerate":false,`,
 		`{"name":"netWorthOf","description":null,"result":"Number","dependsOn":[],"schema":{"type":"object","properties":{"sheet":{"title":"BalanceSheet",`,
@@ -161,7 +161,7 @@ func TestAskTheDesignExample(t *testing.T) {
 	o.expect(2, "error: this doesn't fit Invoice: total: expected a Number, got a String", "verify", "Invoice", `{"total": "5"}`)
 	o.expect(2, "error: this doesn't fit netWorthOf(sheet: BalanceSheet): sheet is missing", "run", "netWorthOf")
 	o.expect(2, "error: there is no action called 'balances'. There is: netWorthOf", "run", "balances", "{}")
-	o.expect(2, "error: there is no concept or rule called 'Bill'. There is: BalanceSheet, Invoice, Payment, balances, paymentMatches", "verify", "Bill", "{}")
+	o.expect(2, "error: there is no concept, rule or law called 'Bill'. There is: BalanceSheet, Invoice, Payment, balances, paymentMatches", "verify", "Bill", "{}")
 	o.expect(2, "error: there is no rule about BalanceSheet alone called 'paymentMatches'. There is: balances", "generate", "BalanceSheet", "--breaks", "paymentMatches")
 
 	// Where the data comes from.
@@ -461,13 +461,13 @@ func TestDomainLibraryVersion(t *testing.T) {
 	}
 	for name, answer := range map[string]string{
 		"no answer":        "",
-		"other parameters": "const answer = fn(domains: [reflection.Constant<Domain>]) -> Answer { return Answer { code: 0, text: \"\", data: \"\" } }\n",
+		"other parameters": "const answer = fn(domains: [reflection.Constant<Domain>]) -> Answer { return Answer { code: 0, text: \"\", data: \"\", notes: nil } }\n",
 		"another result":   "const answer = fn(domains: [reflection.Constant<Domain>], question: String) -> String { return \"\" }\n",
-		"other domains":    "const answer = fn(domains: [reflection.Constant<Answer>], question: String) -> Answer { return Answer { code: 0, text: \"\", data: \"\" } }\n",
+		"other domains":    "const answer = fn(domains: [reflection.Constant<Answer>], question: String) -> Answer { return Answer { code: 0, text: \"\", data: \"\", notes: nil } }\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			folder := t.TempDir()
-			library := "import \"reflection\"\ntype Domain struct { name String }\ntype Answer struct {\n\tcode Number\n\ttext String\n\tdata String\n}\n" + answer
+			library := "import \"reflection\"\ntype Domain struct { name String }\ntype Answer struct {\n\tcode Number\n\ttext String\n\tdata String\n\tnotes String?\n}\n" + answer
 			files := map[string]string{"main.caja": "import { Domain } from \"@caja/domain\"\nconst a = Domain { name: \"A\" }\n"}
 			files["node_modules/@caja/domain/index.caja"] = library
 			_, err := compileWithDomains(t, folder, files)

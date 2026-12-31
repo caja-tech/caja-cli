@@ -110,12 +110,13 @@ exposeHTTP(travel)
 
 But if each agent starts a copy of its own, the second one stops, because the port is taken. For several agents, expose only one way.
 
-## The four sections
+## The five sections
 
 | Section | Holds | What for |
 |---|---|---|
 | `concepts` | Types | What the domain is about |
 | `rules` | Functions that return a `Boolean` | When data is valid |
+| `laws` | Functions that take lists of concepts, and return a `Boolean` | When all data together is valid |
 | `actions` | Functions that calculate something | What can be done |
 | `generators` | Functions that make a concept from a number, the seed | Examples |
 
@@ -123,12 +124,49 @@ All are ordinary types and functions, and can be used without the domain. A sect
 
 **Which domains count.** Every constant with a domain, in the main file and in the files of the project that it imports. Not those in packages, and not `private` ones.
 
+## Laws and universes
+
+Two trips can be valid, and still not fit together. What has to be true for all data at once is a law:
+
+```
+@description("No two trips have the same number")
+const numbersAreUnique = fn(trips: [Trip]) -> Boolean { return allDifferent(trips |>> numberOf) }
+
+const travel = domain("Travel") {
+	concepts { concept(::Trip) }
+	laws { law(::numbersAreUnique) }
+}
+```
+
+- **It takes lists of concepts,** of any domain that is exposed with it, and gets all instances.
+- **It has to be true for empty lists.**
+- **It should be fast.** One that compares each trip with each other one takes 100 times as long for 10 times as many. The sets of [@caja/collections](../collections) help, and so does its `allDifferent`.
+
+A universe is a file with all instances, in a list for each concept by its full name:
+
+```json
+{ "Travel.Trip": [{ "days": 3, "price": 100 }] }
+```
+
+```bash
+caja ask -f travel.caja --universe trips.json universe
+```
+
+First, everything has to fit its concept. Then the rules are checked, also those about something inside of an instance, such as the lines of an order. If no rule is broken, the laws come last, so they can rely on the rules. The answer is the same universe without duplicates, which can be saved as a file again, or everything that is wrong:
+
+```
+This universe isn't valid:
+  Travel.Trip[2] breaks isReal: A trip has at least one day, and isn't free
+```
+
+Positions begin at 0. `universe Trip` shows only the trips, and `--json` gives what is wrong for a program. Rules that couldn't be checked are listed on standard error.
+
 ## Questions
 
-- **`verify` with a concept** runs every rule that takes only this concept, in whichever domain the rule is. Rules that need something else are listed as not checked: those that also take other data, and those about a part, such as the lines of an order. To check one, use the rule's name and an object with all of its parameters. If no rule could be checked, `valid` is `null` in the JSON.
+- **`verify` with a concept** runs every rule that takes only this concept, in whichever domain the rule is. Rules that need something else are listed as not checked: those that also take other data, and those about a part, such as the lines of an order. Laws are listed too. To check one, use its name and an object with all of its parameters. If no rule could be checked, `valid` is `null` in the JSON.
 - **`generate`** gives valid samples. `--invalid` gives samples that break some rule, and `--breaks isReal` those that break this one. It tries one seed after the other, up to 1,000 for each sample. The rules decide which sample is valid, not the generator.
 - **Names** can be short, `Trip`, or full, `Travel.Trip`. A short name that stands for several things is refused.
-- **Rules, actions and generators only calculate.** One that logs, reads or writes files, or uses the network is a compile error. The clock and random numbers are fine, and `describe` shows which rules and actions depend on them.
+- **Rules, laws, actions and generators only calculate.** One that logs, reads or writes files, or uses the network is a compile error. The clock and random numbers are fine, and `describe` shows which rules and actions depend on them.
 - **The rest of the program** can do more. But then it can't be asked from the command line, since each question there runs the top level again. Lines with `exposeMCP` and `exposeHTTP` are fine.
 
 | Exit code | Meaning |

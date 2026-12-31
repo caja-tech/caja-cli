@@ -13,6 +13,13 @@ var (
 		"id":   {Type: textSymbol},
 	}, ReflectionModule)
 
+	// partSymbol is a value inside of another one.
+	partSymbol = NewStructDefSymbol("Part", nil, map[string]StructFieldSymbol{
+		"path": {Type: textSymbol},
+		"id":   {Type: textSymbol},
+		"json": {Type: textSymbol},
+	}, ReflectionModule)
+
 	shapeSymbol         = NewStructDefSymbol("Shape", []string{"T"}, shapeFields(NewGenericSymbol("T")), ReflectionModule)
 	functionShapeSymbol = NewStructDefSymbol("FunctionShape", []string{"R"}, functionShapeFields(NewGenericSymbol("R")), ReflectionModule)
 	readingSymbol       = NewStructDefSymbol("Reading", []string{"T"}, readingFields(NewGenericSymbol("T")), ReflectionModule)
@@ -31,6 +38,7 @@ func shapeFields(of Symbol) map[string]StructFieldSymbol {
 		"fields": {Type: NewArraySymbol(fieldSymbol)},
 		"schema": {Type: textSymbol},
 		"read":   {Type: readerOf("read", of)},
+		"inside": {Type: NewFunctionSymbol("", "inside", []string{"value"}, nil, 1, []Symbol{of}, NewArraySymbol(partSymbol))},
 	}
 }
 
@@ -130,5 +138,5 @@ func Unreadable(typ Symbol) string {
 // something has.
 func HasAnnotations(typ Symbol) bool {
 	def := StructDefinition(typ)
-	return def != nil && def.FilePath == ReflectionModule && def.Name != "Reading" && !IsJSON(def)
+	return def != nil && def.FilePath == ReflectionModule && def.Name != "Reading" && def.Name != "Part" && !IsJSON(def)
 }
