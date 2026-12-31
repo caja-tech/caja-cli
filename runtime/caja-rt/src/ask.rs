@@ -13,9 +13,6 @@ use crate::value::Value;
 
 const COMMANDS: [&str; 5] = ["describe", "verify", "run", "generate", "universe"];
 
-/// It can come before the question too.
-const UNIVERSE: &str = "--universe";
-
 /// How many samples one question can ask for.
 const COUNTS: std::ops::RangeInclusive<u32> = 1..=1000;
 
@@ -30,14 +27,12 @@ Ask this program about its domains:
   verify <concept or rule> <data>   whether data follows the rules
   run <action> <data>               what an action gives
   generate <concept>                sample data
-  universe [concept]                all data of a file with --universe
+  universe <file> [concept]         whether all data in a file fits together
 
-<data> is JSON, or - to read it from standard input.
+<data> is JSON, or - to read it from standard input. <file> has a list for each
+concept, by its full name, and can be - too.
   --file <path>     read the data from a file instead
   --json            write the answer as JSON
-For universe:
-  --universe <path> a file with a list for each concept, or - for standard
-                    input. The answer is such a file too, or what is wrong
 For generate:
   --count <n>       how many samples (1)
   --seed <n>        where to start (1). The same seed gives the same sample
@@ -159,10 +154,7 @@ fn refusal(program: &Program) -> Option<String> {
 /// Whether the arguments of a program are a question. One without domains does
 /// nothing with its arguments, but a question must not just run it.
 pub fn is_question(program: &Program, arguments: &[OsString]) -> bool {
-    let is_command = |a: &OsString| {
-        a.to_str()
-            .is_some_and(|a| COMMANDS.contains(&a) || a.starts_with(UNIVERSE))
-    };
+    let is_command = |a: &OsString| a.to_str().is_some_and(|a| COMMANDS.contains(&a));
     match arguments.first() {
         Some(first) => program.oracle.is_some() || is_command(first),
         None => false,
@@ -216,21 +208,7 @@ pub fn answer_command(program: &Program, arguments: Vec<String>) -> u8 {
 /// Reads a command, and whether the answer should be JSON.
 fn read_command(arguments: Vec<String>, input: &mut dyn Read) -> Result<(Question, bool), String> {
     let mut arguments = arguments.into_iter();
-    let mut ask = arguments.next().unwrap_or_default();
-    let mut universe = None;
-    while ask == UNIVERSE || ask.starts_with("--universe=") {
-        if universe.is_some() {
-            return Err(TWO_UNIVERSES.to_string());
-        }
-        let path = match ask.split_once('=') {
-            Some((_, path)) => Some(path.to_string()),
-            None => arguments.next(),
-        };
-        universe = Some(path.ok_or("--universe needs a value")?);
-        ask = arguments
-            .next()
-            .ok_or("--universe needs a question, such as 'universe'")?;
-    }
+    let ask = arguments.next().unwrap_or_default();
     let (takes_name, takes_data) = match ask.as_str() {
         "describe" => (false, false),
         "verify" | "run" => (true, true),
@@ -243,7 +221,12 @@ fn read_command(arguments: Vec<String>, input: &mut dyn Read) -> Result<(Questio
     while let Some(argument) = arguments.next() {
         let is_option = !only_plain && argument.starts_with("--");
         if !is_option {
-            if takes_name && question.name.is_none() {
+            if ask == "universe" && question.data.is_none() {
+                question.data = Some(match argument.as_str() {
+                    "-" => read_text(input)?,
+                    path => read_file(path)?,
+                });
+            } else if takes_name && question.name.is_none() {
                 question.name = Some(argument);
             } else if takes_data && question.data.is_none() {
                 question.data = Some(if argument == "-" {
@@ -283,11 +266,6 @@ fn read_command(arguments: Vec<String>, input: &mut dyn Read) -> Result<(Questio
                 question.seed =
                     number.map_err(|_| format!("--seed is no whole number: '{seed}'"))?;
             }
-            (UNIVERSE, "universe") => {
-                if universe.replace(value()?).is_some() {
-                    return Err(TWO_UNIVERSES.to_string());
-                }
-            }
             ("--file", "verify" | "run") => {
                 let path = value()?;
                 if question.data.is_some() {
@@ -298,16 +276,8 @@ fn read_command(arguments: Vec<String>, input: &mut dyn Read) -> Result<(Questio
             _ => return Err(format!("'{ask}' has no option '{option}'\n\n{USAGE}")),
         }
     }
-    if let Some(path) = universe {
-        if ask != "universe" {
-            return Err(format!(
-                "'{ask}' doesn't need a universe. 'universe' checks the one in a file"
-            ));
-        }
-        question.data = Some(match path.as_str() {
-            "-" => read_text(input)?,
-            _ => read_file(&path)?,
-        });
+    if ask == "universe" && question.data.is_none() {
+        return Err("'universe' needs a file, or - for standard input".to_string());
     }
     if takes_name && ask != "universe" && question.name.is_none() {
         let what = match ask.as_str() {
@@ -330,8 +300,6 @@ fn read_command(arguments: Vec<String>, input: &mut dyn Read) -> Result<(Questio
     }
     Ok((question, wants_json))
 }
-
-const TWO_UNIVERSES: &str = "give the universe only once";
 
 fn read_text(input: &mut dyn Read) -> Result<String, String> {
     let mut text = String::new();
@@ -413,19 +381,18 @@ mod tests {
                 }),
                 false,
             ),
-            (&["universe"], question("universe", |_| {}), false),
             (
-                &["--universe", "-", "universe", "A", "--json"],
+                &["universe", "-"],
+                question("universe", |q| q.data = Some("from input".to_string())),
+                false,
+            ),
+            (
+                &["universe", "--json", "-", "A"],
                 question("universe", |q| {
                     q.name = Some("A".to_string());
                     q.data = Some("from input".to_string());
                 }),
                 true,
-            ),
-            (
-                &["universe", "--universe=-"],
-                question("universe", |q| q.data = Some("from input".to_string())),
-                false,
             ),
         ] {
             assert_eq!(read(arguments), Ok((wanted, wants_json)), "{arguments:?}");
@@ -474,25 +441,9 @@ mod tests {
                 &["verify", "A", "{}", "--file", "x"],
                 "give the data only once",
             ),
-            (&["--universe"], "--universe needs a value"),
-            (&["--universe", "-"], "--universe needs a question"),
-            (
-                &["--universe", "-", "universe", "--universe", "-"],
-                "give the universe only once",
-            ),
-            (
-                &["--universe", "-", "describe"],
-                "'describe' doesn't need a universe",
-            ),
-            (
-                &["describe", "--universe", "-"],
-                "'describe' has no option '--universe'",
-            ),
-            (
-                &["universe", "--universe", "/no/file"],
-                "cannot read '/no/file'",
-            ),
-            (&["universe", "A", "B"], "'universe' doesn't take 'B'"),
+            (&["universe"], "'universe' needs a file"),
+            (&["universe", "/no/file"], "cannot read '/no/file'"),
+            (&["universe", "-", "A", "B"], "'universe' doesn't take 'B'"),
         ] {
             let error = read(arguments).unwrap_err();
             assert!(error.starts_with(problem), "{arguments:?}: {error}");

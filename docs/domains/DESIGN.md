@@ -302,7 +302,7 @@ Reading is strict, because an oracle shouldn't guess what someone meant. A missi
 
 ## The universe
 
-**Only checking a file is implemented yet,** with `caja ask --universe`. Without a universe, every question stands alone: `generate` makes an invoice and forgets it. A universe is the memory of a domain: a set of instances of its concepts that are valid, each alone and all together. Agents can fill it, and get consistent data from it at any time.
+**Only checking a file is implemented yet,** with `caja ask -f shop.caja universe data.json`. Without a universe, every question stands alone: `generate` makes an invoice and forgets it. A universe is the memory of a domain: a set of instances of its concepts that are valid, each alone and all together. Agents can fill it, and get consistent data from it at any time.
 
 It lives in memory while the program runs, and is empty at first, unless the program starts with one.
 

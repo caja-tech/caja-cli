@@ -65,7 +65,7 @@ With arguments after the file, as in `caja-rt shop.cajail verify Order '{...}'`,
 {"ask":"verify","name":"Order","data":"{...}","count":1,"seed":1,"isInvalid":false,"breaks":null}
 ```
 
-`ask` is `describe`, `verify`, `run`, `generate` or `universe`. For the last one, `data` is the text of the file after `--universe`, and both it and the name can be missing. The runtime only reads the command line. Everything about domains is in the package, and the compiler writes the oracle, which calls the function `answer` of the package with `@reflection.constants.Domain`.
+`ask` is `describe`, `verify`, `run`, `generate` or `universe`. For the last one, `data` is the text of the file, and the name can be missing. The runtime only reads the command line. Everything about domains is in the package, and the compiler writes the oracle, which calls the function `answer` of the package with `@reflection.constants.Domain`.
 
 A question must change nothing. `.refuse` has an effect (section 9), a file and a line: one for each line that the entry or the oracle can reach and that does more than use the clock or random numbers, or prepare something for others, such as a router or tools. If there is any, the runtime names them and doesn't start. While it answers, `mcp.listen` and `http.serve` return at once, and every other `sys` call traps as well.
 

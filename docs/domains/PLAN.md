@@ -33,7 +33,7 @@ The rules of the [runtime's plan](../runtime/PLAN.md) apply here too:
 | 13. `exposeMCP` | The designer decides, and `caja run --watch` keeps agents connected | 12 | Medium |
 | 14. `exposeHTTP` | The same for HTTP, with `/mcp` | 13 | Large |
 | 15. Collections | The library `@caja/collections` | - | Medium |
-| 16. Checking a universe | `laws { ... }`, and `caja ask --universe data.json` | 14, 15 | Large |
+| 16. Checking a universe | `laws { ... }`, and `caja ask universe data.json` | 14, 15 | Large |
 | 17. Shared memory | A value that all threads of a program share | - | Medium |
 | 18. A living universe | `add`, and starting a server with a file | 16, 17 | Large |
 | 19. Changing the code | `caja run --watch` keeps the universe | 18 | Medium |
@@ -411,7 +411,7 @@ Everything about a universe that needs no memory between questions, so it can be
 - The file: a list for each concept, by its full name. It's read strictly. A name that isn't there, or a list that is missing its brackets, is refused like any other data.
 - Checking: first the rules for each instance and for the parts inside it, then the laws. A part can be in a list, a map, a field that can be `nil`, a union or another part. So the values have to be found by their types, for which shapes may need more than `parts`. The message lists each broken rule with the place of its instance, such as `Shop.Order[2]`, or `Shop.Order[0].items[1]` for a part, and what wasn't checked.
 - Duplicates are dropped while reading, and counted in the answer.
-- `caja ask -f shop.caja --universe data.json universe`, and the same for an executable. It gives the universe as JSON, or exit code 4 with what is wrong. `describe` lists the laws.
+- `caja ask -f shop.caja universe data.json`, and the same for an executable. It gives the universe as JSON, or exit code 4 with what is wrong. `describe` lists the laws.
 - An empty universe that breaks a law is a mistake in the domain.
 - If the time limit ends a law, the message names it, so that its designer knows what to improve.
 

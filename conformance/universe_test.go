@@ -72,7 +72,7 @@ const sales = subdomain("Sales", shop) {
 
 func (o *oracle) askUniverse(universe string, arguments ...string) (string, int) {
 	o.t.Helper()
-	return o.ask(universe, append([]string{"--universe", "-", "universe"}, arguments...)...)
+	return o.ask(universe, append([]string{"universe", "-"}, arguments...)...)
 }
 
 func (o *oracle) expectUniverse(code int, universe, want string, arguments ...string) {
@@ -91,7 +91,6 @@ func TestUniverse(t *testing.T) {
 	const unchecked = `{"description":null,"domain":"Shop","name":"isOldEnough","needs":"customer: Customer, order: Order"}`
 
 	const empty = "{\n  \"Shop.Customer\": [],\n  \"Shop.Sales.Order\": []\n}\n" + notes
-	o.expect(0, empty, "universe")
 	o.expectUniverse(0, "{}", empty)
 
 	// In another order, with other spaces, and with one customer twice.
@@ -149,8 +148,8 @@ The laws weren't checked, because they may rely on the rules.
 	if err := os.WriteFile(path, []byte(file), 0644); err != nil {
 		t.Fatal(err)
 	}
-	o.expect(0, file+notes, "universe", "--universe", path)
-	o.expect(2, "error: --universe needs a question, such as 'universe'", "--universe", path)
+	o.expect(0, file+notes, "universe", path)
+	o.expect(2, "error: 'universe' needs a file, or - for standard input", "universe")
 
 	// A single instance can't be checked against a law, but a law alone can.
 	o.expect(0, `Valid. It follows 1 rule.

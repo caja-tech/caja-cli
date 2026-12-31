@@ -149,7 +149,7 @@ A universe is a file with all instances, in a list for each concept by its full 
 ```
 
 ```bash
-caja ask -f travel.caja --universe trips.json universe
+caja ask -f travel.caja universe trips.json
 ```
 
 First, everything has to fit its concept. Then the rules are checked, also those about something inside of an instance, such as the lines of an order. If no rule is broken, the laws come last, so they can rely on the rules. The answer is the same universe without duplicates, which can be saved as a file again, or everything that is wrong:
@@ -159,7 +159,7 @@ This universe isn't valid:
   Travel.Trip[2] breaks isReal: A trip has at least one day, and isn't free
 ```
 
-Positions begin at 0. `universe Trip` shows only the trips, and `--json` gives what is wrong for a program. Rules that couldn't be checked are listed on standard error.
+Positions begin at 0. `universe trips.json Trip` shows only the trips, and `--json` gives what is wrong for a program. Rules that couldn't be checked are listed on standard error.
 
 ## Questions
 
