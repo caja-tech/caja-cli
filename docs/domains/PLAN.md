@@ -38,6 +38,7 @@ The rules of the [runtime's plan](../runtime/PLAN.md) apply here too:
 | 18. A living universe | `add`, and starting a server with a file | 16, 17 | Large |
 | 19. Changing the code | `caja run --watch` keeps the universe | 18 | Medium |
 | 20. Real universes | The three models with one, and what they show | 18, 19 | Medium |
+| 21. Comparing texts | `"Ana" < "Ben"` | - | Small |
 
 Phases 1 to 5 are general language features, useful without domains. Phase 7 is the first one where a program answers a question.
 
@@ -399,7 +400,7 @@ What came up while building it:
 - **Collisions can't happen.** The text of a value is its JSON and its text form together. The first tells texts apart, the second the types of a union, and Caja refuses a union of two types with the same name. A first version compared the values as well, and no program could be written that needed it.
 - **Changing in place depends on who holds a value.** A function that reads a list out of a struct and adds to it copies the list, unless it empties the field before. The difference was 2.6 seconds or 33 milliseconds for a priority queue with 32,000 numbers. The library does it, so that programs don't have to.
 - **100,000 values** take between 20 and 630 milliseconds, whatever the function.
-- **Texts can't be sorted.** Caja only has `<` for numbers and dates. That's a gap in the language, which isn't part of this plan yet.
+- **Texts can't be sorted.** Caja only has `<` for numbers and dates. That's a gap in the language, which phase 21 closes.
 - **The random test was tested too,** by breaking the library in six ways. It found all of them.
 
 ## Phase 16: Checking a universe
@@ -458,6 +459,19 @@ Each thread of a server has a copy of the program, and Caja values don't change.
 - The time for an addition is measured with 100, 10,000 and 100,000 instances. The limit of phase 18 follows from that.
 
 **Done when** the universes are valid after all of it, and the agents' answers are right.
+
+## Phase 21: Comparing texts
+
+It depends on nothing else, and can come at any time. Today, `<`, `<=`, `>` and `>=` only take numbers and dates, so nothing can be sorted by a name.
+
+- They take two texts as well. The analyzer, the IL, the verifier and the runtime have to know it.
+- **The order is that of the Unicode code points.** It's the same on every machine and in every version, which an oracle needs, and equal texts are exactly those that `==` calls equal. It means that `"Z" < "a"`, and that `"é"` comes after `"z"`.
+- **To ignore capital letters,** compare `string.toLower(a) < string.toLower(b)`.
+- **An order for people,** where "é" is next to "e", depends on the language and changes between versions of its rules. If it's ever needed, it's a function with the language as an argument, and never `<`.
+- Texts that hold numbers aren't special: `"10" < "9"`.
+- A constrained text, such as `define Code constraints String`, can be compared like a text. A text and a number can't.
+
+**Done when** `sortedBy` of `@caja/collections` sorts names, all four operators have programs with capital letters, accents, emoji and empty texts, and comparing a text with something else is a compile error.
 
 ## Proposed answers to the open questions
 
