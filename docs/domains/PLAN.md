@@ -30,7 +30,7 @@ The rules of the [runtime's plan](../runtime/PLAN.md) apply here too:
 | 10. Real models | Three complete models, and what they show | 7 to 9 | Medium |
 | 11. Stopping a task | A time limit for one task, and cancelling it | - | Medium |
 | 12. MCP for any program | The built-in module `mcp` | 11 | Large |
-| 13. `exposeMCP` | The designer decides, and `./accounting mcp` is gone | 12 | Medium |
+| 13. `exposeMCP` | The designer decides, and `caja run --watch` keeps agents connected | 12 | Medium |
 | 14. `exposeHTTP` | The same for HTTP, with `/mcp` | 13 | Large |
 
 Phases 1 to 5 are general language features, useful without domains. Phase 7 is the first one where a program answers a question.
@@ -315,11 +315,14 @@ What came up while building it:
 ## Phase 13: `exposeMCP`
 
 - `exposeMCP(finance)` in `@caja/domain` makes the tools for a domain, and calls `mcp.listen`.
+- **Finding the subdomains.** A domain doesn't know which ones were made from it, or the `@description` above its constant. So `reflection.constants::<Domain>()` gives the constants of a type in the project, with their annotations. Any library can use it.
+- **Data of any type.** `verify` takes whatever belongs to the concept. `reflection.JSON` is the type of a field that holds any JSON, as text.
 - The check for effects moves from the program to the rules, actions and generators.
-- `./accounting mcp` is gone. `caja ask ... mcp` stays, and loads the program again after a change. Questions that are running finish with the old one.
 - A question from the command line runs the top-level code, and must not start what it exposes.
+- **`caja run --watch` keeps the agent connected.** It passes the messages on, and puts a new program behind the connection after a change. That works for every program with `mcp.listen`. Before each message it compares the files, so an agent never gets an answer from code that has changed. Questions that are running get some time to finish. While the code is broken, every question gets the error as its answer.
+- `./accounting mcp` and `caja ask ... mcp` are gone, once that works. `caja ask` only answers single questions.
 
-**Done when** the tests of phase 8 pass with `exposeMCP`, a program without it offers nothing, and an action that logs is refused with its line.
+**Done when** the tests of phase 8 pass with `exposeMCP`, a program without it offers nothing, an action that logs is refused with its line, and an agent stays connected to `caja run --watch` through changes, broken code and a program that fails.
 
 ## Phase 14: `exposeHTTP`
 

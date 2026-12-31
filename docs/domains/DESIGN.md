@@ -269,7 +269,7 @@ exposeHTTP(finance, port: 8080)
 
 **Protection stays as it is:** only this machine by default. `host: "0.0.0.0"` needs the token in `CAJA_ORACLE_TOKEN`, or `isPublic: true`. Other websites are refused.
 
-**`caja ask` stays,** with `caja ask ... mcp`, for trying a model while writing it. It never starts what the program exposes.
+**`caja ask` only answers single questions,** for trying a model while writing it. It never starts what the program exposes. What was `caja ask ... mcp` and `serve` is `caja run --watch`: it runs the program with whatever it exposes, always from the current code, and keeps agents connected while the code changes.
 
 `exposeMCP` and `exposeHTTP` are functions of `@caja/domain`. The compiler doesn't know them. Below them is a built-in module `mcp`, which offers any functions as tools, also without domains. It exists already.
 
@@ -309,6 +309,7 @@ Reading is strict, because an oracle shouldn't guess what someone meant. A missi
 | The designer exposes a domain | Automatic exposure, which we had first | What a program offers, and to whom, is part of its design |
 | `exposeMCP` in the library | `mcp.expose` as a built-in | A built-in would have to know what a domain is |
 | `/mcp` as a part of `exposeHTTP` | Only the other addresses | Agents find the tools by themselves |
+| `caja run --watch` for agents, too | `caja ask ... mcp` and `serve` | One way to expose a domain, and it's in the code |
 | A task for each question | A thread for each | Slow questions can't use up all threads |
 | `@description` | Comments, or a line in the block | Deliberate, and the same everywhere |
 | Annotations are functions | A fixed list of annotations | Users can create their own |
