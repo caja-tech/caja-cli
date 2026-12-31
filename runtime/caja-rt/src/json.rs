@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::number::Number;
 use crate::value::{Key, Value};
@@ -101,6 +101,7 @@ pub fn write(value: &Value) -> Result<String, String> {
             | Value::Router(_)
             | Value::Client(_)
             | Value::Limiter(_)
+            | Value::Shared(_)
             | Value::Tools(_)
             | Value::Pass(_) => {
                 return Err(format!("{} has no JSON form", value.kind()));
@@ -137,7 +138,7 @@ pub(crate) fn write_string(json: &mut String, text: &str) {
 enum Open {
     Array(Vec<Value>),
     /// With the key of the next value.
-    Object(BTreeMap<Key, Value>, Rc<str>),
+    Object(BTreeMap<Key, Value>, Arc<str>),
 }
 
 /// Reads an object. A key that is repeated has its last value.
@@ -421,7 +422,7 @@ impl Reader<'_> {
     }
 
     /// `"name":`
-    fn key(&mut self) -> Result<Rc<str>, String> {
+    fn key(&mut self) -> Result<Arc<str>, String> {
         if self.peek() != Some('"') {
             return self.fail("expected a key in quotes");
         }

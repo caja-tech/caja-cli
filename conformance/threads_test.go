@@ -66,6 +66,10 @@ router.get("/forget", fn(req: http.Request) -> http.Response {
 
 // askMany sends requests at the same time and counts the answers.
 func askMany(s *server, count int, path func(int) string) map[string]int {
+	return askManyWith(s, http.MethodGet, count, path)
+}
+
+func askManyWith(s *server, method string, count int, path func(int) string) map[string]int {
 	answers := map[string]int{}
 	// It keeps connections for later, since a machine only has so many ports.
 	client := &http.Client{Transport: &http.Transport{MaxIdleConnsPerHost: count}}
@@ -74,7 +78,11 @@ func askMany(s *server, count int, path func(int) string) map[string]int {
 	var group sync.WaitGroup
 	for i := range count {
 		group.Go(func() {
-			response, err := client.Get("http://" + s.address + path(i))
+			request, err := http.NewRequest(method, "http://"+s.address+path(i), nil)
+			if err != nil {
+				panic(err)
+			}
+			response, err := client.Do(request)
 			answer := fmt.Sprint(err)
 			if err == nil {
 				body, _ := io.ReadAll(response.Body)

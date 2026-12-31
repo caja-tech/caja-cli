@@ -20,6 +20,7 @@ use std::time::Duration;
 use limits::Decision;
 
 use crate::mcp;
+use crate::memory::Update;
 
 /// Names and values, in the order they were sent.
 pub type Headers = Vec<(String, String)>;
@@ -67,6 +68,8 @@ pub enum Event {
     },
     /// What a limiter that asked Redis says about the request with this number.
     Decision { number: u64, decision: Decision },
+    /// The task with this number may change a shared value now.
+    Turn { number: u64, update: Update },
     /// The program was asked to stop, so this server takes no more requests.
     /// It gave up waiting for the answers to the unfinished ones.
     Stopped { server: usize, unfinished: usize },

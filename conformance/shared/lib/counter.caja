@@ -1,0 +1,8 @@
+import "shared"
+
+# Both start again for each program, but not for each import.
+const visits = shared.new(0)
+
+const visit = fn() -> Number {
+	return shared.update(visits, fn(count: Number) -> Number { return count + 1 })
+}

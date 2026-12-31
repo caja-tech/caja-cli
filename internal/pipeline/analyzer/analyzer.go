@@ -52,7 +52,9 @@ type Analyzer struct {
 	streamStageTypes   map[*ast.StreamPipeExpression]symbol.Symbol
 	memoBindingAllowed bool
 	topLevelAwaitAsync map[ast.Node]bool
-	resolvedCallArgs   map[*ast.CallExpression][]callArgSource
+	// sharedPlace is the one expression that may be a shared value right now.
+	sharedPlace      ast.Expression
+	resolvedCallArgs map[*ast.CallExpression][]callArgSource
 	// shapes has what each :: stands for.
 	shapes map[*ast.ShapeExpression]Shaped
 	// nodeFunctions has the literal of the function that a name stands for, as
@@ -416,6 +418,9 @@ func (a *Analyzer) analyze(node ast.Node) symbol.Symbol {
 		return symbol.AnySymbol()
 	}
 	sym := a.analyzeNode(node)
+	if a.reportSharedUse(node, sym) {
+		sym = symbol.AnySymbol()
+	}
 	a.nodeSymbols[node] = sym
 	// Reading an active variable gives its value. Only 'react' needs the
 	// variable itself, which nodeSymbols still has.
@@ -1334,6 +1339,7 @@ func (a *Analyzer) analyzeConstStatement(n *ast.ConstStatement) symbol.Symbol {
 		if fnLit, ok := n.Value.(*ast.FunctionLiteral); ok && fnLit.IsMemo {
 			a.memoBindingAllowed = true
 		}
+		a.allowNewShared(n.Value)
 		rhsType := a.analyzeTopLevelValue(n.Value)
 		a.memoBindingAllowed = false
 		if hasExplicitType {

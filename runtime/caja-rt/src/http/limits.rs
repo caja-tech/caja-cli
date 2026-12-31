@@ -2,7 +2,6 @@
 //! each request a key that says what kind it is.
 
 use std::borrow::Cow;
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -11,6 +10,7 @@ use std::time::Instant;
 use super::Event;
 use super::redis::{Count, Redis};
 use crate::number::Number;
+use crate::slot::Slot;
 
 const SECOND: u128 = 1_000_000_000;
 
@@ -74,7 +74,7 @@ pub struct Decision {
 pub struct Pass {
     pub decision: Decision,
     /// What it holds while it runs.
-    place: RefCell<Option<Place>>,
+    place: Slot<Option<Place>>,
 }
 
 /// One of the requests that may run at the same time, until it is dropped.
@@ -154,7 +154,7 @@ impl Limiter {
                 });
                 Some(Pass {
                     decision,
-                    place: RefCell::new(place),
+                    place: Slot::new(place),
                 })
             }
             Limiter::Shared(shared) => {
@@ -169,7 +169,7 @@ impl From<Decision> for Pass {
     fn from(decision: Decision) -> Pass {
         Pass {
             decision,
-            place: RefCell::default(),
+            place: Slot::default(),
         }
     }
 }

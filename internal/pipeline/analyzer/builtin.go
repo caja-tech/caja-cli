@@ -46,6 +46,12 @@ func (a *Analyzer) analyzeBuiltinCall(moduleName string, functionName string, n 
 		return a.analyzeFindAnnotation(n), true
 	case "reflection.constants":
 		return a.analyzeFindConstants(n), true
+	case "shared.new":
+		return a.analyzeNewShared(n), true
+	case "shared.read":
+		return a.analyzeReadShared(n), true
+	case "shared.update":
+		return a.analyzeUpdateShared(n), true
 	case "js.raw":
 		return a.analyzeJsRawFunction(n), true
 	case "date.year", "date.month", "date.day", "date.weekday":

@@ -129,6 +129,7 @@ Only `log` prints. A `return` at the top level ends the script; its value, like 
 | `Task<T>` | Result of `async`. `T` can be `Nothing` |
 | `Cell<T>` | Shared variable, section 8. Never visible in Caja source |
 | `Active<T>` | Reactive variable, section 11 |
+| `Shared<T>` | Shared memory, section 9. Like the two before it, it's never a part of another type |
 | `Any` | Any value; carries its real type at runtime |
 | `Nothing` | No value; only valid as a return type |
 | `pricing.Customer` | Named struct or union |
@@ -172,6 +173,7 @@ Caja has value semantics: after `let b = a`, changing `b` never changes `a`. The
 - `copy`, and every instruction that stores a value or passes it on, shares it and increments its count.
 - If that is the register's **last read**, the value is moved out of it instead. The verifier works this out, so nothing in the file says so.
 - A write to a value with a count above 1 clones that level first.
+- All threads count in the same way, so they can share values without copying them.
 - A value is freed as soon as its count reaches zero. Freeing must not recurse on the native stack, or a long linked structure would crash the runtime.
 
 Moving affects speed only: it lets a value with one owner be changed in place. Caja's `move x` therefore needs no instruction. The analyzer makes sure that it is the last use of `x`, and `move a.b` is an ordinary read, which leaves `a` as it was.
@@ -306,10 +308,11 @@ A built-in is `native` or `sys`, and never both. The split is what makes a progr
 | `http` | Everything a router, a client or a limiter does, and `mcp.prepare` and `mcp.respond` |
 | `redis` | `http.limitSharedRate` |
 | `mcp` | `mcp.listen` |
+| `shared` | `shared.new`, `shared.read`, `shared.startUpdate`, `shared.endUpdate` |
 
 The verifier rejects a `sys` call whose effect isn't listed in `.needs`. `.needs` can list more than the program uses.
 
-`caja check` shows the effects of a program, and the source lines that have them, without running it. A line counts if the entry function can lead to it through calls and closures, so an unused function of a module doesn't count. What a function of the compiler does, such as the one for `http.listen`, belongs to the line that uses it. A program whose only effects are `log` and `fs.write` learns nothing from outside, so its result is the same each time.
+`caja check` shows the effects of a program, and the source lines that have them, without running it. A line counts if the entry function can lead to it through calls and closures, so an unused function of a module doesn't count. What a function of the compiler does, such as the one for `http.listen`, belongs to the line that uses it. A program whose only effects are `log`, `fs.write` and `shared` learns nothing from outside, so its result is the same each time.
 
 `Router`, `Client`, `Limiter`, `Pass` and `Tools` are types of their own, with no fields: only the calls in the sections on HTTP and on tools below use them. Any other value that has a router shares it. `http.Request` and `http.Response` are ordinary structs, which the compiler declares when a program uses them. A program with `.needs http` must declare both, with exactly the fields in the `http` module, since the runtime makes and reads them. The response helpers (`http.ok`, `http.text`, `http.json`, `http.notFound`, `http.badRequest`, `http.serverError`) compile to a `struct` instruction.
 
@@ -322,6 +325,25 @@ A built-in used as a value, as in `let up = string.toUpper`, becomes a function 
 - `doc.write(path, text)` writes a UTF-8 file, and replaces one that exists. It makes the folders it needs. The path is relative to the folder that the program was started in.
 - `log.export(value)` prints a value as JSON, like `http.toJSON`. With `caja run --export data.csv`, or the variable `CAJA_EXPORT_PATH`, it also adds a row to that CSV file: one cell for each element of an array, otherwise a single cell. Cells hold the text form (section 12). The first value replaces an older file. If the program fails later, the rows before that stay.
 - A file that can't be written traps.
+
+### Shared memory
+
+`Shared<T>` holds one value that all threads of a server have together. They have the same one and not copies, so reading it takes the same time however large it is.
+
+| Call | Effect |
+|---|---|
+| `shared.new(%a)` | Give memory with this value |
+| `shared.read(%s)` | Give the value as it is now. It never waits for an update |
+| `shared.startUpdate(%s)` | Wait until it is this task's turn to change the value, and give the value |
+| `shared.endUpdate(%s, %a)` | Put the new value there, and end the turn |
+
+- `shared.update(s, change)` in Caja is a `shared.startUpdate`, a call of `change`, and a `shared.endUpdate`. Its result is the new value.
+- **Turns** go to the tasks in the order in which they asked, whatever their thread. So no change gets lost, and no function has to run again because another was faster.
+- **Between the two, a task can only compute.** Any other `sys`, a new task and `wait` trap there. So nobody waits for a task that waits itself, and two updates can't wait for each other. The compiler already refuses a `change` that names such a function. Only for one that it can't know, such as a parameter, does the program find out while it runs.
+- **If the task ends before** `shared.endUpdate`, by a trap, a time limit or because it was cancelled, the value stays as it was, and it is the next one's turn.
+- An update makes a new value, and whoever has read the old one keeps that. For a list, only the list itself is copied, and not what is in it: about 1 ms for 100,000 elements.
+- In Caja, only a constant at the top level can have this type, and only `shared.read` and `shared.update` can use it. Its value has to be data of a known type: no functions, tasks, routers or `Any`.
+- A trace shows it like other built-ins. A recording doesn't mention it, because a replay does the same.
 
 ### HTTP
 

@@ -1,0 +1,14 @@
+import "shared"
+import "log"
+
+const visits = shared.new(1)
+const noisy = fn(count: Number) -> Number {
+	log.info("count", count)
+	return count
+}
+const change = fn(how: fn(Number) -> Number) -> Number {
+	return shared.update(visits, fn(count: Number) -> Number { return how(count) })
+}
+log.info("changed", change(fn(count: Number) -> Number { return count + 1 }))
+# Only here it turns out that this one does more.
+change(noisy)

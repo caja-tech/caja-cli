@@ -11,7 +11,7 @@ use std::fmt::{self, Write as _};
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::Path;
-use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::mpsc;
 use std::time;
 
@@ -281,8 +281,9 @@ impl Recorder {
                 .plain("server", server)
                 .plain("unfinished", unfinished),
             // Only threads get it, and there are none while recording.
-            // A program that offers tools isn't recorded.
-            Event::Call { .. } | Event::Ended => return,
+            // A program that offers tools isn't recorded. Turns come from the
+            // program itself.
+            Event::Call { .. } | Event::Ended | Event::Turn { .. } => return,
         };
         self.write(line);
     }
@@ -865,7 +866,7 @@ fn compare(before: &Call, now: &Call) -> String {
 }
 
 /// The members of a line.
-struct Members(Rc<Map>);
+struct Members(Arc<Map>);
 
 impl Members {
     fn read(line: &str) -> Result<Members> {

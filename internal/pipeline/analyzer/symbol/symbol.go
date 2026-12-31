@@ -162,6 +162,8 @@ func GetStandardModule(moduleName string) (map[string]Symbol, map[string]Symbol,
 		return getHTTPStandardModule(moduleName)
 	case MCPModule:
 		return mcpModule()
+	case SharedModule:
+		return sharedModule()
 	case ReflectionModule:
 		return map[string]Symbol{
 				"annotation": NewBuiltinSymbol(moduleName, 1, "annotation::<T>(of: Shape | FunctionShape | Field | Constant) -> T?", "of: Shape | FunctionShape | Field | Constant"),

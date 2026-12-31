@@ -1,7 +1,7 @@
 //! A verified program, in the compact form the interpreter runs.
 
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::number::Number;
 use crate::syntax::Refusal;
@@ -21,7 +21,7 @@ pub struct Program {
     /// Why nobody can ask the program: what it does, and where.
     pub refusals: Vec<Refusal>,
     /// In the order of the file.
-    pub structs: Vec<Rc<StructType>>,
+    pub structs: Vec<Arc<StructType>>,
     /// The structs of the `http` module, if the program needs it.
     pub http: Option<HttpTypes>,
     /// Whether it may offer tools to agents. Standard output is theirs then.
@@ -30,13 +30,13 @@ pub struct Program {
 
 #[derive(Clone, Debug)]
 pub struct HttpTypes {
-    pub request: Rc<StructType>,
-    pub response: Rc<StructType>,
+    pub request: Arc<StructType>,
+    pub response: Arc<StructType>,
 }
 
 #[derive(Debug)]
 pub struct Function {
-    pub name: Rc<str>,
+    pub name: Arc<str>,
     /// The results of earlier calls are kept and reused.
     pub is_memo: bool,
     /// Parameters come first, then captures, both in order.
@@ -53,13 +53,13 @@ pub struct Function {
 #[derive(Debug, Default)]
 pub struct Details {
     /// The names of the registers.
-    pub registers: Vec<Rc<str>>,
+    pub registers: Vec<Arc<str>>,
     /// The built-ins that are called and the types that are tested, by the
     /// position of the instruction.
-    pub names: HashMap<usize, Rc<str>>,
+    pub names: HashMap<usize, Arc<str>>,
     /// The names of the fields that are read, by the position of the
     /// instruction and in its path.
-    pub fields: HashMap<(usize, usize), Rc<str>>,
+    pub fields: HashMap<(usize, usize), Arc<str>>,
     /// The registers that each instruction reads, all in one row, and where
     /// those of each instruction end.
     pub reads: Vec<Register>,
@@ -131,6 +131,10 @@ pub enum SystemCall {
     Prepare,
     Respond,
     Attempt,
+    NewShared,
+    ReadShared,
+    StartUpdate,
+    EndUpdate,
 }
 
 impl SystemCall {
@@ -139,8 +143,9 @@ impl SystemCall {
     /// prepares a server. The server itself doesn't start then.
     pub fn is_harmless(self) -> bool {
         use SystemCall::{
-            AddMiddleware, AddRoute, Handlers, LimitConcurrency, LimitRate, Middleware, NewRouter,
-            Now, Prepare, Random, Since, Sleep, Today,
+            AddMiddleware, AddRoute, EndUpdate, Handlers, LimitConcurrency, LimitRate, Middleware,
+            NewRouter, NewShared, Now, Prepare, Random, ReadShared, Since, Sleep, StartUpdate,
+            Today,
         };
         matches!(
             self,
@@ -156,15 +161,19 @@ impl SystemCall {
                 | LimitRate
                 | LimitConcurrency
                 | Prepare
+                | NewShared
+                | ReadShared
+                | StartUpdate
+                | EndUpdate
         )
     }
 
     /// Whether the task may have to wait for it.
     pub fn may_wait(self) -> bool {
-        use SystemCall::{Admit, Attempt, Offer, Respond, Send, Serve, Sleep};
+        use SystemCall::{Admit, Attempt, Offer, Respond, Send, Serve, Sleep, StartUpdate};
         matches!(
             self,
-            Sleep | Serve | Offer | Send | Admit | Respond | Attempt
+            Sleep | Serve | Offer | Send | Admit | Respond | Attempt | StartUpdate
         )
     }
 }
@@ -209,7 +218,7 @@ pub enum Check {
     Limiter,
     Tools,
     Pass,
-    Struct(Box<[Rc<StructType>]>),
+    Struct(Box<[Arc<StructType>]>),
     Array(Box<Check>),
     /// For the keys and the values.
     Map(Box<Check>, Box<Check>),
@@ -240,9 +249,7 @@ impl Check {
             | (Check::Limiter, Value::Limiter(_))
             | (Check::Tools, Value::Tools(_))
             | (Check::Pass, Value::Pass(_)) => true,
-            (Check::Struct(types), Value::Struct(value)) => {
-                types.iter().any(|ty| Rc::ptr_eq(ty, &value.ty))
-            }
+            (Check::Struct(types), Value::Struct(value)) => types.iter().any(|ty| ty.is(&value.ty)),
             (Check::Array(items), Value::Array(array)) => {
                 matches!(**items, Check::Always) || array.items.iter().all(|v| items.accepts(v))
             }
@@ -316,7 +323,7 @@ pub enum Op {
     Array(Register, Box<[Source]>),
     Map(Register, Box<[(Source, Source)]>),
     /// The fields are in declared order.
-    Struct(Register, Rc<StructType>, Box<[Source]>),
+    Struct(Register, Arc<StructType>, Box<[Source]>),
     Get(Register, Register, Box<[Step]>),
     Set(Register, Box<[Step]>, Source),
     Is(Register, Register, Check),

@@ -2,7 +2,7 @@
 //! but not what it means; `verify` checks that.
 
 use std::fmt;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::number::Number;
 use crate::time::Date;
@@ -48,22 +48,24 @@ pub enum Type {
     Any,
     /// No value. Only valid as a return type.
     Nothing,
-    Array(Rc<Type>),
+    Array(Arc<Type>),
     /// Keys and values.
-    Map(Rc<Type>, Rc<Type>),
+    Map(Arc<Type>, Arc<Type>),
     /// Never holds another `Nullable`, or `Any`.
-    Nullable(Rc<Type>),
+    Nullable(Arc<Type>),
     /// A struct or a union.
-    Named(Rc<str>),
+    Named(Arc<str>),
     /// Parameters and result.
-    Function(Rc<[Type]>, Rc<Type>),
+    Function(Arc<[Type]>, Arc<Type>),
     /// A variable shared with closures. Only a register can have this type or
     /// the next, never a part of another type.
-    Cell(Rc<Type>),
+    Cell(Arc<Type>),
     /// A reactive variable.
-    Active(Rc<Type>),
+    Active(Arc<Type>),
     /// Something that finishes later. It can hold `Nothing`.
-    Task(Rc<Type>),
+    Task(Arc<Type>),
+    /// Shared memory. As with a variable, no other type can have it.
+    Shared(Arc<Type>),
     Router,
     Client,
     Limiter,
@@ -74,7 +76,10 @@ pub enum Type {
 impl Type {
     /// Whether this is the type of a Caja value, and not of a variable.
     pub fn is_value(&self) -> bool {
-        !matches!(self, Type::Nothing | Type::Cell(_) | Type::Active(_))
+        !matches!(
+            self,
+            Type::Nothing | Type::Cell(_) | Type::Active(_) | Type::Shared(_)
+        )
     }
 }
 
@@ -107,6 +112,7 @@ impl fmt::Display for Type {
             Type::Cell(inner) => write!(f, "Cell<{inner}>"),
             Type::Active(inner) => write!(f, "Active<{inner}>"),
             Type::Task(inner) => write!(f, "Task<{inner}>"),
+            Type::Shared(inner) => write!(f, "Shared<{inner}>"),
             Type::Router => f.write_str("Router"),
             Type::Client => f.write_str("Client"),
             Type::Limiter => f.write_str("Limiter"),
@@ -256,7 +262,7 @@ enum Token {
     Word(String),
     Register(String),
     Global(String),
-    Text(Rc<str>),
+    Text(Arc<str>),
     Number(Number),
     Symbol(char),
     Arrow,
@@ -465,10 +471,10 @@ impl Cursor {
         }
         let inner = |cursor: &mut Cursor| match cursor.nested_type(depth + 1)? {
             Type::Nothing => error(cursor.line, "Nothing is only valid as a return type"),
-            ty @ (Type::Cell(_) | Type::Active(_)) => {
+            ty @ (Type::Cell(_) | Type::Active(_) | Type::Shared(_)) => {
                 error(cursor.line, format!("{ty} can't be part of another type"))
             }
-            ty => Ok(Rc::new(ty)),
+            ty => Ok(Arc::new(ty)),
         };
         let mut ty = match self.tokens.next() {
             Some(Token::Word(word)) => match word.as_str() {
@@ -496,19 +502,20 @@ impl Cursor {
                         ty => return error(self.line, format!("a function can't return {ty}")),
                     };
                     let parameters = parameters.iter().map(|ty| (**ty).clone()).collect();
-                    Type::Function(parameters, Rc::new(result))
+                    Type::Function(parameters, Arc::new(result))
                 }
-                "Cell" | "Active" if self.eat(&Token::Symbol('<')) => {
+                "Cell" | "Active" | "Shared" if self.eat(&Token::Symbol('<')) => {
                     let value = inner(self)?;
                     self.symbol('>')?;
                     match word.as_str() {
                         "Cell" => Type::Cell(value),
+                        "Shared" => Type::Shared(value),
                         _ => Type::Active(value),
                     }
                 }
                 "Task" if self.eat(&Token::Symbol('<')) => {
                     let result = if self.eat(&Token::Word("Nothing".to_string())) {
-                        Rc::new(Type::Nothing)
+                        Arc::new(Type::Nothing)
                     } else {
                         inner(self)?
                     };
@@ -539,10 +546,10 @@ impl Cursor {
             ty = match ty {
                 Type::Nothing => return error(self.line, "Nothing is only valid as a return type"),
                 Type::Any | Type::Nullable(_) => ty,
-                Type::Cell(_) | Type::Active(_) => {
+                Type::Cell(_) | Type::Active(_) | Type::Shared(_) => {
                     return error(self.line, format!("{ty} can't be nullable"));
                 }
-                ty => Type::Nullable(Rc::new(ty)),
+                ty => Type::Nullable(Arc::new(ty)),
             };
         }
         Ok(ty)

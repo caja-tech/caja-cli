@@ -1,6 +1,5 @@
 //! Runs a verified program.
 
-use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 use std::io::Write;
@@ -25,12 +24,14 @@ use crate::http_values;
 use crate::jobs::{End, Jobs, STEP};
 use crate::json;
 use crate::mcp::{self, Conversation, Output, Tools};
+use crate::memory::Memory;
 use crate::number::Number;
 use crate::program::{
     Arithmetic, Comparison, Function, HttpTypes, Op, Program, Register, Source, Step, SystemCall,
 };
 use crate::recording::{Answer, Call, Tape};
 use crate::scheduler::{Agent, Asker, Context, Reply, Role, Scheduler, Stage, Stream, TURN};
+use crate::slot::Slot;
 use crate::trace::Tracer;
 pub use crate::trap::Trap;
 use crate::trap::{Calls, Failure};
@@ -81,15 +82,15 @@ pub(crate) enum Destination {
 
 pub(crate) struct Reaction {
     register: Register,
-    function: Rc<Closure>,
-    sources: Vec<Rc<Active>>,
+    function: Arc<Closure>,
+    sources: Vec<Arc<Active>>,
 }
 
 /// The variables that still have to be updated after a write, oldest first.
 /// That way each is computed once, after everything it depends on.
 pub(crate) struct Update {
-    current: Rc<Active>,
-    waiting: BTreeMap<u64, Rc<Active>>,
+    current: Arc<Active>,
+    waiting: BTreeMap<u64, Arc<Active>>,
 }
 
 /// A memo function and its arguments, compared by content.
@@ -180,6 +181,7 @@ fn new_context(function: &Function, mut registers: Vec<Value>, role: Role) -> Co
         turns: 0,
         next_offer: 0,
         away: None,
+        update: None,
     }
 }
 
@@ -264,9 +266,9 @@ struct Machine<'a> {
     /// The jumps and calls of the whole run.
     transfers: u64,
     /// The failure of another task that the running one is about to trap with.
-    raised: Option<Rc<Failure>>,
+    raised: Option<Arc<Failure>>,
     /// The tasks that failed while no other waited for them, first one first.
-    failed: Vec<Rc<Task>>,
+    failed: Vec<Arc<Task>>,
     /// What memo functions returned, and the tracer's number for it.
     results: HashMap<MemoKey, (Value, usize)>,
     /// How many reactive variables were created.
@@ -387,14 +389,21 @@ impl<'a> Machine<'a> {
         }
     }
 
-    fn closure(&self, register: Register) -> Rc<Closure> {
+    fn closure(&self, register: Register) -> Arc<Closure> {
         match self.get(register) {
             Value::Closure(closure) => closure.clone(),
             other => unreachable!("expected a function, found {other:?}"),
         }
     }
 
-    fn active(&self, register: Register) -> &Rc<Active> {
+    fn memory(&self, register: Register) -> &Arc<Memory> {
+        let Value::Shared(memory) = self.get(register) else {
+            unreachable!("the verifier checks the type of every operand");
+        };
+        memory
+    }
+
+    fn active(&self, register: Register) -> &Arc<Active> {
         match self.get(register) {
             Value::Active(active) => active,
             other => unreachable!("expected a reactive variable, found {other:?}"),
@@ -471,7 +480,7 @@ impl<'a> Machine<'a> {
                 return Ok(());
             }
         };
-        task.settle(TaskState::Failed(Rc::new(failure)));
+        task.settle(TaskState::Failed(Arc::new(failure)));
         self.others.wake(task.number);
         self.failed.push(task);
         self.leave_job();
@@ -503,7 +512,7 @@ impl<'a> Machine<'a> {
             let message = reason.to_string();
             let calls = Calls::default();
             let failure = Failure { message, calls };
-            task.settle(TaskState::Failed(Rc::new(failure)));
+            task.settle(TaskState::Failed(Arc::new(failure)));
             self.others.wake(task.number);
         }
     }
@@ -542,6 +551,8 @@ impl<'a> Machine<'a> {
     /// Makes the next task the running one, and waits for it if necessary.
     fn go_on(&mut self) -> Result<(), Failure> {
         self.turn = TURN;
+        // It has ended or waits elsewhere, so others can have their turn.
+        self.now.update = None;
         loop {
             self.receive(false);
             if let Some(failure) = self.given_up.take() {
@@ -622,6 +633,10 @@ impl<'a> Machine<'a> {
     /// Takes the next thing that came from the network, or from a recording.
     fn arrival(&mut self, is_running: bool) -> Option<Event> {
         let live = self.network.take();
+        if let Some(Event::Turn { .. }) = live {
+            // It comes from the program itself, so a replay has it too.
+            return live;
+        }
         let Some(tape) = &mut self.host.tape else {
             return live;
         };
@@ -683,8 +698,14 @@ impl<'a> Machine<'a> {
                 }
                 Event::Decision { number, decision } => {
                     if let Some(register) = self.sending.remove(&number) {
-                        let pass = Value::Pass(Rc::new(decision.into()));
+                        let pass = Value::Pass(Arc::new(decision.into()));
                         self.others.answer(number, register, pass);
+                    }
+                }
+                // If the task is gone, it is the turn of the next one.
+                Event::Turn { number, update } => {
+                    if let Some(register) = self.sending.remove(&number) {
+                        self.others.start_update(number, register, update);
                     }
                 }
                 Event::Stopped { server, unfinished } => {
@@ -823,7 +844,10 @@ impl<'a> Machine<'a> {
 
     /// The first failure that no task has seen.
     fn forgotten_failure(&self) -> Option<Failure> {
-        let task = self.failed.iter().find(|task| !task.is_noticed.get())?;
+        let task = self
+            .failed
+            .iter()
+            .find(|task| !task.is_noticed.load(Ordering::Relaxed))?;
         match task.state() {
             TaskState::Failed(failure) => Some((*failure).clone()),
             _ => None,
@@ -850,6 +874,7 @@ impl<'a> Machine<'a> {
             turns: 0,
             next_offer: 0,
             away: None,
+            update: None,
         };
         std::mem::replace(&mut self.now, nothing)
     }
@@ -896,6 +921,15 @@ impl<'a> Machine<'a> {
         let role = Role::Task(task.clone());
         self.start(function, arguments, role);
         Ok(Value::Task(task))
+    }
+
+    /// While a task computes a new shared value, others wait for that. So it must
+    /// not wait for them.
+    fn check_no_update(&self) -> Result<(), String> {
+        match self.now.update {
+            Some(_) => Err(not_in_update("a task")),
+            None => Ok(()),
+        }
     }
 
     /// Checks that there can be one more task.
@@ -1080,11 +1114,13 @@ impl<'a> Machine<'a> {
                     self.tail_call(&self.program.functions[*function], arguments);
                 }
                 Op::Spawn(d, function, arguments) => {
+                    self.check_no_update()?;
                     let arguments = self.take_all(arguments);
                     let task = self.spawn(*function, arguments)?;
                     self.set(*d, task);
                 }
                 Op::SpawnValue(d, function, arguments) => {
+                    self.check_no_update()?;
                     let closure = self.closure(*function);
                     let mut arguments = self.take_all(arguments);
                     arguments.extend(held_values(&closure));
@@ -1092,6 +1128,7 @@ impl<'a> Machine<'a> {
                     self.set(*d, task);
                 }
                 Op::Wait(d, task) => {
+                    self.check_no_update()?;
                     let Value::Task(task) = self.get(*task) else {
                         unreachable!("the verifier checks the type of every operand");
                     };
@@ -1110,7 +1147,7 @@ impl<'a> Machine<'a> {
                             }
                         }
                         TaskState::Failed(failure) => {
-                            task.is_noticed.set(true);
+                            task.is_noticed.store(true, Ordering::Relaxed);
                             let message = failure.message.clone();
                             self.raised = Some(failure);
                             return Err(message);
@@ -1118,6 +1155,7 @@ impl<'a> Machine<'a> {
                     }
                 }
                 Op::Stream(d, items, stages) => {
+                    self.check_no_update()?;
                     let Value::Array(items) = self.take(*items) else {
                         unreachable!("the verifier checks the type of every operand");
                     };
@@ -1198,6 +1236,27 @@ impl<'a> Machine<'a> {
                 // A question from the command line gets its answer there, so
                 // nobody else can ask.
                 Op::System(_, SystemCall::Offer | SystemCall::Serve, _) if self.is_answering => {}
+                Op::System(_, call, _)
+                    if self.now.update.is_some() && *call != SystemCall::EndUpdate =>
+                {
+                    let name = crate::builtins::system_name(*call);
+                    let name = name.replace("startUpdate", "update");
+                    return Err(not_in_update(&name));
+                }
+                Op::System(d, SystemCall::StartUpdate, arguments) => {
+                    let memory = self.memory(arguments[0]).clone();
+                    let number = self.others.next_number();
+                    let Some(update) = memory.ask(number, self.network.sender()) else {
+                        self.sending.insert(number, *d);
+                        let context = self.pause();
+                        self.others.wait_for(number, context);
+                        return Ok(Stop::Parked);
+                    };
+                    if let Some(d) = d {
+                        self.set(*d, update.value());
+                    }
+                    self.now.update = Some(update);
+                }
                 // The compiler names these lines, so nobody gets this far.
                 Op::System(_, call, _) if self.is_answering && !call.is_harmless() => {
                     let name = crate::builtins::system_name(*call);
@@ -1267,7 +1326,7 @@ impl<'a> Machine<'a> {
                         return Ok(Stop::Parked);
                     };
                     if let Some(d) = d {
-                        self.set(*d, Value::Pass(Rc::new(pass)));
+                        self.set(*d, Value::Pass(Arc::new(pass)));
                     }
                 }
                 Op::System(d, call, arguments) => {
@@ -1434,7 +1493,7 @@ impl<'a> Machine<'a> {
     }
 
     /// Puts what a closure holds after the arguments of its call.
-    fn push_captures(&mut self, closure: &Rc<Closure>) {
+    fn push_captures(&mut self, closure: &Arc<Closure>) {
         self.now.registers.extend(held_values(closure));
     }
 
@@ -1444,7 +1503,7 @@ impl<'a> Machine<'a> {
     /// `variable` is the order of the one to update, if it isn't new.
     fn push_reaction(
         &mut self,
-        function: &Rc<Closure>,
+        function: &Arc<Closure>,
         arguments: Vec<Value>,
         variable: Option<u64>,
     ) -> usize {
@@ -1568,8 +1627,8 @@ impl<'a> Machine<'a> {
     fn new_active(
         &mut self,
         value: Value,
-        derived: Option<(Rc<Closure>, RefCell<Vec<Value>>)>,
-    ) -> Rc<Active> {
+        derived: Option<(Arc<Closure>, Slot<Vec<Value>>)>,
+    ) -> Arc<Active> {
         self.actives += 1;
         Active::new(self.actives, value, derived)
     }
@@ -1581,7 +1640,7 @@ impl<'a> Machine<'a> {
             sources,
         } = reaction;
         let arguments = sources.iter().map(|s| s.value.borrow().clone()).collect();
-        let active = self.new_active(value, Some((function, RefCell::new(arguments))));
+        let active = self.new_active(value, Some((function, Slot::new(arguments))));
         for (argument, source) in sources.iter().enumerate() {
             let mut dependents = source.dependents.borrow_mut();
             dependents.push((active.clone(), argument));
@@ -1637,19 +1696,19 @@ impl<'a> Machine<'a> {
         for (position, step) in steps.iter().enumerate() {
             target = match (target, *step) {
                 (Value::Struct(value), Step::Field(index)) => {
-                    &mut Rc::make_mut(value).fields[index]
+                    &mut Arc::make_mut(value).fields[index]
                 }
                 (Value::Array(array), Step::Item(index)) => {
                     let index = array_index(self.number(index), array.items.len())?;
-                    &mut Rc::make_mut(array).items.own()[index]
+                    &mut Arc::make_mut(array).items.own()[index]
                 }
                 (Value::Map(map), Step::Item(key)) => {
                     let key = map_key(self.get(key))?;
                     if position + 1 == steps.len() {
-                        Rc::make_mut(map).entries.insert(key, value);
+                        Arc::make_mut(map).entries.insert(key, value);
                         return Ok(());
                     }
-                    let entry = Rc::make_mut(map).entries.get_mut(&key);
+                    let entry = Arc::make_mut(map).entries.get_mut(&key);
                     entry.ok_or_else(|| missing_key(&key))?
                 }
                 (Value::Nil, _) => return Err(NIL.to_string()),
@@ -1774,7 +1833,7 @@ impl<'a> Machine<'a> {
     fn admit(
         &mut self,
         limiter: &Arc<Limiter>,
-        key: &Rc<str>,
+        key: &Arc<str>,
         number: u64,
         arguments: &[Register],
     ) -> Result<Option<Pass>, String> {
@@ -1856,6 +1915,19 @@ impl<'a> Machine<'a> {
                 let limiter = Limiter::shared(number(get(0)), number(get(1)))?;
                 return Ok(Value::Limiter(limiter));
             }
+            SystemCall::NewShared => return Ok(Value::Shared(Memory::new(get(0).clone()))),
+            SystemCall::ReadShared => return Ok(self.memory(arguments[0]).read()),
+            SystemCall::EndUpdate => {
+                let (memory, value) = (self.memory(arguments[0]).clone(), get(1).clone());
+                let update = self.now.update.take();
+                let update = update.ok_or("no update of a shared value has begun")?;
+                if !update.is_of(&memory) {
+                    let message =
+                        "this is another shared value than the one whose update has begun";
+                    return Err(message.to_string());
+                }
+                update.finish(value);
+            }
             SystemCall::Refusal => {
                 let types = self.http_types();
                 return Ok(http_values::refusal(
@@ -1887,7 +1959,8 @@ impl<'a> Machine<'a> {
             | SystemCall::Respond
             | SystemCall::Attempt
             | SystemCall::Send
-            | SystemCall::Admit => {
+            | SystemCall::Admit
+            | SystemCall::StartUpdate => {
                 unreachable!("execute handles these")
             }
         }
@@ -2093,6 +2166,11 @@ impl<'a> Machine<'a> {
 }
 
 #[inline]
+/// What a function that computes a shared value can't do.
+fn not_in_update(what: &str) -> String {
+    format!("{what} isn't allowed in the function of shared.update, which can only compute")
+}
+
 fn calculate(operation: Arithmetic, a: Number, b: Number) -> Result<Value, String> {
     let result = match operation {
         Arithmetic::Add => a.checked_add(b),
@@ -2141,7 +2219,7 @@ fn router(value: &Value) -> &Router {
 }
 
 /// What a closure holds, for a call of its function.
-fn held_values(closure: &Rc<Closure>) -> impl Iterator<Item = Value> {
+fn held_values(closure: &Arc<Closure>) -> impl Iterator<Item = Value> {
     closure.captures.iter().map(|value| match value {
         Value::Unset => Value::Closure(closure.clone()),
         value => value.clone(),
@@ -2262,7 +2340,7 @@ again:
     impl Machine<'_> {
         /// Starts a task by the name of its function, as a part of what is
         /// running, or as a job.
-        fn begin(&mut self, name: &str, argument: Value, end: Option<End>) -> Rc<Task> {
+        fn begin(&mut self, name: &str, argument: Value, end: Option<End>) -> Arc<Task> {
             let mut functions = self.program.functions.iter();
             let index = functions.position(|f| f.name.trim_start_matches('@') == name);
             let outer = self.now.job.clone();

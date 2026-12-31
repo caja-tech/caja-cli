@@ -142,7 +142,9 @@ type generator struct {
 	// functions behind them.
 	domainParts map[ast.Expression]bool
 	answering   []answering
-	current     *body
+	// updates holds the functions given to shared.update.
+	updates []update
+	current *body
 }
 
 // global is a top-level variable. It lives in a register of the entry
@@ -220,6 +222,7 @@ func (g *generator) program(program *ast.Program, a *analyzer.Analyzer) {
 	g.dropUnusedGlobals(entry)
 	g.checkAnnotations(annotations)
 	g.checkDomains()
+	g.checkUpdates()
 	g.fillEffects()
 	g.findRefusals()
 	for need := range g.needs {
@@ -559,6 +562,8 @@ func (g *generator) typeFor(s symbol.Symbol) Type {
 		return NewCallable(parameters, g.typeFor(s.ReturnType()))
 	case *symbol.AsyncSymbol:
 		return Task{g.typeFor(s.Underlying)}
+	case *symbol.SharedSymbol:
+		return Shared{g.typeFor(s.Value)}
 	}
 	// Other kinds of symbol can report the type they wrap, so what Type says
 	// doesn't help.
@@ -2051,6 +2056,9 @@ func (g *generator) call(n *ast.CallExpression, target func(Type) string) string
 		}
 		if module == symbol.ReflectionModule {
 			return g.findAnnotation(n, arguments[0], target)
+		}
+		if module == symbol.SharedModule {
+			return g.shared(name, n, arguments, target)
 		}
 		return g.builtin(module, name, arguments, target)
 	}

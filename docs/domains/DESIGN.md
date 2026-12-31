@@ -396,6 +396,8 @@ The file has a list for each concept, by its full name. It's read strictly, and 
 
 **Agents that need the same universe connect to the same server,** at `/mcp`. There is no way to share it between programs that agents start for themselves: each is a process of its own, and a universe that belongs to one of them would be gone with its agent. So the designer decides with the line in the code: `exposeMCP` is for trying things out alone, and `exposeHTTP` for working on the same data.
 
+The library keeps the universe in a value of the built-in module `shared`, as any program can do.
+
 **Rules, actions and generators don't see the universe.** Only laws get it, as arguments. So all answers still depend only on what they're given.
 
 ### Still open for the universe

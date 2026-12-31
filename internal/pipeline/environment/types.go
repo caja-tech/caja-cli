@@ -21,6 +21,7 @@ const (
 	MODULE_OBJ       ObjectType = "MODULE"
 	NULL_OBJ         ObjectType = "NULL"
 	ASYNC_OBJ        ObjectType = "Async"
+	SHARED_OBJ       ObjectType = "Shared"
 )
 
 // IsReferenceType reports whether a value of the given type is passed/shared

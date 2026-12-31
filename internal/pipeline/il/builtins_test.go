@@ -26,6 +26,7 @@ var notInTable = map[string]string{
 	"http.concurrencyLimiter":     "a function around http.limitConcurrency",
 	"http.distributedRateLimiter": "a function around http.limitSharedRate",
 	"http.reportErrors":           "a function around http.attempt",
+	"shared.update":               "a call between shared.startUpdate and shared.endUpdate",
 	"mcp.handler":                 "a function around mcp.prepare and mcp.respond",
 }
 
@@ -35,7 +36,7 @@ var notInAnalyzer = []string{
 	"json.toDate", "json.toDuration", "json.toInstant", "json.toNumber",
 	"http.route", "http.folder", "http.use", "http.handlers", "http.middleware", "http.serve", "http.send",
 	"http.limitRate", "http.limitConcurrency", "http.limitSharedRate", "http.admit", "http.refusal", "http.finish",
-	"http.attempt", "mcp.prepare", "mcp.respond",
+	"http.attempt", "mcp.prepare", "mcp.respond", "shared.startUpdate", "shared.endUpdate",
 }
 
 // TestTableMatchesAnalyzer compares the types in builtins.txt with those the
@@ -45,7 +46,7 @@ func TestTableMatchesAnalyzer(t *testing.T) {
 	for name := range signatures() {
 		missing[name] = !slices.Contains(notInAnalyzer, name)
 	}
-	for _, module := range []string{"array", "cast", "date", "doc", "http", "js", "log", "map", "math", "mcp", "string", "time"} {
+	for _, module := range []string{"array", "cast", "date", "doc", "http", "js", "log", "map", "math", "mcp", "shared", "string", "time"} {
 		members, _, ok := symbol.GetStandardModule(module)
 		if !ok {
 			t.Fatalf("there is no module %s", module)

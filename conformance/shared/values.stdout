@@ -1,0 +1,12 @@
+[INFO] ordered [Order { id: 1, coupon: nil }]
+[INFO] ordered Order { id: 2, coupon: HALF }
+[INFO] before Shop { orders: [], prices: {tea: 2.5}, last: nil }
+[INFO] prices 2.5
+[INFO] copy {tea: 100}
+[INFO] shared {tea: 2.5}
+[INFO] names [Ada, Bob]
+[INFO] none nil
+[INFO] some Order { id: 7, coupon: nil }
+[INFO] box 2
+[INFO] same 0
+[INFO] visits 2

@@ -3,8 +3,7 @@
 //! it can't make the interpreter panic.
 
 use std::collections::HashMap;
-
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::builtins;
 use crate::fuse::fuse;
@@ -36,17 +35,17 @@ impl Signature {
     /// The type of a closure of this function.
     fn ty(&self) -> Type {
         let parameters = self.parameters.iter().cloned().collect();
-        Type::Function(parameters, Rc::new(self.result.clone()))
+        Type::Function(parameters, Arc::new(self.result.clone()))
     }
 }
 
 struct StructInfo<'a> {
-    ty: Rc<StructType>,
+    ty: Arc<StructType>,
     fields: &'a [syntax::Variable],
 }
 
-const EFFECTS: [&str; 8] = [
-    "log", "time", "rand", "fs.read", "fs.write", "http", "redis", "mcp",
+const EFFECTS: [&str; 9] = [
+    "log", "time", "rand", "fs.read", "fs.write", "http", "redis", "mcp", "shared",
 ];
 
 /// Everything a function body can refer to.
@@ -81,7 +80,7 @@ impl<'a> Names<'a> {
                 ("code", Type::Number),
                 ("text", Type::String),
                 ("data", Type::String),
-                ("notes", Type::Nullable(Rc::new(Type::String))),
+                ("notes", Type::Nullable(Arc::new(Type::String))),
             ];
             let fields = fields
                 .iter()
@@ -115,7 +114,8 @@ impl<'a> Names<'a> {
                         let message = format!("field '{}' is declared twice", field.name);
                         return error(declaration.line, message);
                     }
-                    let ty = Rc::new(StructType {
+                    let ty = Arc::new(StructType {
+                        index: self.structs.len(),
                         name: name.rsplit('.').next().unwrap_or(name).to_string(),
                         fields: fields[..*shown].iter().map(|f| f.name.clone()).collect(),
                         is_json: name == "reflection.JSON" && fields.len() == 1,
@@ -143,7 +143,7 @@ impl<'a> Names<'a> {
 
     /// Finds a struct that the runtime makes or reads itself. It must be what it
     /// expects.
-    fn find_struct(&self, name: &str, wanted: &[(&str, Type)]) -> Result<Option<Rc<StructType>>> {
+    fn find_struct(&self, name: &str, wanted: &[(&str, Type)]) -> Result<Option<Arc<StructType>>> {
         let Some(info) = self.structs.get(name) else {
             return Ok(None);
         };
@@ -158,7 +158,7 @@ impl<'a> Names<'a> {
     /// tools for them, which the runtime reads.
     fn offers_tools(&self) -> Result<bool> {
         let is_needed = self.needs.contains("mcp");
-        let maybe_text = Type::Nullable(Rc::new(Type::String));
+        let maybe_text = Type::Nullable(Arc::new(Type::String));
         let answer = self.find_struct(
             "mcp.Answer",
             &[
@@ -169,7 +169,7 @@ impl<'a> Names<'a> {
         )?;
         let call = Type::Function(
             [Type::String].into(),
-            Rc::new(Type::Named("mcp.Answer".into())),
+            Arc::new(Type::Named("mcp.Answer".into())),
         );
         let tool = self.find_struct(
             "mcp.Tool",
@@ -191,10 +191,10 @@ impl<'a> Names<'a> {
     /// The structs that the runtime makes and reads itself. They must be what it
     /// expects.
     fn http_types(&self) -> Result<Option<HttpTypes>> {
-        let texts = || Type::Map(Rc::new(Type::String), Rc::new(Type::String));
+        let texts = || Type::Map(Arc::new(Type::String), Arc::new(Type::String));
         let lists = || {
-            let list = Type::Array(Rc::new(Type::String));
-            Type::Map(Rc::new(Type::String), Rc::new(list))
+            let list = Type::Array(Arc::new(Type::String));
+            Type::Map(Arc::new(Type::String), Arc::new(list))
         };
         let request = self.find_struct(
             "http.Request",
@@ -246,6 +246,7 @@ impl<'a> Names<'a> {
             | Type::Nullable(inner)
             | Type::Cell(inner)
             | Type::Active(inner)
+            | Type::Shared(inner)
             | Type::Task(inner) => self.known(inner, line),
             Type::Function(parameters, result) => {
                 parameters.iter().try_for_each(|ty| self.known(ty, line))?;
@@ -266,7 +267,7 @@ impl<'a> Names<'a> {
         given == wanted
             || match (given, wanted) {
                 (given, Type::Any) => given.is_value(),
-                (Type::Nothing | Type::Cell(_) | Type::Active(_), _) => false,
+                (Type::Nothing | Type::Cell(_) | Type::Active(_) | Type::Shared(_), _) => false,
                 (Type::Nullable(given), Type::Nullable(wanted)) => self.assignable(given, wanted),
                 (_, Type::Nullable(wanted)) => self.assignable(given, wanted),
                 (Type::Array(given), Type::Array(wanted)) => self.assignable(given, wanted),
@@ -331,7 +332,7 @@ impl<'a> Names<'a> {
                 let shared: Box<[_]> = self
                     .members(wanted)
                     .into_iter()
-                    .filter(|ty| possible.iter().any(|p| Rc::ptr_eq(p, ty)))
+                    .filter(|ty| possible.iter().any(|p| p.is(ty)))
                     .collect();
                 if shared.is_empty() {
                     return None;
@@ -355,7 +356,7 @@ impl<'a> Names<'a> {
                     let result = &signature.result;
                     spawned[*index] = self.accepts_result(result, wanted);
                     streamed[*index] = result.is_value()
-                        && self.accepts_result(&Type::Array(Rc::new(result.clone())), wanted);
+                        && self.accepts_result(&Type::Array(Arc::new(result.clone())), wanted);
                 }
                 if *given != Type::Any && !spawned.contains(&true) && !streamed.contains(&true) {
                     return None;
@@ -381,7 +382,7 @@ impl<'a> Names<'a> {
 
     /// Whether a value of type `given` can be a `wanted`, which may contain
     /// type variables. The first type a variable stands for decides it.
-    fn bind(&self, wanted: &Type, given: &Type, variables: &mut FastMap<Rc<str>, Type>) -> bool {
+    fn bind(&self, wanted: &Type, given: &Type, variables: &mut FastMap<Arc<str>, Type>) -> bool {
         if let Some(wanted) = substitute(wanted, variables) {
             return self.assignable(given, &wanted);
         }
@@ -391,6 +392,10 @@ impl<'a> Names<'a> {
                 true
             }
             (Type::Array(wanted), Type::Array(given)) => self.bind(wanted, given, variables),
+            (Type::Shared(wanted), Type::Shared(given)) => {
+                self.bind(wanted, given, variables)
+                    && substitute(wanted, variables).as_ref() == Some(given)
+            }
             (Type::Map(wanted_key, wanted), Type::Map(given_key, given)) => {
                 self.bind(wanted_key, given_key, variables) && self.bind(wanted, given, variables)
             }
@@ -399,7 +404,7 @@ impl<'a> Names<'a> {
     }
 
     /// The structs a named type stands for.
-    fn members(&self, name: &str) -> Vec<Rc<StructType>> {
+    fn members(&self, name: &str) -> Vec<Arc<StructType>> {
         match self.unions.get(name) {
             Some(variants) => variants
                 .iter()
@@ -413,11 +418,12 @@ impl<'a> Names<'a> {
 /// Puts types in the place of the type variables of a built-in. `None` if it
 /// has one that isn't known yet. A name in its type is a variable, except for a
 /// struct, whose name has a dot.
-fn substitute(ty: &Type, variables: &FastMap<Rc<str>, Type>) -> Option<Type> {
-    let inner = |ty| substitute(ty, variables).map(Rc::new);
+fn substitute(ty: &Type, variables: &FastMap<Arc<str>, Type>) -> Option<Type> {
+    let inner = |ty| substitute(ty, variables).map(Arc::new);
     Some(match ty {
         Type::Named(name) if !name.contains('.') => variables.get(name)?.clone(),
         Type::Array(item) => Type::Array(inner(item)?),
+        Type::Shared(value) => Type::Shared(inner(value)?),
         Type::Map(key, value) => Type::Map(inner(key)?, inner(value)?),
         ty => ty.clone(),
     })
@@ -866,7 +872,7 @@ impl<'a> Body<'a> {
             item = result;
             functions.push((function, *is_safe));
         }
-        let task = Type::Task(Rc::new(Type::Array(Rc::new(item.clone()))));
+        let task = Type::Task(Arc::new(Type::Array(Arc::new(item.clone()))));
         Ok(Op::Stream(
             self.write(d, &task)?,
             source(items),
@@ -976,9 +982,8 @@ impl<'a> Body<'a> {
         for signature in signatures {
             if let Some(result) = self.names.fit(signature, &types) {
                 return Ok(Builtin {
-                    arguments: names
-                        .iter()
-                        .map(|name| self.named_source(name, &Type::Any))
+                    arguments: (names.iter().zip(&types))
+                        .map(|(name, ty)| self.named_source(name, ty))
                         .collect::<Result<_>>()?,
                     result,
                     effects: &signature.effects,
@@ -1216,7 +1221,7 @@ impl<'a> Body<'a> {
             }
             ("spawn", [d, Operand::CallValue { target, arguments }]) => {
                 let (function, arguments, result) = self.value_call(target, arguments)?;
-                let task = Type::Task(Rc::new(result.clone()));
+                let task = Type::Task(Arc::new(result.clone()));
                 Ok(Op::SpawnValue(self.write(d, &task)?, function, arguments))
             }
             ("spawn", [d, target]) => {
@@ -1224,7 +1229,7 @@ impl<'a> Body<'a> {
                 if self.names.memo.contains(&function) {
                     return self.fail("a memo function can't be spawned");
                 }
-                let task = Type::Task(Rc::new(result.clone()));
+                let task = Type::Task(Arc::new(result.clone()));
                 Ok(Op::Spawn(self.write(d, &task)?, function, arguments))
             }
             ("wait", [task]) => Ok(Op::Wait(None, self.task(task)?.0)),

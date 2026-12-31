@@ -1,7 +1,6 @@
 //! Ends a part of a program: a task that runs for too long or that nobody
 //! wants any more, with everything it has started. The rest goes on.
 
-use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -53,23 +52,23 @@ pub struct Job {
 
 #[derive(Default)]
 pub struct Jobs {
-    running: Vec<Rc<Job>>,
+    running: Vec<Arc<Job>>,
     /// Those that have to end, and why.
-    ended: Vec<(Rc<Job>, String)>,
+    ended: Vec<(Arc<Job>, String)>,
     looked: Option<Instant>,
 }
 
 impl Jobs {
-    pub fn start(&mut self, root: u64, end: End) -> Rc<Job> {
-        let job = Rc::new(Job { root, end });
+    pub fn start(&mut self, root: u64, end: End) -> Arc<Job> {
+        let job = Arc::new(Job { root, end });
         self.running.push(job.clone());
         job
     }
 
     /// Forgets a job whose task is done.
-    pub fn remove(&mut self, job: &Rc<Job>) {
-        self.running.retain(|other| !Rc::ptr_eq(other, job));
-        self.ended.retain(|(other, _)| !Rc::ptr_eq(other, job));
+    pub fn remove(&mut self, job: &Arc<Job>) {
+        self.running.retain(|other| !Arc::ptr_eq(other, job));
+        self.ended.retain(|(other, _)| !Arc::ptr_eq(other, job));
     }
 
     pub fn is_empty(&self) -> bool {
@@ -95,11 +94,11 @@ impl Jobs {
     }
 
     /// Takes one that has to end.
-    pub fn next_ended(&mut self) -> Option<(Rc<Job>, String)> {
+    pub fn next_ended(&mut self) -> Option<(Arc<Job>, String)> {
         self.ended.pop()
     }
 
-    pub fn has_ended(&self, job: &Rc<Job>) -> bool {
-        self.ended.iter().any(|(other, _)| Rc::ptr_eq(other, job))
+    pub fn has_ended(&self, job: &Arc<Job>) -> bool {
+        self.ended.iter().any(|(other, _)| Arc::ptr_eq(other, job))
     }
 }

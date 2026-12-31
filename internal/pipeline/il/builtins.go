@@ -122,6 +122,10 @@ func (p *signatureParser) typ() Type {
 			}
 			p.expect("->")
 			return NewCallable(parameters, p.typ())
+		case "Shared":
+			p.expect("<")
+			typ = Shared{p.typ()}
+			p.expect(">")
 		default:
 			typ = Named(word)
 		}
@@ -150,6 +154,9 @@ func (v typeVariables) substitute(typ Type) (Type, bool) {
 	case Array:
 		item, ok := v.substitute(t.Item)
 		return Array{item}, ok
+	case Shared:
+		value, ok := v.substitute(t.Value)
+		return Shared{value}, ok
 	case Map:
 		key, hasKey := v.substitute(t.Key)
 		value, hasValue := v.substitute(t.Value)
@@ -172,6 +179,8 @@ func (v typeVariables) infer(wanted, given Type) {
 			item = array.Item
 		}
 		v.infer(w.Item, item)
+	case Shared:
+		v.infer(w.Value, given.(Shared).Value)
 	case Map:
 		key, value := Type(Any), Type(Any)
 		if m, ok := NotNil(given).(Map); ok {

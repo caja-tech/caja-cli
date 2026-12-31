@@ -2,7 +2,7 @@
 
 This plan builds what [DESIGN.md](DESIGN.md) describes: Caja programs that answer questions about their own rules, from the command line, over MCP and over HTTP.
 
-**Status:** phases 1 to 16 are implemented. Phases 11 to 14 came later, and replace parts of phases 8 and 9. Phases 15 to 20 are for [the universe](DESIGN.md#the-universe), and begin with a library that its laws need.
+**Status:** phases 1 to 17 are implemented. Phases 11 to 14 came later, and replace parts of phases 8 and 9. Phases 15 to 20 are for [the universe](DESIGN.md#the-universe), and begin with a library that its laws need.
 
 ## Rules
 
@@ -431,15 +431,35 @@ What came up while building it:
 
 ## Phase 17: Shared memory
 
-Each thread of a server has a copy of the program, and Caja values don't change. So the runtime has to hold what all of them share. It shouldn't know what a universe is, as with `mcp` and `http.listen`.
+A built-in module for a value that all threads of a program share. It has nothing to do with domains, so every program can use it.
 
-- A built-in value that holds one other value. It can be read, and replaced only if nobody else has replaced it in between. So Caja code can check rules without holding up others, and tries again if it was too late.
-- Sets of values with a fast lookup, by the hash and equality that the runtime has already. Adding a few values to a large set must not copy it.
-- Compile errors and `caja check` know it as an effect. Rules, actions and generators can't use it.
-- `--trace`, `--record` and `--replay` have to know it, or refuse it with a message.
-- Whether programs without domains may use it is decided here. That would be the first shared state in Caja, so by default only the library gets it.
+```
+import "shared"
 
-**Done when** many tasks on all threads add values at the same time, none is lost or there twice, and two that contradict each other never both get in.
+const visits = shared.new(0)
+
+shared.update(visits, fn(count: Number) -> Number { return count + 1 })
+log.info("visits", shared.read(visits))
+```
+
+- `update` takes a function that makes a new value from the old one. No change gets lost, and there is nothing to lock or unlock. Values that change together belong in one struct.
+- Only a constant at the top level can be shared memory, so it's always clear what a program shares.
+- Reading and changing it is an effect, `shared`, for compile errors and `caja check`. Rules, laws, actions and generators can't use it.
+- All threads read the same value, without copying it.
+- `--trace`, `--explain`, `--record` and `--replay` know it.
+
+**Done when** many requests on all threads change a value at the same time, no change is lost, and two that contradict each other never both get in.
+
+What came up while building it:
+
+- **A module instead of a type for the library only,** which this plan had before. Counting visits or keeping a list between requests is useful without a domain, too.
+- **An update waits for its turn.** The first idea was to compute at once, and again if another was faster. Then a slow addition to a universe could lose against quick ones forever, and the work would be for nothing. Now the turns go by who came first. Who only reads never waits.
+- **Its function can only compute,** because others wait for it. That also makes it impossible that two updates wait for each other.
+- **Values are shared between threads, not copied.** Their counters had to work for several threads (`Arc` instead of `Rc`). That makes programs 2.5% slower on average. Eight threads that read the same 100,000 structs all the time are as fast as with a copy for each.
+- **An addition copies the list, but not what is in it.** One element more in a list of 100,000 takes 0.9 ms. Avoiding that would need other data structures, which make reading slower.
+- **Sets with a fast lookup** come from `@caja/collections`, instead of the runtime.
+- **An update that fails, or takes too long, changes nothing,** and the next one gets its turn.
+- **Recordings needed nothing new.** They use one thread, where the order of the turns is always the same.
 
 ## Phase 18: A living universe
 

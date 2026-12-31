@@ -1,23 +1,24 @@
 //! Values a program works with while it runs.
 //!
 //! Arrays, maps and structs are shared and reference-counted. A write goes
-//! through `Rc::make_mut`, which copies that level first if anything else
+//! through `Arc::make_mut`, which copies that level first if anything else
 //! still uses it. Values can nest as deep as a program likes, so nothing here
 //! may recurse on them: dropping, comparing and printing keep their own lists
 //! of what is left to do.
 
-use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::hash::{Hash, Hasher};
-use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use crate::http::client::Client;
 use crate::http::limits::{Limiter, Pass};
 use crate::items::Items;
 use crate::mcp::Tools;
+use crate::memory::Memory;
 use crate::number::Number;
+use crate::slot::Slot;
 use crate::time::{Date, Duration, Instant};
 use crate::trap::Failure;
 
@@ -29,25 +30,26 @@ pub enum Value {
     Nil,
     Number(Number),
     Boolean(bool),
-    String(Rc<str>),
+    String(Arc<str>),
     Date(Date),
     Instant(Instant),
     Duration(Duration),
-    Array(Rc<Array>),
-    Map(Rc<Map>),
-    Struct(Rc<Struct>),
-    Closure(Rc<Closure>),
+    Array(Arc<Array>),
+    Map(Arc<Map>),
+    Struct(Arc<Struct>),
+    Closure(Arc<Closure>),
     /// This and the next are variables. Only a register or a closure can hold
     /// one.
-    Cell(Rc<Cell>),
-    Active(Rc<Active>),
-    Task(Rc<Task>),
-    Router(Rc<Router>),
-    // Threads can have these together.
+    Cell(Arc<Cell>),
+    Active(Arc<Active>),
+    Task(Arc<Task>),
+    Router(Arc<Router>),
     Client(Arc<Client>),
     Limiter(Arc<Limiter>),
     Tools(Arc<Tools>),
-    Pass(Rc<Pass>),
+    Pass(Arc<Pass>),
+    /// Only a register or a global can hold one.
+    Shared(Arc<Memory>),
 }
 
 /// Ordered as maps are read and printed: numbers by value, then strings by
@@ -55,7 +57,7 @@ pub enum Value {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Key {
     Number(Number),
-    String(Rc<str>),
+    String(Arc<str>),
 }
 
 #[derive(Clone, Debug)]
@@ -72,7 +74,7 @@ pub struct Map {
 
 #[derive(Clone, Debug)]
 pub struct Struct {
-    pub ty: Rc<StructType>,
+    pub ty: Arc<StructType>,
     /// In declared order.
     pub fields: Box<[Value]>,
     _live: Live,
@@ -83,7 +85,7 @@ pub struct Struct {
 pub struct Closure {
     /// Its position in the program.
     pub function: usize,
-    pub name: Rc<str>,
+    pub name: Arc<str>,
     /// `Unset` stands for the closure itself.
     pub captures: Box<[Value]>,
     _live: Live,
@@ -92,7 +94,7 @@ pub struct Closure {
 /// A variable that a closure shares with the function that declared it.
 #[derive(Debug)]
 pub struct Cell {
-    pub value: RefCell<Value>,
+    pub value: Slot<Value>,
     _live: Live,
 }
 
@@ -102,12 +104,12 @@ pub struct Cell {
 pub struct Active {
     /// Its place in the order of creation. Everything it depends on is older.
     pub order: u64,
-    pub value: RefCell<Value>,
+    pub value: Slot<Value>,
     /// For a derived variable, the function that gives its value and the last
     /// arguments.
-    pub derived: Option<(Rc<Closure>, RefCell<Vec<Value>>)>,
+    pub derived: Option<(Arc<Closure>, Slot<Vec<Value>>)>,
     /// The variables to update, and which of their arguments this one is.
-    pub dependents: RefCell<Vec<(Rc<Active>, usize)>>,
+    pub dependents: Slot<Vec<(Arc<Active>, usize)>>,
     _live: Live,
 }
 
@@ -117,9 +119,9 @@ pub struct Task {
     /// Different for each task.
     pub number: u64,
     pub origin: Origin,
-    state: RefCell<TaskState>,
+    state: Slot<TaskState>,
     /// Whether a failure has been raised in a task that waited.
-    pub is_noticed: std::cell::Cell<bool>,
+    pub is_noticed: AtomicBool,
     _live: Live,
 }
 
@@ -127,10 +129,10 @@ pub struct Task {
 /// one.
 #[derive(Debug)]
 pub struct Router {
-    pub routes: RefCell<Vec<Route>>,
+    pub routes: Slot<Vec<Route>>,
     /// The path and the folder.
-    pub folders: RefCell<Vec<(Rc<str>, Rc<str>)>>,
-    pub middleware: RefCell<Vec<Value>>,
+    pub folders: Slot<Vec<(Arc<str>, Arc<str>)>>,
+    pub middleware: Slot<Vec<Value>>,
     _live: Live,
 }
 
@@ -147,11 +149,14 @@ pub enum Origin {
 pub enum TaskState {
     Running,
     Done(Option<Value>),
-    Failed(Rc<Failure>),
+    Failed(Arc<Failure>),
 }
 
 #[derive(Debug)]
 pub struct StructType {
+    /// Its position in the program. Each thread has a type of its own, and this
+    /// says whether two are the same.
+    pub index: usize,
     /// Without the module.
     pub name: String,
     /// The names of the fields that the text form and JSON show. A value can
@@ -159,6 +164,13 @@ pub struct StructType {
     pub fields: Vec<String>,
     /// Whether this is `reflection.JSON`, whose text is JSON itself.
     pub is_json: bool,
+}
+
+impl StructType {
+    #[inline]
+    pub fn is(&self, other: &StructType) -> bool {
+        self.index == other.index
+    }
 }
 
 impl Value {
@@ -195,29 +207,29 @@ impl Value {
     }
 
     pub(crate) fn from_items(items: Items) -> Value {
-        Value::Array(Rc::new(Array {
+        Value::Array(Arc::new(Array {
             items,
             _live: Live::new(),
         }))
     }
 
     pub fn map(entries: BTreeMap<Key, Value>) -> Value {
-        Value::Map(Rc::new(Map {
+        Value::Map(Arc::new(Map {
             entries,
             _live: Live::new(),
         }))
     }
 
-    pub fn structure(ty: Rc<StructType>, fields: Box<[Value]>) -> Value {
-        Value::Struct(Rc::new(Struct {
+    pub fn structure(ty: Arc<StructType>, fields: Box<[Value]>) -> Value {
+        Value::Struct(Arc::new(Struct {
             ty,
             fields,
             _live: Live::new(),
         }))
     }
 
-    pub fn closure(function: usize, name: Rc<str>, captures: Box<[Value]>) -> Value {
-        Value::Closure(Rc::new(Closure {
+    pub fn closure(function: usize, name: Arc<str>, captures: Box<[Value]>) -> Value {
+        Value::Closure(Arc::new(Closure {
             function,
             name,
             captures,
@@ -226,8 +238,8 @@ impl Value {
     }
 
     pub fn cell(value: Value) -> Value {
-        Value::Cell(Rc::new(Cell {
-            value: RefCell::new(value),
+        Value::Cell(Arc::new(Cell {
+            value: Slot::new(value),
             _live: Live::new(),
         }))
     }
@@ -254,6 +266,7 @@ impl Value {
             Value::Limiter(_) => "a limiter",
             Value::Tools(_) => "a set of tools",
             Value::Pass(_) => "a pass",
+            Value::Shared(_) => "a shared value",
         }
     }
 
@@ -276,12 +289,12 @@ impl Value {
 }
 
 impl Task {
-    pub fn new(number: u64, origin: Origin) -> Rc<Task> {
-        Rc::new(Task {
+    pub fn new(number: u64, origin: Origin) -> Arc<Task> {
+        Arc::new(Task {
             number,
             origin,
-            state: RefCell::new(TaskState::Running),
-            is_noticed: std::cell::Cell::new(false),
+            state: Slot::new(TaskState::Running),
+            is_noticed: AtomicBool::new(false),
             _live: Live::new(),
         })
     }
@@ -308,14 +321,14 @@ impl Task {
 }
 
 /// The method, the path and the function.
-pub type Route = (Rc<str>, Rc<str>, Value);
+pub type Route = (Arc<str>, Arc<str>, Value);
 
 impl Router {
-    pub fn new() -> Rc<Router> {
-        Rc::new(Router {
-            routes: RefCell::default(),
-            folders: RefCell::default(),
-            middleware: RefCell::default(),
+    pub fn new() -> Arc<Router> {
+        Arc::new(Router {
+            routes: Slot::default(),
+            folders: Slot::default(),
+            middleware: Slot::default(),
             _live: Live::new(),
         })
     }
@@ -344,13 +357,13 @@ impl Active {
     pub fn new(
         order: u64,
         value: Value,
-        derived: Option<(Rc<Closure>, RefCell<Vec<Value>>)>,
-    ) -> Rc<Active> {
-        Rc::new(Active {
+        derived: Option<(Arc<Closure>, Slot<Vec<Value>>)>,
+    ) -> Arc<Active> {
+        Arc::new(Active {
             order,
-            value: RefCell::new(value),
+            value: Slot::new(value),
             derived,
-            dependents: RefCell::default(),
+            dependents: Slot::default(),
             _live: Live::new(),
         })
     }
@@ -445,48 +458,50 @@ fn release(values: impl Iterator<Item = Value>) {
     }
 }
 
-fn empty(mut value: Value, pending: &mut Vec<Value>) {
+fn empty(value: Value, pending: &mut Vec<Value>) {
     let mut keep = |inner: &mut dyn Iterator<Item = Value>| {
         pending.extend(inner.filter(Value::owns_values));
     };
-    match &mut value {
+    // Another thread can drop its own at the same time. Then exactly one of the
+    // two gets what is inside.
+    match value {
         Value::Array(array) => {
-            if let Some(array) = Rc::get_mut(array) {
+            if let Some(mut array) = Arc::into_inner(array) {
                 keep(&mut array.items.take());
             }
         }
         Value::Map(map) => {
-            if let Some(map) = Rc::get_mut(map) {
+            if let Some(mut map) = Arc::into_inner(map) {
                 keep(&mut std::mem::take(&mut map.entries).into_values());
             }
         }
         Value::Struct(value) => {
-            if let Some(value) = Rc::get_mut(value) {
+            if let Some(mut value) = Arc::into_inner(value) {
                 keep(&mut std::mem::take(&mut value.fields).into_iter());
             }
         }
         Value::Closure(closure) => {
-            if let Some(closure) = Rc::get_mut(closure) {
+            if let Some(mut closure) = Arc::into_inner(closure) {
                 keep(&mut std::mem::take(&mut closure.captures).into_iter());
             }
         }
         Value::Cell(cell) => {
-            if let Some(cell) = Rc::get_mut(cell) {
+            if let Some(cell) = Arc::into_inner(cell) {
                 keep(&mut std::iter::once(cell.value.replace(Value::Unset)));
             }
         }
         Value::Active(active) => {
-            if let Some(active) = Rc::get_mut(active) {
+            if let Some(mut active) = Arc::into_inner(active) {
                 keep(&mut active.take());
             }
         }
         Value::Task(task) => {
-            if let Some(task) = Rc::get_mut(task) {
+            if let Some(mut task) = Arc::into_inner(task) {
                 keep(&mut task.take().into_iter());
             }
         }
         Value::Router(router) => {
-            if let Some(router) = Rc::get_mut(router) {
+            if let Some(mut router) = Arc::into_inner(router) {
                 keep(&mut router.take());
             }
         }
@@ -526,7 +541,8 @@ impl Hash for Value {
                 | Value::Client(_)
                 | Value::Limiter(_)
                 | Value::Tools(_)
-                | Value::Pass(_) => {}
+                | Value::Pass(_)
+                | Value::Shared(_) => {}
                 Value::Task(task) => task.number.hash(state),
                 Value::Number(number) => number.hash(state),
                 Value::Boolean(boolean) => boolean.hash(state),
@@ -573,33 +589,33 @@ fn same_level<'a>(a: &'a Value, b: &'a Value, pending: &mut Vec<(&'a Value, &'a 
         (Value::Instant(a), Value::Instant(b)) => a == b,
         (Value::Duration(a), Value::Duration(b)) => a == b,
         (Value::Array(a), Value::Array(b)) => {
-            Rc::ptr_eq(a, b)
+            Arc::ptr_eq(a, b)
                 || a.items.len() == b.items.len()
                     && same_items(&mut a.items.iter().zip(b.items.iter()))
         }
         (Value::Map(a), Value::Map(b)) => {
-            Rc::ptr_eq(a, b)
+            Arc::ptr_eq(a, b)
                 || a.entries.len() == b.entries.len()
                     && a.entries.keys().eq(b.entries.keys())
                     && same_items(&mut a.entries.values().zip(b.entries.values()))
         }
         (Value::Struct(a), Value::Struct(b)) => {
-            Rc::ptr_eq(a, b)
-                || Rc::ptr_eq(&a.ty, &b.ty) && same_items(&mut a.fields.iter().zip(&b.fields))
+            Arc::ptr_eq(a, b) || a.ty.is(&b.ty) && same_items(&mut a.fields.iter().zip(&b.fields))
         }
         // Without captures there is nothing to tell two of them apart.
         (Value::Closure(a), Value::Closure(b)) => {
-            Rc::ptr_eq(a, b)
+            Arc::ptr_eq(a, b)
                 || a.function == b.function && a.captures.is_empty() && b.captures.is_empty()
         }
-        (Value::Cell(a), Value::Cell(b)) => Rc::ptr_eq(a, b),
-        (Value::Active(a), Value::Active(b)) => Rc::ptr_eq(a, b),
-        (Value::Task(a), Value::Task(b)) => Rc::ptr_eq(a, b),
-        (Value::Router(a), Value::Router(b)) => Rc::ptr_eq(a, b),
+        (Value::Cell(a), Value::Cell(b)) => Arc::ptr_eq(a, b),
+        (Value::Active(a), Value::Active(b)) => Arc::ptr_eq(a, b),
+        (Value::Task(a), Value::Task(b)) => Arc::ptr_eq(a, b),
+        (Value::Router(a), Value::Router(b)) => Arc::ptr_eq(a, b),
         (Value::Client(a), Value::Client(b)) => Arc::ptr_eq(a, b),
         (Value::Limiter(a), Value::Limiter(b)) => Arc::ptr_eq(a, b),
         (Value::Tools(a), Value::Tools(b)) => Arc::ptr_eq(a, b),
-        (Value::Pass(a), Value::Pass(b)) => Rc::ptr_eq(a, b),
+        (Value::Pass(a), Value::Pass(b)) => Arc::ptr_eq(a, b),
+        (Value::Shared(a), Value::Shared(b)) => Arc::ptr_eq(a, b),
         _ => false,
     }
 }
@@ -648,6 +664,7 @@ impl fmt::Display for Value {
                 Value::Limiter(_) => f.write_str("limiter")?,
                 Value::Tools(_) => f.write_str("tools")?,
                 Value::Pass(_) => f.write_str("pass")?,
+                Value::Shared(_) => f.write_str("shared value")?,
                 Value::Array(array) => {
                     f.write_str("[")?;
                     for (index, item) in array.items.iter().enumerate() {
@@ -709,7 +726,7 @@ pub fn live_containers() -> usize {
 impl Live {
     fn new() -> Live {
         #[cfg(debug_assertions)]
-        LIVE.set(LIVE.get() + 1);
+        LIVE.set(LIVE.get().wrapping_add(1));
         Live
     }
 }
@@ -723,6 +740,6 @@ impl Clone for Live {
 #[cfg(debug_assertions)]
 impl Drop for Live {
     fn drop(&mut self) {
-        LIVE.set(LIVE.get() - 1);
+        LIVE.set(LIVE.get().wrapping_sub(1));
     }
 }

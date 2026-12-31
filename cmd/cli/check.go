@@ -111,7 +111,7 @@ func (r *report) write(w io.Writer) error {
 	var others []string
 	for _, e := range r.Effects {
 		_, _ = fmt.Fprintf(table, "%s\t%s:%d\t%s\n", e.Name, e.File, e.Line, e.Source)
-		if e.Name != "log" && e.Name != "fs.write" && !slices.Contains(others, e.Name) {
+		if il.LearnsFromOutside(e.Name) && !slices.Contains(others, e.Name) {
 			others = append(others, e.Name)
 		}
 	}

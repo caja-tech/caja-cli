@@ -102,6 +102,13 @@ math.rand() -> Number needs rand
 math.round(Number) -> Number
 math.sqrt(Number) -> Number
 
+; startUpdate waits until no other task computes the value. Then nobody else can
+; before endUpdate, so the two always come together.
+shared.new(T) -> Shared<T> needs shared
+shared.read(Shared<T>) -> T needs shared
+shared.startUpdate(Shared<T>) -> T needs shared
+shared.endUpdate(Shared<T>, T) -> Nothing needs shared
+
 string.charAt(String, Number) -> String
 string.concat(String, String) -> String
 string.contains(String, String) -> Boolean

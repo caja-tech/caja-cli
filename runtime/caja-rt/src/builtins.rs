@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::fmt::Write;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::items::{Items, part};
 use crate::json;
@@ -25,7 +25,7 @@ pub fn signatures() -> HashMap<String, Vec<Signature>> {
     found
 }
 
-const SYSTEM_CALLS: [(&str, SystemCall); 29] = [
+const SYSTEM_CALLS: [(&str, SystemCall); 33] = [
     ("log.info", SystemCall::LogInfo),
     ("log.warn", SystemCall::LogWarn),
     ("log.error", SystemCall::LogError),
@@ -55,6 +55,10 @@ const SYSTEM_CALLS: [(&str, SystemCall); 29] = [
     ("mcp.listen", SystemCall::Offer),
     ("mcp.prepare", SystemCall::Prepare),
     ("mcp.respond", SystemCall::Respond),
+    ("shared.new", SystemCall::NewShared),
+    ("shared.read", SystemCall::ReadShared),
+    ("shared.startUpdate", SystemCall::StartUpdate),
+    ("shared.endUpdate", SystemCall::EndUpdate),
 ];
 
 pub fn system_call(name: &str) -> Option<SystemCall> {
@@ -86,7 +90,7 @@ pub fn native(name: &str) -> Option<NativeFunction> {
         "array.head" => native!(|Array(array)| one_of(array.items.first())),
         "array.last" => native!(|Array(array)| one_of(array.items.last())),
         "array.join" => native!(|Array(array), Array(other)| {
-            Rc::make_mut(array)
+            Arc::make_mut(array)
                 .items
                 .own()
                 .extend_from_slice(&other.items);
@@ -97,7 +101,7 @@ pub fn native(name: &str) -> Option<NativeFunction> {
             if let Some(crate::value::Array {
                 items: Items::Own(items),
                 ..
-            }) = Rc::get_mut(array)
+            }) = Arc::get_mut(array)
             {
                 items.pop();
                 return Ok(Array(array.clone()));
@@ -106,7 +110,7 @@ pub fn native(name: &str) -> Option<NativeFunction> {
             Ok(part(array, 0..end))
         }),
         "array.push" => native!(|Array(array), item| {
-            Rc::make_mut(array).items.push(item.clone());
+            Arc::make_mut(array).items.push(item.clone());
             Ok(Array(array.clone()))
         }),
         "array.slice" => native!(|Array(array), Value::Number(start), Value::Number(end)| {
@@ -177,7 +181,7 @@ pub fn native(name: &str) -> Option<NativeFunction> {
         "map.delete" => native!(|Map(map), key| {
             let key = map_key(key)?;
             if map.entries.contains_key(&key) {
-                Rc::make_mut(map).entries.remove(&key);
+                Arc::make_mut(map).entries.remove(&key);
             }
             Ok(Map(map.clone()))
         }),

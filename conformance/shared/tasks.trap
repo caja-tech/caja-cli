@@ -1,0 +1,4 @@
+error: index out of range: 15000 of 0 items
+at tasks.fail.fn1 (tasks.caja:54)
+at tasks.fail (tasks.caja:52)
+at tasks.afterFailure.async (tasks.caja:58)

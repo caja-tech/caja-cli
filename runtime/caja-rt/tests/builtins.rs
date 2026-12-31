@@ -1,7 +1,7 @@
 //! Built-ins, called directly. What programs see is covered by the
 //! conformance suite; these check many values against slower code.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use std::collections::HashMap;
 
@@ -316,11 +316,11 @@ fn changing_an_array_leaves_other_uses_alone() {
     let Value::Array(storage) = &array else {
         unreachable!()
     };
-    let before = Rc::as_ptr(storage);
+    let before = Arc::as_ptr(storage);
     let Value::Array(result) = call("array.push", vec![array, number(3)]).unwrap() else {
         unreachable!()
     };
-    assert_eq!(Rc::as_ptr(&result), before);
+    assert_eq!(Arc::as_ptr(&result), before);
 }
 
 /// Calls every built-in with many unusual arguments. They may fail, but not

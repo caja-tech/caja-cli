@@ -135,7 +135,7 @@ var offers = []string{
 }
 
 // findRefusals finds the lines that do more than answer a question from the
-// command line.
+// command line. Shared memory is gone with the program, so it is no reason.
 func (g *generator) findRefusals() {
 	if g.module.Oracle == "" {
 		return
@@ -147,7 +147,7 @@ func (g *generator) findRefusals() {
 		for _, use := range g.module.usesOf(function, offers) {
 			// Seen from the oracle, what the program made has no line. It has
 			// one as seen from the entry.
-			if use.Line > 0 && !isHarmless(use) && !slices.Contains(g.module.Refusals, use) {
+			if use.Line > 0 && !isHarmless(use) && use.Effect != sharedEffect && !slices.Contains(g.module.Refusals, use) {
 				g.module.Refusals = append(g.module.Refusals, use)
 			}
 		}

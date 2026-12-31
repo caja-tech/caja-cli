@@ -8,7 +8,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::io::Write;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::explain::Explainer;
 use crate::json::write_string;
@@ -45,9 +45,9 @@ pub struct Tracer<'a> {
     limit: u64,
     count: u64,
     /// The source of an instruction, by its function's address and position.
-    expressions: HashMap<(*const Function, usize), Rc<str>>,
+    expressions: HashMap<(*const Function, usize), Arc<str>>,
     /// The names of the reactive variables, by their order of creation.
-    actives: HashMap<u64, Rc<str>>,
+    actives: HashMap<u64, Arc<str>>,
     /// Keeps the events instead of writing them, for `--explain`.
     explainer: Option<Explainer<'a>>,
     /// The arguments of the built-in that is running.
@@ -59,7 +59,7 @@ pub struct Tracer<'a> {
     width: usize,
 }
 
-type Arguments = Vec<(Rc<str>, String)>;
+type Arguments = Vec<(Arc<str>, String)>;
 
 enum Event<'e> {
     Call {
@@ -76,18 +76,18 @@ enum Event<'e> {
     },
     Return {
         value: Option<String>,
-        from: Option<Rc<str>>,
+        from: Option<Arc<str>>,
         /// It is the result that a memo function gave before.
         is_kept: bool,
     },
     Branch {
-        condition: Rc<str>,
+        condition: Arc<str>,
         result: bool,
     },
     Assign {
         variable: String,
         value: String,
-        from: Option<Rc<str>>,
+        from: Option<Arc<str>>,
     },
     BuiltIn {
         name: &'e str,
@@ -473,7 +473,7 @@ impl<'a> Tracer<'a> {
     pub(crate) fn reaction(
         &mut self,
         now: &Context<'a>,
-        function: &Rc<Closure>,
+        function: &Arc<Closure>,
         arguments: &[Value],
         variable: Option<u64>,
     ) {
@@ -716,7 +716,7 @@ impl<'a> Tracer<'a> {
                 .map(|(name, value)| format!("{name} = {value}"));
             each.collect::<Vec<_>>().join(", ")
         };
-        let comment = |from: &Option<Rc<str>>| match from {
+        let comment = |from: &Option<Arc<str>>| match from {
             Some(from) => format!("  # {from}"),
             None => String::new(),
         };
@@ -896,7 +896,7 @@ impl<'a> Tracer<'a> {
     }
 
     /// Where the value of this instruction comes from, as in the source.
-    fn source_text(&mut self, place: &Place<'a>) -> Option<Rc<str>> {
+    fn source_text(&mut self, place: &Place<'a>) -> Option<Arc<str>> {
         let text = match &place.function.code[place.position] {
             // The call before this has the same text and more.
             Op::Const(..) => return None,
@@ -908,7 +908,7 @@ impl<'a> Tracer<'a> {
         Some(text)
     }
 
-    fn operand_text(&mut self, place: &Place<'a>, register: Register) -> Rc<str> {
+    fn operand_text(&mut self, place: &Place<'a>, register: Register) -> Arc<str> {
         let writer = Expressions {
             program: self.program,
             function: place.function,
@@ -920,7 +920,7 @@ impl<'a> Tracer<'a> {
     }
 
     /// The source of an instruction. Loops ask for the same ones many times.
-    fn expression(&mut self, function: &'a Function, position: usize) -> Rc<str> {
+    fn expression(&mut self, function: &'a Function, position: usize) -> Arc<str> {
         let writer = Expressions {
             program: self.program,
             function,
@@ -1227,7 +1227,7 @@ impl Expressions<'_> {
 fn named<'v>(function: &Function, given: impl Iterator<Item = &'v Value>) -> Arguments {
     let names = (0..function.parameters as Register).map(|register| {
         let name = function.variable(register).unwrap_or(CUT);
-        Rc::from(name)
+        Arc::from(name)
     });
     names.zip(given.map(value_text)).collect()
 }

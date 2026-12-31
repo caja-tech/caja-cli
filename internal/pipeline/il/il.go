@@ -34,6 +34,10 @@ const (
 	Pass     Basic = "Pass"
 )
 
+// Shared is shared memory with a value. Like the type of a variable, it is
+// never a part of another type.
+type Shared struct{ Value Type }
+
 type Array struct{ Item Type }
 
 type Map struct{ Key, Value Type }
@@ -90,6 +94,7 @@ func (t Map) String() string   { return "map[" + t.Key.String() + "]" + t.Value.
 func (t Task) String() string   { return "Task<" + t.Result.String() + ">" }
 func (t Cell) String() string   { return "Cell<" + t.Value.String() + ">" }
 func (t Active) String() string { return "Active<" + t.Value.String() + ">" }
+func (t Shared) String() string { return "Shared<" + t.Value.String() + ">" }
 
 func (t Callable) String() string {
 	var parameters []string
