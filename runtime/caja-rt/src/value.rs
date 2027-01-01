@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::http::client::Client;
 use crate::http::limits::{Limiter, Pass};
@@ -122,6 +122,9 @@ pub struct Task {
     /// The update of a shared value that started it, or 0.
     pub within: u64,
     state: Slot<TaskState>,
+    /// Whether it still runs, to know that without opening `state`. Each element
+    /// of a stream asks for it.
+    is_running: AtomicBool,
     /// Whether a failure has been raised in a task that waited.
     pub is_noticed: AtomicBool,
     _live: Live,
@@ -297,6 +300,7 @@ impl Task {
             origin,
             within,
             state: Slot::new(TaskState::Running),
+            is_running: AtomicBool::new(true),
             is_noticed: AtomicBool::new(false),
             _live: Live::new(),
         })
@@ -307,11 +311,12 @@ impl Task {
     }
 
     pub fn is_running(&self) -> bool {
-        matches!(*self.state.borrow(), TaskState::Running)
+        self.is_running.load(Ordering::Acquire)
     }
 
     pub fn settle(&self, state: TaskState) {
         self.state.replace(state);
+        self.is_running.store(false, Ordering::Release);
     }
 
     /// Takes its result, which leaves it without one.

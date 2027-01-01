@@ -958,11 +958,14 @@ impl<'a> Machine<'a> {
     /// Starts the stages that can go on, or ends the stream.
     fn advance(&mut self, stream: &Rc<Stream>) {
         for (stage, value) in stream.advance() {
-            let function = stream.stages[stage].function.clone();
-            let mut arguments = vec![value];
-            arguments.extend(held_values(&function));
+            let closure = &stream.stages[stage].function;
+            let function = &self.program.functions[closure.function];
+            // This happens for every element, so the registers get all of their
+            // space at once.
+            let mut arguments = Vec::with_capacity(function.register_count);
+            arguments.push(value);
+            arguments.extend(held_values(closure));
             let role = Role::Stage(stream.clone(), stage);
-            let function = &self.program.functions[function.function];
             // Each stage has one task at most, so this needs no limit.
             self.start(function, arguments, role);
         }
@@ -1261,7 +1264,7 @@ impl<'a> Machine<'a> {
                     if let Some(d) = d {
                         self.set(*d, update.value());
                     }
-                    self.now.update = Some(update);
+                    self.now.update = Some(Box::new(update));
                     self.now.within = number;
                 }
                 // The compiler names these lines, so nobody gets this far.
@@ -2223,12 +2226,12 @@ impl<'a> Machine<'a> {
     }
 }
 
-#[inline]
 /// What a function that computes a shared value can't do.
 fn not_in_update(what: &str) -> String {
     format!("{what} isn't allowed in the function of shared.update, which can only compute")
 }
 
+#[inline]
 fn calculate(operation: Arithmetic, a: Number, b: Number) -> Result<Value, String> {
     let result = match operation {
         Arithmetic::Add => a.checked_add(b),

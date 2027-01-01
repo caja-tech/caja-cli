@@ -45,8 +45,9 @@ pub struct Context<'a> {
     /// Set while another thread goes on with it. The rest is then as it was
     /// before.
     pub away: Option<Box<Away>>,
-    /// Set while it computes a new shared value.
-    pub update: Option<Update>,
+    /// Set while it computes a new shared value. Few tasks do, and all are moved
+    /// around, so it only takes the space of a pointer.
+    pub update: Option<Box<Update>>,
     /// The update of a shared value that it helps with, or has itself. Others
     /// wait for that, so it can only compute. 0 for none.
     pub within: u64,
@@ -180,7 +181,7 @@ impl<'a> Scheduler<'a> {
             if let Some(register) = register {
                 context.registers[context.frame.base + register as usize] = update.value();
             }
-            context.update = Some(update);
+            context.update = Some(Box::new(update));
             context.within = number;
             self.ready.push_back(context);
         }
