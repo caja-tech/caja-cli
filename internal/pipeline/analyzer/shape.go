@@ -93,7 +93,7 @@ func (a *Analyzer) analyzeShapeExpression(n *ast.ShapeExpression) symbol.Symbol 
 	}
 	if len(function.TypeParameters) > 0 {
 		types := a.resolveTypeArguments(n.Token, function, n.TypeArguments)
-		function = substituteTypes(function, types).(*symbol.FunctionSymbol)
+		function = symbol.Substitute(function, types).(*symbol.FunctionSymbol)
 	}
 	shaped := Shaped{Name: n.Name.Value, Type: function, Function: entry.Function}
 	if entry.IsImport {
@@ -134,7 +134,7 @@ func (a *Analyzer) shapeOfType(n *ast.ShapeExpression, name string, typ symbol.S
 				return fail("'%s' isn't a declared type", argument)
 			}
 		}
-		shaped.Type = substituteTypes(typ, types)
+		shaped.Type = symbol.Substitute(typ, types)
 		if generic != nil {
 			shaped.Name = shaped.Type.String()
 		}

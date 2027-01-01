@@ -180,7 +180,7 @@ func (a *Analyzer) findTypeSymbolInTypesRaw(typeName string) (symbol.Symbol, boo
 						inferredTypes[typeParams[i]] = argSym
 					}
 					
-					return substituteTypes(aliasSym, inferredTypes), allOk
+					return symbol.Substitute(aliasSym, inferredTypes), allOk
 				}
 			}
 			return symbol.AnySymbol(), false

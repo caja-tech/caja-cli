@@ -18,5 +18,6 @@ Defines the symbol-table type hierarchy that `analyzer` builds while walking the
 
 ## Gotchas / invariants
 
+- A type parameter (`GenericSymbol`) has the type `GENERIC_OBJ`, not `ANY_OBJ`: nothing is known about its values, so it only fits itself, while `ANY_OBJ` fits everywhere. That holds inside of the function that declares it. Outside, a call replaces it (`Substitute`), and `FunctionSymbol.Opened` makes it Any where nothing says yet what it stands for.
 - Some symbols are *wrappers* that forward `Type()` calls to an underlying symbol — notably nullable and async symbols. Any code that switches on `sym.Type()` to decide behavior (as `typeFor` in `il/generate.go` does) must check for these wrapper interfaces (`NullableSymbol`, `AsyncSymbol`) **first**, before falling through to a generic `Type()` switch, or it will silently treat a `Nullable<Number>` as a plain `Number`.
 - This package defines *what a type is*, not *how it behaves when a program runs* — that is in `runtime/`, and [IL.md](../../../../docs/runtime/IL.md) specifies it.

@@ -52,6 +52,7 @@ func inferTypes(expected symbol.Symbol, actual symbol.Symbol, inferred map[strin
 	// If expected is a FunctionSymbol
 	if expFn, ok := expected.(*symbol.FunctionSymbol); ok {
 		if actFn, ok := actual.(*symbol.FunctionSymbol); ok {
+			actFn = actFn.Opened()
 			if expFn.Arity() != actFn.Arity() {
 				return fmt.Errorf("arity mismatch")
 			}
@@ -95,14 +96,6 @@ func inferTypes(expected symbol.Symbol, actual symbol.Symbol, inferred map[strin
 	return nil
 }
 
-// substituteTypes replaces all GenericSymbols in the target with their bound concrete types.
-func substituteTypes(target symbol.Symbol, inferred map[string]symbol.Symbol) symbol.Symbol {
-	if len(inferred) == 0 {
-		return target
-	}
-	return substituteTypesWithVisited(target, inferred, make(map[symbol.Symbol]symbol.Symbol))
-}
-
 // resolveTypeArguments returns the types written for the type parameters of
 // function, which must be as many.
 func (a *Analyzer) resolveTypeArguments(token lexer.Token, function *symbol.FunctionSymbol, names []string) map[string]symbol.Symbol {
@@ -136,7 +129,7 @@ func (a *Analyzer) analyzeGenericIdentifier(n *ast.GenericIdentifier) symbol.Sym
 		return symbol.AnySymbol()
 	}
 	types := a.resolveTypeArguments(n.Token, function, n.TypeArguments)
-	return substituteTypes(function, types)
+	return symbol.Substitute(function, types)
 }
 
 // instantiate replaces the type parameters of function in part, one of its own
@@ -150,92 +143,5 @@ func instantiate(part symbol.Symbol, function *symbol.FunctionSymbol, inferred m
 		all[param] = symbol.AnySymbol()
 	}
 	maps.Copy(all, inferred)
-	return substituteTypes(part, all)
-}
-
-func substituteTypesWithVisited(target symbol.Symbol, inferred map[string]symbol.Symbol, visited map[symbol.Symbol]symbol.Symbol) symbol.Symbol {
-	if target == nil {
-		return nil
-	}
-
-	if cached, ok := visited[target]; ok {
-		return cached
-	}
-
-	if gen, ok := target.(*symbol.GenericSymbol); ok {
-		if concrete, exists := inferred[gen.Name]; exists {
-			return concrete
-		}
-		// If not found, leave it as Any or as is
-		return symbol.AnySymbol()
-	}
-
-	if arr, ok := target.(*symbol.ArraySymbol); ok {
-		return symbol.NewArraySymbol(substituteTypesWithVisited(arr.ElementSymbol(), inferred, visited))
-	}
-
-	if m, ok := target.(*symbol.MapSymbol); ok {
-		return symbol.NewMapSymbol(substituteTypesWithVisited(m.Key, inferred, visited), substituteTypesWithVisited(m.Value, inferred, visited))
-	}
-
-	if fn, ok := target.(*symbol.FunctionSymbol); ok {
-		var newParams []symbol.Symbol
-		for _, p := range fn.ParamTypes() {
-			newParams = append(newParams, substituteTypesWithVisited(p, inferred, visited))
-		}
-		return symbol.NewFunctionSymbol("", fn.Name, fn.ParamNames, nil, fn.Arity(), newParams, substituteTypesWithVisited(fn.ReturnType(), inferred, visited))
-	}
-
-	if nullType, ok := target.(*symbol.NullableSymbol); ok {
-		return &symbol.NullableSymbol{Underlying: substituteTypesWithVisited(nullType.Underlying, inferred, visited)}
-	}
-
-	if instance, ok := target.(*symbol.StructInstanceSymbol); ok {
-		return symbol.NewStructInstanceSymbol(substituteTypesWithVisited(instance.Def, inferred, visited).(*symbol.StructDefSymbol))
-	}
-
-	if structDef, ok := target.(*symbol.StructDefSymbol); ok {
-		if len(structDef.TypeParameters) == 0 && len(structDef.InstantiatedTypes) == 0 {
-			return structDef
-		}
-
-		newStruct := &symbol.StructDefSymbol{
-			Name:           structDef.Name,
-			TypeParameters: nil, // fully instantiated
-			Fields:         make(map[string]symbol.StructFieldSymbol),
-			FilePath:       structDef.FilePath,
-			Generic:        structDef.Generic,
-		}
-		visited[target] = newStruct
-		for _, typeArg := range structDef.InstantiatedTypes {
-			newStruct.InstantiatedTypes = append(newStruct.InstantiatedTypes, substituteTypesWithVisited(typeArg, inferred, visited))
-		}
-		if len(structDef.TypeParameters) > 0 {
-			newStruct.Generic = structDef
-			isItself := true
-			for _, tp := range structDef.TypeParameters {
-				if typeArg, exists := inferred[tp]; exists {
-					newStruct.InstantiatedTypes = append(newStruct.InstantiatedTypes, typeArg)
-					generic, isGeneric := typeArg.(*symbol.GenericSymbol)
-					isItself = isItself && isGeneric && generic.Name == tp
-				}
-			}
-			if isItself {
-				// As in a field of the struct's own type, which is resolved
-				// before the definition has all its fields.
-				newStruct.Fields = structDef.Fields
-				return newStruct
-			}
-		}
-
-		for name, field := range structDef.Fields {
-			newStruct.Fields[name] = symbol.StructFieldSymbol{
-				Type:       substituteTypesWithVisited(field.Type, inferred, visited),
-				IsConstant: field.IsConstant,
-			}
-		}
-		return newStruct
-	}
-
-	return target
+	return symbol.Substitute(part, all)
 }

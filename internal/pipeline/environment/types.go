@@ -6,6 +6,7 @@ type ObjectType string
 
 const (
 	ANY_OBJ          ObjectType = "Any"
+	GENERIC_OBJ      ObjectType = "a type parameter"
 	NUMBER_OBJ       ObjectType = "Number"
 	STRING_OBJ       ObjectType = "String"
 	BOOLEAN_OBJ      ObjectType = "Boolean"

@@ -52,6 +52,10 @@ func (fs *FunctionSymbol) Equals(other Symbol) bool {
 		return true
 	}
 
+	if len(fs.TypeParameters) > 0 || len(otherSymbol.TypeParameters) > 0 {
+		return fs.Opened().Equals(otherSymbol.Opened())
+	}
+
 	if fs.symbolType != otherSymbol.symbolType {
 		return false
 	}

@@ -1032,7 +1032,7 @@ func (a *Analyzer) analyzeStructLiteral(n *ast.StructLiteral) symbol.Symbol {
 				}
 				inferred[structDef.TypeParameters[i]] = resolvedArg
 			}
-			structDef = substituteTypes(structDef, inferred).(*symbol.StructDefSymbol)
+			structDef = symbol.Substitute(structDef, inferred).(*symbol.StructDefSymbol)
 		}
 	} else if len(structDef.TypeParameters) > 0 {
 		a.reportError(n.Token, fmt.Sprintf("type error: missing type arguments for generic struct '%s'", n.StructName))
@@ -2339,7 +2339,7 @@ func (a *Analyzer) checkOpenTypes(n *ast.InfixExpression, left, right symbol.Sym
 		}
 		a.reportError(n.Token, fmt.Sprintf("type error: operator '%s' can't be used with values of type %s, because it can stand for any type. Suggestion: %s", n.Operator, open, suggestion))
 		return symbol.AnySymbol()
-	case "and", "or":
+	case "and", "or", "xor":
 		a.reportError(n.Token, fmt.Sprintf("type error: operator '%s' requires two Booleans, got %s and %s", n.Operator, left, right))
 		return symbol.NewBasicSymbol(environment.BOOLEAN_OBJ)
 	}
@@ -2634,9 +2634,9 @@ func (a *Analyzer) analyzeCallExpression(n *ast.CallExpression) symbol.Symbol {
 		var expectedArgType symbol.Symbol
 		if fnSymbol != nil && i < len(fnSymbol.ParamTypes()) {
 			expectedArgType = fnSymbol.ParamTypes()[i]
-			if _, isFunction := arg.(*ast.FunctionLiteral); isFunction && len(fnSymbol.TypeParameters) > 0 {
-				// What the arguments before it say about the types, for the
-				// ones that it leaves out.
+			if len(fnSymbol.TypeParameters) > 0 {
+				// What the arguments before it say about the types, for a
+				// function that leaves some out, or an empty list.
 				known := maps.Clone(inferredTypes)
 				if !hasTypeArguments {
 					for j, before := range argsToCheck[:i] {
@@ -2712,7 +2712,7 @@ func (a *Analyzer) analyzeCallExpression(n *ast.CallExpression) symbol.Symbol {
 		if i < len(fnSymbol.ParamTypes()) && !isDefault(argsToCheck[i]) {
 			expectedType := fnSymbol.ParamTypes()[i]
 			if !instantiate(expectedType, fnSymbol, inferredTypes).Equals(argSymbol) {
-				finalExpected := substituteTypes(expectedType, inferredTypes)
+				finalExpected := symbol.Substitute(expectedType, inferredTypes)
 				a.reportError(n.Token, fmt.Sprintf("type error: argument %d expected %s, got %s", i+1, finalExpected.String(), argSymbol.String()))
 			}
 		}

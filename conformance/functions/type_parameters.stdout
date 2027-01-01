@@ -1,0 +1,27 @@
+[INFO] text x and y
+[INFO] equal [false, true, true, false]
+[INFO] JSON ["x","y"]
+[INFO] lists 2
+[INFO] stream [true, false]
+[INFO] conditions x
+[INFO] struct true
+[INFO] other functions [x, y, x]
+[INFO] given on [true, false]
+[INFO] in a map x
+[INFO] nothing yet true
+[INFO] something y
+[INFO] text 1 and 1
+[INFO] equal [true, true, false, false]
+[INFO] JSON [1,1]
+[INFO] lists 2
+[INFO] stream [true, true]
+[INFO] conditions 1
+[INFO] struct true
+[INFO] other functions [1, 1, 1]
+[INFO] given on [true, true]
+[INFO] in a map 1
+[INFO] nothing yet true
+[INFO] something 1
+[INFO] as a value 4
+[INFO] as an argument [1, 2]
+[INFO] an empty branch [1]

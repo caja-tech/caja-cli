@@ -88,7 +88,7 @@ func (a *Analyzer) ufcsCandidates(methodName string, receiverType symbol.Symbol)
 		if len(fnSym.ParamTypes()) == 0 || seen[fnSym] || modules[modulePath] {
 			return
 		}
-		if !acceptsReceiver(fnSym.ParamTypes()[0], receiverType) {
+		if !acceptsReceiver(fnSym.Opened().ParamTypes()[0], receiverType) {
 			return
 		}
 		seen[fnSym] = true
@@ -218,8 +218,7 @@ func (a *Analyzer) resolveStructReceiverUFCS(n *ast.PropertyExpression, structDe
 // struct's own same-named function field.
 //
 // It drops "blanket" candidates — ones whose first parameter is an
-// unconstrained generic, so its Type() is ANY_OBJ and Equals matches every
-// receiver. cast.to and http.toJSON are exactly this shape, so without the
+// unconstrained generic, so it takes every receiver. cast.to and http.toJSON are exactly this shape, so without the
 // demotion a struct with a field named `to` in any file that imports cast
 // would suddenly be ambiguous. A struct's own field beats a function that
 // matches everything (the "inherent member wins over a blanket impl" rule);
@@ -228,7 +227,7 @@ func (a *Analyzer) structUFCSCandidates(methodName string, receiverType symbol.S
 	all := a.ufcsCandidates(methodName, receiverType)
 	specific := make([]ufcsCandidate, 0, len(all))
 	for _, c := range all {
-		if c.fn.ParamTypes()[0].Type() == environment.ANY_OBJ {
+		if c.fn.Opened().ParamTypes()[0].Type() == environment.ANY_OBJ {
 			continue
 		}
 		specific = append(specific, c)
@@ -244,7 +243,7 @@ func (a *Analyzer) structUFCSCandidates(methodName string, receiverType symbol.S
 // actually declares type parameters, which is why this does too: a struct
 // field's function type never has TypeParameters, so inferring against one
 // would bind a stray generic freely and claim a match that isn't there.
-// inferTypes/substituteTypes are pure and report nothing, so this is
+// inferTypes/Substitute are pure and report nothing, so this is
 // side-effect free.
 func callMatches(fn *symbol.FunctionSymbol, argSymbols []symbol.Symbol, literal *ast.FunctionLiteral) bool {
 	params := fn.ParamTypes()
@@ -274,7 +273,7 @@ func callMatches(fn *symbol.FunctionSymbol, argSymbols []symbol.Symbol, literal 
 		}
 	}
 	for i, param := range params {
-		if !substituteTypes(param, inferred).Equals(argSymbols[i]) {
+		if !symbol.Substitute(param, inferred).Equals(argSymbols[i]) {
 			return false
 		}
 	}
@@ -600,7 +599,7 @@ func (a *Analyzer) UFCSMethodsFor(receiverType symbol.Symbol) []UFCSMethod {
 		if fnSym == nil || len(fnSym.ParamTypes()) == 0 || seen[fnSym] {
 			return
 		}
-		if !acceptsReceiver(fnSym.ParamTypes()[0], receiverType) {
+		if !acceptsReceiver(fnSym.Opened().ParamTypes()[0], receiverType) {
 			return
 		}
 		seen[fnSym] = true
