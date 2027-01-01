@@ -1,6 +1,6 @@
 # @caja/test: checks for Caja programs
 
-**Status:** agreed. All three questions at the end are decided as proposed.
+**Status:** implemented, in [test](../../test/README.md).
 
 ## The goal
 
@@ -43,7 +43,7 @@ failed  Prices: a total stays below 100
 1 passed, 2 failed
 ```
 
-The layout of this output is what we want. The small version writes plain `log` lines.
+`report` writes these as `log` lines, so each starts with `[INFO]` or `[ERROR]`. `caja test` shows them below the name of the file.
 
 ## The functions
 
@@ -68,7 +68,7 @@ The command only runs programs and looks at their exit codes. It doesn't know th
 
 ## What Caja needs for it
 
-**1. A way to end with a failure.** The small version ends with exit code 0 even if tests failed, because a program can't choose that. Proposal: a built-in `program.fail("2 tests failed")`, which prints the text as an error and ends with exit code 1. Programs of other kinds can use it too.
+**1. A way to end with a failure.** The small version ends with exit code 0 even if tests failed, because a program couldn't choose that. The built-in `program.fail("2 tests failed")` prints the text as an error and ends with exit code 1. Programs of other kinds can use it too.
 
 **2. The command `caja test`.**
 
@@ -78,7 +78,7 @@ The command only runs programs and looks at their exit codes. It doesn't know th
 - **It can't check that something fails** with an error, for the same reason. Rules that return `false` or `nil` can be checked.
 - **No line numbers** for a failed check. The name of the test has to be enough.
 
-The first two would go away if a block could be a function that runs later. That changes the language, so it isn't part of this proposal.
+The first would be better if each test were a function that runs later: the report could go as far as the error, and name the test. Caja has such blocks, as in `test("a") => { return [expect(1, toBe: 1)] }`, but every test would need the `return` and the list. To go on after an error, or to check for one, a program would also need a way to catch it.
 
 ## Decided
 

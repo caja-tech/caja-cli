@@ -811,6 +811,20 @@ impl<'a> Machine<'a> {
         let _ = sender.send(response);
     }
 
+    /// Ends the whole program, because it says so. The message is for whoever
+    /// started it, so it has no calls.
+    fn give_up(&mut self, message: String) -> Stop {
+        let calls = Calls::default();
+        let failure = Failure { message, calls };
+        if self.host.is_beside {
+            eprintln!("{}", failure.into_trap());
+            std::process::exit(1);
+        }
+        self.given_up = Some(failure);
+        self.pause();
+        Stop::Parked
+    }
+
     /// Reports what went wrong with a request, and tells the client that
     /// something did. An agent also learns what, so that it can ask again.
     fn refuse(&mut self, reply: &Reply, failure: Failure) {
@@ -1272,8 +1286,6 @@ impl<'a> Machine<'a> {
                     let name = crate::builtins::system_name(*call);
                     return Err(format!("{name} isn't allowed while answering a question"));
                 }
-                // Its text is for whoever started the program, so it has no
-                // calls. Nobody can go on after that.
                 Op::System(_, SystemCall::RefuseOption, arguments) => {
                     let (name, reason) = (self.get(arguments[0]), self.get(arguments[1]));
                     let name = name.to_string();
@@ -1281,10 +1293,11 @@ impl<'a> Machine<'a> {
                         Some(file) => format!("--{name} {}: {reason}", file.path),
                         None => format!("--{name}: {reason}"),
                     };
-                    let calls = Calls::default();
-                    self.given_up = Some(Failure { message, calls });
-                    self.pause();
-                    return Ok(Stop::Parked);
+                    return Ok(self.give_up(message));
+                }
+                Op::System(_, SystemCall::Fail, arguments) => {
+                    let reason = self.get(arguments[0]).to_string();
+                    return Ok(self.give_up(reason));
                 }
                 Op::System(_, SystemCall::Sleep, arguments) => {
                     self.act(SystemCall::Sleep, arguments, |_| Ok(()))?;
@@ -2017,6 +2030,7 @@ impl<'a> Machine<'a> {
             | SystemCall::Serve
             | SystemCall::Offer
             | SystemCall::RefuseOption
+            | SystemCall::Fail
             | SystemCall::Respond
             | SystemCall::Attempt
             | SystemCall::Send

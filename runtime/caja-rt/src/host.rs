@@ -59,6 +59,9 @@ pub struct Host<'a> {
     pub(crate) tape: Option<&'a mut Tape>,
     /// What a server may use to answer its requests. `None` if only this one.
     pub(crate) threads: Option<Threads>,
+    /// Whether the program itself runs on another thread, which this one can't
+    /// end.
+    pub(crate) is_beside: bool,
     /// Whether another program will take over once the source changes.
     pub(crate) is_watched: bool,
     /// The files that whoever started the program named, by their option.
@@ -85,6 +88,7 @@ impl<'a> Host<'a> {
             random: None,
             tape: None,
             threads: None,
+            is_beside: false,
             is_watched: false,
             options: Options::new(),
             notes: None,
@@ -112,6 +116,7 @@ impl<'a> Host<'a> {
     /// The host of another thread.
     pub(crate) fn with_shared(output: &'a mut dyn Write, shared: Shared) -> Host<'a> {
         Host {
+            is_beside: true,
             export_path: shared.export_path,
             export_file: shared.export_file,
             started: shared.started,

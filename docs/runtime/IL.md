@@ -310,6 +310,7 @@ A built-in is `native` or `sys`, and never both. The split is what makes a progr
 | `mcp` | `mcp.listen` |
 | `shared` | `shared.new`, `shared.read`, `shared.startUpdate`, `shared.endUpdate` |
 | `options` | `options.file`, `options.refuse` |
+| `program` | `program.fail` |
 | `restart` | `restart.kept`, `restart.keep`, `restart.replace`, `restart.tell` |
 
 The verifier rejects a `sys` call whose effect isn't listed in `.needs`. `.needs` can list more than the program uses.
@@ -346,6 +347,10 @@ A built-in used as a value, as in `let up = string.toUpper`, becomes a function 
 - An update makes a new value, and whoever has read the old one keeps that. For a list, only the list itself is copied, and not what is in it: about 1 ms for 100,000 elements.
 - In Caja, only a constant at the top level can have this type, and only `shared.read` and `shared.update` can use it. Its value has to be data of a known type: no functions, tasks, routers or `Any`.
 - A trace shows it like other built-ins. A recording doesn't mention it, because a replay does the same.
+
+### The end of a program
+
+`program.fail(%reason)` ends the program with exit code 1 and `error: reason`, without a list of calls. That counts for the whole program, also from a task, a stream or a request to a server.
 
 ### Options of a program
 

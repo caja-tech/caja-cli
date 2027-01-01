@@ -121,7 +121,27 @@ caja build -f <file.caja>
 - `--os`, `--arch` (Optional): Build for another system: `linux`, `darwin` or `windows`, on `amd64` or `arm64`.
 - `--emit-il` (Optional): Also write the program in Caja's readable intermediate language, which `caja start <file.cajail>` runs.
 
-### 5. Check Version
+### 5. Test a Script
+Run every script whose name ends with `.test.caja`, in this folder and below it. [`@caja/test`](test/README.md) has the functions to write them with.
+
+```bash
+caja test
+caja test cart.test.caja
+```
+```
+ok      cart.test.caja
+failed  shop/prices.test.caja
+    [ERROR] failed Prices: a discount is taken off the price
+        expected 99, got 100
+    error: 1 of 1 tests failed
+
+1 of 2 files failed
+```
+- `-v, --verbose` (Optional): Show what the tests print also if they pass.
+
+The exit code is 1 if a script fails: with `program.fail("reason")`, with another error, or because it doesn't compile.
+
+### 6. Check Version
 Retrieve the currently installed version of the Caja CLI.
 
 ```bash

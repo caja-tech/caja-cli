@@ -1,0 +1,63 @@
+# The library checks itself: a check is a value, so its problem can be compared.
+
+import "array"
+import { test, suite, expect, expectNot, expectTrue, always, report } from "../index"
+
+type Item struct {
+	name String
+	price Number
+}
+const mug = Item { name: "Mug", price: 12.5 }
+const find = fn(n: Number) -> Number? { return if (n > 0) { n } else { nil } }
+const itself = fn(n: Number) -> Number { return n }
+const itemOf = fn(n: Number) -> Item { return Item { name: "Item ${n}", price: n } }
+const nothing: [Number] = []
+
+const comparing = suite("Comparing") {
+	test("equal values") {
+		expect(1 + 1, toBe: 2)
+		expect(0.1 + 0.2, toBe: 0.3)
+		expect("a", toBe: "a")
+		expect(mug, toBe: Item { price: 12.5, name: "Mug" })
+		expect([mug], toBe: [mug])
+		expect({"a": 1, "b": 2}, toBe: {"b": 2, "a": 1})
+		expect(array.tail([1]), toBe: [])
+	}
+	test("values that can be nil") {
+		expect(find(3), toBe: 3)
+		expect(find(0), toBe: nil)
+		expectNot(find(3), toBe: nil)
+		expect(expect(find(0), toBe: 3).problem, toBe: "expected 3, got nil")
+	}
+	test("other values") {
+		expect(expect(1, toBe: 2).problem, toBe: "expected 2, got 1")
+		expect(expect(nothing, toBe: [1]).problem, toBe: "expected [1], got []")
+		expect(expectNot(1, toBe: 1).problem, toBe: "expected anything but 1")
+		expect(expectNot(1, toBe: 2).problem, toBe: nil)
+	}
+	test("conditions") {
+		expect(expectTrue(true).problem, toBe: nil)
+		expect(expectTrue(false).problem, toBe: "expected true, got false")
+		expect(expectTrue(false, because: "the cart is empty").problem, toBe: "the cart is empty")
+	}
+}
+
+const samples = suite("Samples") {
+	test("start with 0") {
+		expect(always(itself, n => n > 0).problem, toBe: "sample 0 breaks it: 0")
+	}
+	test("are 100 if nothing else is said") {
+		expect(always(itself, n => n < 100).problem, toBe: nil)
+		expect(always(itself, n => n < 99).problem, toBe: "sample 99 breaks it: 99")
+		expect(always(itself, n => n < 99, samples: 99).problem, toBe: nil)
+	}
+	test("are shown") {
+		expect(always(itemOf, item => item.price < 2).problem, toBe: "sample 2 breaks it: Item { name: Item 2, price: 2 }")
+	}
+	test("can be many") { always(itself, n => n >= 0, samples: 50000) }
+	test("have to be there") {
+		expect(always(itself, n => n >= 0, samples: 0).problem, toBe: "there are no samples to try")
+	}
+}
+
+report([comparing, samples])

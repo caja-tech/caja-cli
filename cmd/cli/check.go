@@ -48,6 +48,7 @@ something outside of the script, without running it:
   http      answers or sends requests
   redis     connects to Redis
   mcp       offers tools to agents
+  program   ends the script with a failure
 
 It only reports. To run a script that you don't trust, use a container or
 another sandbox.`,

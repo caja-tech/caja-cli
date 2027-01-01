@@ -182,7 +182,7 @@ func IsRepeatable(uses []Use) bool {
 // LearnsFromOutside tells whether a program can get something from an effect
 // that it doesn't have itself.
 func LearnsFromOutside(effect string) bool {
-	return effect != "log" && effect != "fs.write" && effect != sharedEffect
+	return effect != "log" && effect != "fs.write" && effect != "program" && effect != sharedEffect
 }
 
 // effectsOf is a function that returns the effects of another one, as texts.

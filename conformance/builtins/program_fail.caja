@@ -1,0 +1,10 @@
+import "log"
+import "program"
+
+const half = fn(n: Number) -> Number {
+	if (n % 2 == 1) { program.fail("${n} is odd") }
+	return n / 2
+}
+log.info("half of 4", half(4))
+log.info("half of 3", half(3))
+log.info("never", 1)

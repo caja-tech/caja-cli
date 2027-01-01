@@ -44,9 +44,9 @@ struct StructInfo<'a> {
     fields: &'a [syntax::Variable],
 }
 
-const EFFECTS: [&str; 11] = [
+const EFFECTS: [&str; 12] = [
     "log", "time", "rand", "fs.read", "fs.write", "http", "redis", "mcp", "shared", "options",
-    "restart",
+    "restart", "program",
 ];
 
 /// Everything a function body can refer to.

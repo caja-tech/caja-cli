@@ -43,12 +43,13 @@ Programs run on a runtime written in Rust, so users need no other tools. Read [d
 - **[runtime](runtime)** — the Rust workspace: reader, verifier and interpreter. Run `cargo test` from inside it. `fuse.rs` joins instructions while loading, to run faster. `items.rs` lets a part of an array use the memory of the whole. `trace.rs` writes the events of `--trace`, `explain.rs` finds the causes for `--explain`, `recording.rs` has `--record` and `--replay`, `workers.rs` the threads of a server, and `errands.rs` those that compute for tasks. `jobs.rs` ends a task and everything it started, after a time limit or when it is cancelled. `restart.rs` has what a program leaves for the next one with `--watch`. `memory.rs` has the memory that threads share, and whose turn it is to change it. `ask.rs` reads a question from the command line and prints the answer, `mcp.rs` has the protocol for agents, for `mcp.listen` and `mcp.handler`, and `http/guard.rs` decides who may ask a server.
 - **[domain](domain/README.md)** — the npm package `@caja/domain`, written in Caja: what a domain is, how questions are answered, the tools of `exposeMCP`, the routes of `exposeHTTP`, and the universe that both keep in memory. `il/oracle.go` relies on its `Domain`, `answer`, `rule`, `law`, `action`, `generator` and `description`; change both together, with the version in both.
 - **[collections](collections/README.md)** — the npm package `@caja/collections`, in ordinary Caja: sets, dictionaries, stacks, queues and functions for lists. Its tests are the programs in `collections/tests`, which `conformance/collections_test.go` runs. It will move to a repository of its own, so nothing here may depend on it.
+- **[test](test/README.md)** — the npm package `@caja/test`, in ordinary Caja: checks for programs. `caja test` runs them without knowing it. Its own tests are in `test/tests`, and `conformance/test_library_test.go` runs those. [docs/test/DESIGN.md](docs/test/DESIGN.md) says why it is as it is. It will move to a repository of its own too.
 - **[benchmarks](benchmarks/main.go)** — `go run ./benchmarks` measures the speed of the runtime, and compares it with another one.
 - **[conformance](conformance/README.md)** — programs with hand-written expected results, and all other tests that run whole programs.
 
 ## The composition root and the client
 
-- **[cmd/cli](cmd/cli/CLAUDE.md)** — the Cobra-based `caja` binary: `init`, `run`, `ask`, `check`, `build`, `serve`, `listen`, `lsp` subcommands, wiring together everything above.
+- **[cmd/cli](cmd/cli/CLAUDE.md)** — the Cobra-based `caja` binary: `init`, `run`, `test`, `ask`, `check`, `build`, `serve`, `listen`, `lsp` subcommands, wiring together everything above.
 - **[editors](editors/CLAUDE.md)** — the VS Code extension (TypeScript, not Go). Talks to `internal/lsp` indirectly by spawning `caja lsp` as a subprocess over stdio.
 
 ## Orienting yourself

@@ -1,0 +1,9 @@
+{
+  "name": "@caja/test",
+  "version": "0.1.0",
+  "description": "Checks for Caja programs: compare values, and try a rule on many samples.",
+  "main": "index.caja",
+  "files": [
+    "index.caja"
+  ]
+}

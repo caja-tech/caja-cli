@@ -135,6 +135,7 @@ pub enum SystemCall {
     Attempt,
     OptionFile,
     RefuseOption,
+    Fail,
     Kept,
     Keep,
     ReplaceKept,

@@ -107,6 +107,9 @@ math.sqrt(Number) -> Number
 options.file(String) -> String? needs options
 options.refuse(String, String) -> Nothing needs options
 
+; Ends the program with an error that it found itself.
+program.fail(String) -> Nothing needs program
+
 ; Texts for the program that takes over when the source changes. In the function
 ; of shared.update, they count once the shared value has changed.
 restart.keep(String, String) -> Nothing needs restart
