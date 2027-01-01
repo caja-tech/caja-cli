@@ -4,4 +4,6 @@
 [INFO] not true
 [INFO] eq false
 [INFO] chained true
+[INFO] or first false
+[INFO] and first true
 [INFO] in a condition true

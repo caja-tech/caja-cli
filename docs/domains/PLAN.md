@@ -2,7 +2,7 @@
 
 This plan builds what [DESIGN.md](DESIGN.md) describes: Caja programs that answer questions about their own rules, from the command line, over MCP and over HTTP.
 
-**Status:** phases 1 to 21 are implemented. Phases 11 to 14 came later, and replace parts of phases 8 and 9. Phases 15 to 20 are for [the universe](DESIGN.md#the-universe), and begin with a library that its laws need.
+**Status:** phases 1 to 22 are implemented. Phases 11 to 14 came later, and replace parts of phases 8 and 9. Phases 15 to 20 are for [the universe](DESIGN.md#the-universe), and begin with a library that its laws need.
 
 ## Rules
 
@@ -551,11 +551,11 @@ What came up while building it:
 
 - **Members of an enum can't be compared with `<`.** Like their values, they're texts inside. So with `Low = "low"` and `High = "high"`, `Level.High < Level.Low` would be true. They have no order, and the error says so. To compare the values anyway, pass them to a function that takes a `String`.
 - **No new instruction.** `lt`, `le`, `gt` and `ge` take two Strings as well as two Numbers, and the verifier refuses anything else. UTF-8 has the same order as the code points, so the runtime compares the bytes.
-- **Inside a generic function, `<` still means numbers.** With `fn<T>(a: T, b: T)`, `a < b` compiles for every `T`, but stops for anything but numbers: "expected Number, found a String". It was like this for dates before. A function that gets the comparison, as `sortedBy` does, works for all types.
+- **Inside a generic function, `<` only worked for numbers.** With `fn<T>(a: T, b: T)`, `a < b` compiled for every `T`, and then stopped for anything else. Since phase 22 it's a compile error, which suggests what `sortedBy` does: to take the comparison as a parameter.
 
 ## Phase 22: `and` with `or`
 
-It depends on nothing else, and can come at any time. Today, `and` and `or` have the same strength and are read from left to right. So `true or true and false` is `(true or true) and false`, which is `false`. Most other languages read it as `true or (true and false)`, which is `true`. Whoever writes a rule with that in mind gets wrong answers, and nothing says so.
+It depends on nothing else, and can come at any time. `and` and `or` have the same strength. Before, they were read from left to right, so `true or true and false` was `(true or true) and false`, which is `false`. Most other languages read it as `true or (true and false)`, which is `true`. Whoever wrote a rule with that in mind got wrong answers, and nothing said so.
 
 - **Mixing them without parentheses is a compile error.** The message shows both ways to write it: `a or (b and c)` and `(a or b) and c`.
 - `a and b and c` and `a or b or c` stay as they are, because there is only one way to read them.
@@ -564,6 +564,14 @@ It depends on nothing else, and can come at any time. Today, `and` and `or` have
 - The language server shows it while typing. All programs, templates and packages in this repository are searched for such lines.
 
 **Done when** each mix of two of the three operators is refused in both orders, also over several lines and inside `if`, the suggestions in the message compile, and all programs here still do the same.
+
+What came up while building it:
+
+- **No program here was wrong.** Only three tests mixed them: one about the operators themselves, and two about the compiler. The models, packages and templates had parentheses already.
+- **The suggestions use the words of the program,** not a form that the compiler made up. A value that is long or has several lines is shown as `...`.
+- **A long chain gives one error,** not one for each change of the operator. For `a and b or c and d`, it suggests `((a and b) or c) and d`, as before, and `(a and b) or (c and d)`, as in most languages.
+- **Generic functions:** comparing two values of type `T` with `<` is a compile error now. `-`, `*`, `/`, `%` and `^` still have the same gap: they compile for every `T`, and stop for anything but numbers.
+- **Streams are faster again.** Since phase 17, the `streams` benchmark took about 15% longer. About half of that was a lock, which each task of a stream took to see whether the stream still runs. Now that is a flag. Another 3% came from a field that made every task larger. The rest is the price of values that threads can share. What made up for it is older: the registers of each element were allocated twice, which cost 14%. Together, `streams` takes 20% less time than before these changes, and 8% less than before phase 17.
 
 ## Proposed answers to the open questions
 

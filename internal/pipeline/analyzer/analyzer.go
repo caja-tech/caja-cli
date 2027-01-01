@@ -2256,6 +2256,16 @@ func (a *Analyzer) analyzeInfixExpression(n *ast.InfixExpression) symbol.Symbol 
 		return symbol.AnySymbol()
 	}
 
+	switch n.Operator {
+	case "<", ">", "<=", ">=":
+		for _, side := range []symbol.Symbol{leftSymbol, rightSymbol} {
+			if generic, ok := side.(*symbol.GenericSymbol); ok {
+				a.reportError(n.Token, fmt.Sprintf("type error: operator '%s' can't compare values of type %s, because it can stand for a type without an order. Suggestion: add a parameter that compares them, such as 'comesBefore: fn(%s, %s) -> Boolean'", n.Operator, generic, generic, generic))
+				return symbol.NewBasicSymbol(environment.BOOLEAN_OBJ)
+			}
+		}
+	}
+
 	if leftSymbol.Type() == environment.ANY_OBJ || rightSymbol.Type() == environment.ANY_OBJ {
 		return symbol.NewBasicSymbol(environment.ANY_OBJ)
 	}

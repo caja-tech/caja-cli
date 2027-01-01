@@ -993,7 +993,7 @@ let alwaysLoops = fn(n: Number) -> Number {
 			name: "Recursion on the right of 'and' and 'or'",
 			input: `
 let isDone = fn(n: Number) -> Boolean {
-	return n == 0 or n > 5 and isDone(n - 1)
+	return n == 0 or (n > 5 and isDone(n - 1))
 }
 `,
 		},

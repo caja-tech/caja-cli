@@ -37,6 +37,10 @@ type Parser struct {
 	peekToken lexer.Token
 	// afterPeek has the tokens after peekToken that were read already.
 	afterPeek []lexer.Token
+	// beforeOperator is the left side of the and, or or xor that comes next.
+	beforeOperator span
+	// chains has the expressions that go on with another and, or or xor.
+	chains map[ast.Expression]*logicalChain
 
 	prefixParseFuncs map[lexer.TokenType]prefixParseFunc
 	infixParseFuncs  map[lexer.TokenType]infixParseFunc
@@ -97,9 +101,9 @@ func New(t *lexer.Lexer) *Parser {
 	p.infixParseFuncs[lexer.LBRACKET] = p.parseIndexExpression
 	p.infixParseFuncs[lexer.DOT] = p.parsePropertyExpression
 	p.infixParseFuncs[lexer.QUESTIONDOT] = p.parsePropertyExpression
-	p.infixParseFuncs[lexer.AND] = p.parseInfixExpression
-	p.infixParseFuncs[lexer.OR] = p.parseInfixExpression
-	p.infixParseFuncs[lexer.XOR] = p.parseInfixExpression
+	p.infixParseFuncs[lexer.AND] = p.parseLogicalExpression
+	p.infixParseFuncs[lexer.OR] = p.parseLogicalExpression
+	p.infixParseFuncs[lexer.XOR] = p.parseLogicalExpression
 	p.infixParseFuncs[lexer.PIPE] = p.parsePipeExpression
 	p.infixParseFuncs[lexer.SAFE_PIPE] = p.parseSafePipeExpression
 	p.infixParseFuncs[lexer.STREAM_PIPE] = p.parseStreamPipeExpression
@@ -1778,11 +1782,15 @@ func (p *Parser) parseExpression(precedence int) ast.Expression {
 		return nil
 	}
 
+	first := p.currToken
 	leftExpression := prefix()
 	for p.peekToken.Type != lexer.EOF && precedence < lexer.VerifyPrecedenceLevel(p.peekToken.Type) {
 		infix := p.infixParseFuncs[p.peekToken.Type]
 		if infix == nil || p.isBeforeShape() {
 			return leftExpression
+		}
+		if isLogical(p.peekToken.Type) {
+			p.beforeOperator = span{first, p.currToken}
 		}
 
 		p.nextToken()

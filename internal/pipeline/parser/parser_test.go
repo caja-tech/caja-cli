@@ -74,7 +74,7 @@ func TestOperatorPrecedenceParsing(t *testing.T) {
 		},
 		{
 			name:     "Logical operators left-to-right",
-			input:    "true and false or true xor false",
+			input:    "((true and false) or true) xor false",
 			expected: "(((true and false) or true) xor false)",
 		},
 	}
