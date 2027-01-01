@@ -80,7 +80,7 @@ Not valid. It breaks 1 rule:
 
 `caja ask -f <file.caja> help` shows the other options. The exit code is 4 if the data breaks a rule, and 2 if the question can't be answered. An executable from `caja build` answers the same questions: `./accounting describe`.
 
-A script or executable that others can ask also keeps data while it runs, which they can add to if it breaks no rule. With `caja run --watch`, that stays when the code changes. See [Laws and universes](domain/README.md#laws-and-universes).
+A script or executable that others can ask also keeps a universe while it runs: valid sample data, which they can use and add to. With `caja run --watch`, that stays when the code changes. See [Laws and universes](domain/README.md#laws-and-universes).
 
 Agents can ask too, over MCP on standard input and output, if the script says so in its last line:
 

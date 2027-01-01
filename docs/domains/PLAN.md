@@ -576,7 +576,8 @@ It depends on nothing else, and can come at any time. Today, `and` and `or` have
 
 ## Not in this plan
 
-- Changing or removing instances of a universe, smaller samples of one, and generators that use what is there. See "Still open for the universe" in the design.
+- Smaller samples of a universe, and generators that use what is there. See "Still open for the universe" in the design.
+- A database for a domain. A universe is only a set of samples, so its instances can't be changed or removed, and there are no queries.
 - Annotations that Caja itself reads, searching for counterexamples, and an MCP server in `caja` for writing programs. See "Later" in the design.
 - **Lines that start with `-` in a block.** They're joined to the line above, so `x` followed by `-x` is one item, `x - x`. That's an existing problem of every block, and deserves its own fix.
 

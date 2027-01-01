@@ -302,7 +302,9 @@ Reading is strict, because an oracle shouldn't guess what someone meant. A missi
 
 ## The universe
 
-Without a universe, every question stands alone: `generate` makes an invoice and forgets it. A universe is the memory of a domain: a set of instances of its concepts that are valid, each alone and all together. Agents can fill it, and get consistent data from it at any time.
+Without a universe, every question stands alone: `generate` makes an invoice and forgets it. A universe is a set of sample data for a domain: instances of its concepts that are valid, each alone and all together. An agent that needs a sample takes it from there, and can add others.
+
+**A universe isn't a database.** It doesn't record what happens in a business, so nothing in it has to change, and it doesn't answer questions about totals. An order that is paid is simply another sample. A database for a domain may come one day, as something of its own.
 
 It lives in memory while the program runs, and is empty at first, unless the program starts with one.
 
@@ -404,12 +406,10 @@ The library keeps it in a value of the built-in module `shared`, as any program 
 
 ### Still open for the universe
 
-1. **Changing and removing.** Both need a way to say which invoice is meant, such as a field that identifies a concept. Not in the first version. The model with orders shows what is missing: a placed order can't be marked as paid.
-2. **Rules that use the clock.** What was valid when it was added may not be tomorrow. Checking again when someone asks would be exact, but slow.
-3. **A limit.** Every addition runs the laws that it can break for the whole universe, and with HTTP others can fill the memory. Laws that look things up in a set are fast enough for 100,000 instances. Those that compare every pair aren't for 10,000. So a universe can have 100,000 instances and 100 million characters of JSON. In the three models, an addition then takes 0.3 to 1.4 seconds.
-4. **A smaller sample of it.** Some orders without their customers would break the laws. What was there after an earlier addition is always consistent, since the laws were checked then. But a file is a single addition.
-5. **Generators that build on it,** such as one that makes a payment for an invoice that is there.
-6. **Questions about all of it,** such as "what is left of each product?". An action only gets what it's given, so agents read the universe and add it up themselves. That works for a few instances, and not for 10,000.
+1. **Rules that use the clock.** What was valid when it was added may not be tomorrow. Checking again when someone asks would be exact, but slow.
+2. **A limit.** Every addition runs the laws that it can break for the whole universe, and with HTTP others can fill the memory. Laws that look things up in a set are fast enough for 100,000 instances. Those that compare every pair aren't for 10,000. So a universe can have 100,000 instances and 100 million characters of JSON. In the three models, an addition then takes 0.3 to 1.4 seconds.
+3. **A smaller sample of it.** Some orders without their customers would break the laws. What was there after an earlier addition is always consistent, since the laws were checked then. But a file is a single addition.
+4. **Generators that build on it,** such as one that makes a payment for an invoice that is there.
 
 ## Decisions, and what we didn't choose
 
@@ -429,6 +429,7 @@ The library keeps it in a value of the built-in module `shared`, as any program 
 | One MCP tool for each action | A single `run` tool | Agents see its description and parameters |
 | Adding to the universe only with `add` | Adding whatever was verified or generated, or an option of `generate` | Asking changes nothing, and `generate` stays read-only for agents |
 | Not starting with a universe that isn't valid | Starting with an empty one | Nobody mistakes "refused" for "nothing there" |
+| A set of samples | A database, with changes, removals and queries | Agents need valid examples. Keeping the data of a business is another task |
 | Sharing a universe over HTTP only | A command that connects standard input to a server, or a shared file | There is one owner, and MCP over HTTP exists already |
 | `laws { law(...) }` | `universe { rule(...) }`, or finding them by their parameters | "Universe" only means the data. A rule about one invoice can take a list too |
 | Written generators | Samples made by Caja | The designer knows what is realistic |

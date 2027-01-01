@@ -1652,7 +1652,7 @@ private const addTool = fn(model: Model) -> mcp.Tool {
 	}
 	return mcp.Tool {
 		name: "add",
-		description: "Adds instances to the universe, which is the data that this program keeps while it runs. It takes a list for each concept, by its full name. They are checked by the rules, and then by the laws together with all that is there. If anything is wrong, none is added, and the answer says why. Put everything that belongs together into one call, since the laws run once for each. An instance is the data itself, such as the value of a sample from generate, and describe has its schema. The same instance is only there once.",
+		description: "Adds instances to the universe, which is a set of valid sample data and not a database. It takes a list for each concept, by its full name. They are checked by the rules, and then by the laws together with all that is there. If anything is wrong, none is added, and the answer says why. Put everything that belongs together into one call, since the laws run once for each. An instance is the data itself, such as the value of a sample from generate, and describe has its schema. The same instance is only there once.",
 		schema: object([pair("type", "\"object\""), pair("properties", object(schemas)), pair("additionalProperties", "false")]),
 		isReadOnly: false,
 		call: fn(json: String) -> mcp.Answer { return toolAnswer(reply(model, about("add", nil, json))) },
@@ -1662,7 +1662,7 @@ private const addTool = fn(model: Model) -> mcp.Tool {
 private const universeTool = fn(model: Model) -> mcp.Tool {
 	return mcp.Tool {
 		name: "universe",
-		description: "Shows the universe: all instances that somebody has added, or that the program started with. It has a list for each concept, which can be added elsewhere as it is. A long list comes in parts, and the answer says how to get the next one.",
+		description: "Shows the universe, a set of valid sample data: all instances that the program started with, or that somebody has added. Use it when you need an example that fits together with others. It has a list for each concept, which can be added elsewhere as it is. A long list comes in parts, and the answer says how to get the next one.",
 		schema: universeSchema,
 		isReadOnly: true,
 		call: fn(json: String) -> mcp.Answer {

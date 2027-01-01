@@ -146,7 +146,7 @@ const travel = domain("Travel") {
 - **It gets no duplicates,** because equal instances count as one. If there can be two equal ones, such as two payments of 50 euros on one day, give them a field that tells them apart.
 - **It should be fast.** One that compares each trip with each other one takes 100 times as long for 10 times as many. The sets of [@caja/collections](../collections) help, and so does its `allDifferent`.
 
-A universe is a file with all instances, in a list for each concept by its full name:
+A universe is a set of valid sample data, for whoever needs an example. It isn't a database. As a file, it has a list for each concept by its full name:
 
 ```json
 { "Travel.Trip": [{ "days": 3, "price": 100 }] }
@@ -178,7 +178,7 @@ A program with `exposeMCP` or `exposeHTTP` keeps a universe in its memory. It's 
 - **Add together what belongs together,** and as much as possible at once. Each law runs once for each `add`, if it is about a concept with new instances.
 - **As a tool, `universe` shows 100 of each concept,** and says how to get more. Over HTTP, it's all of them.
 - **There can be 100,000 instances,** and 100 million characters of JSON. With that many in the [examples](examples), one addition takes 0.3 to 1.4 seconds, and the start 4 to 6.
-- **Nothing can be changed or removed.** An order that was placed and is then paid needs a new start, with a changed file.
+- **Nothing can be changed or removed,** because these are samples and not the records of a business. For other samples, start with another file.
 - **With `exposeHTTP`, everybody shares one universe.** With `exposeMCP`, each agent starts its own program, and so has its own. Agents that work together should use `/mcp`.
 - **It's gone when the program ends.** To keep it, save it, and start with it again:
 
