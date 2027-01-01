@@ -2279,12 +2279,7 @@ func (a *Analyzer) analyzeInfixExpression(n *ast.InfixExpression) symbol.Symbol 
 		return symbol.NewBasicSymbol(environment.NUMBER_OBJ)
 
 	case "<", ">", "<=", ">=":
-		if leftSymbol.Type() == environment.DATE_OBJ && rightSymbol.Type() == environment.DATE_OBJ {
-			return symbol.NewBasicSymbol(environment.BOOLEAN_OBJ)
-		}
-		if leftSymbol.Type() != environment.NUMBER_OBJ || rightSymbol.Type() != environment.NUMBER_OBJ {
-			a.reportError(n.Token, fmt.Sprintf("type error: operator '%s' requires two Numbers, got %s and %s", n.Operator, leftSymbol.Type(), rightSymbol.Type()))
-		}
+		a.checkOrdered(n, leftSymbol, rightSymbol)
 		return symbol.NewBasicSymbol(environment.BOOLEAN_OBJ)
 
 	case "==", "!=":
@@ -2315,6 +2310,26 @@ func (a *Analyzer) analyzeInfixExpression(n *ast.InfixExpression) symbol.Symbol 
 	}
 
 	return symbol.AnySymbol()
+}
+
+// checkOrdered reports two values that have no order between them.
+func (a *Analyzer) checkOrdered(n *ast.InfixExpression, left, right symbol.Symbol) {
+	switch left.Type() {
+	case environment.NUMBER_OBJ, environment.DATE_OBJ, environment.STRING_OBJ:
+		if left.Type() != right.Type() {
+			break
+		}
+		// The order of the texts behind the names would surprise: with
+		// Low = "low" and High = "high", High comes first.
+		for _, side := range []symbol.Symbol{left, right} {
+			if enum, ok := side.(*symbol.EnumSymbol); ok && left.Type() == environment.STRING_OBJ {
+				a.reportError(n.Token, fmt.Sprintf("type error: operator '%s' can't compare values of the enum %s, because its members have no order", n.Operator, enum))
+				return
+			}
+		}
+		return
+	}
+	a.reportError(n.Token, fmt.Sprintf("type error: operator '%s' requires two Numbers, two Strings or two Dates, got %s and %s", n.Operator, left.Type(), right.Type()))
 }
 
 // analyzeIfExpression analyzes an if whose value something uses. That is the

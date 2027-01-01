@@ -1030,11 +1030,16 @@ impl<'a> Body<'a> {
             ))
         };
         let compare = |comparison, d, a, b| {
+            // Two numbers or two texts.
+            let operands = match self.register(a)? {
+                (_, String) => String,
+                _ => Number,
+            };
             Ok(Op::Compare(
                 comparison,
                 self.write(d, &Boolean)?,
-                self.read(a, &Number)?,
-                self.read(b, &Number)?,
+                self.read(a, &operands)?,
+                self.read(b, &operands)?,
             ))
         };
         match (name, operands) {

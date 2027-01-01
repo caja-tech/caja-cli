@@ -2241,16 +2241,30 @@ fn calculate(operation: Arithmetic, a: Number, b: Number) -> Result<Value, Strin
     result.map(Value::Number).map_err(|e| e.to_string())
 }
 
-/// All but `Eq` are only for numbers.
+/// All but `Eq` are only for two numbers or two texts.
 #[inline]
 fn compare(comparison: Comparison, a: &Value, b: &Value) -> bool {
     match (comparison, a, b) {
         (Comparison::Eq, Value::Number(a), Value::Number(b)) => a == b,
         (Comparison::Eq, a, b) => a == b,
+        (comparison, Value::String(a), Value::String(b)) => compare_texts(comparison, a, b),
         (Comparison::Lt, a, b) => number(a) < number(b),
         (Comparison::Le, a, b) => number(a) <= number(b),
         (Comparison::Gt, a, b) => number(a) > number(b),
         (Comparison::Ge, a, b) => number(a) >= number(b),
+    }
+}
+
+/// The bytes of UTF-8 have the same order as the code points that they stand
+/// for.
+#[inline(never)]
+fn compare_texts(comparison: Comparison, a: &str, b: &str) -> bool {
+    match comparison {
+        Comparison::Eq => a == b,
+        Comparison::Lt => a < b,
+        Comparison::Le => a <= b,
+        Comparison::Gt => a > b,
+        Comparison::Ge => a >= b,
     }
 }
 

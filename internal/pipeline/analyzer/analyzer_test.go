@@ -3800,7 +3800,7 @@ let compute = fn() -> Number { return 5 }
 let p = async compute()
 let x = p > 0
 `,
-			expectedErrors: []string{"type error: operator '>' requires two Numbers, got Async and Number"},
+			expectedErrors: []string{"type error: operator '>' requires two Numbers, two Strings or two Dates, got Async and Number"},
 		},
 		{
 			name: "assigning an async value to an explicitly non-async let type is a semantic error",

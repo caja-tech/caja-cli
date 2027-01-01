@@ -2,7 +2,7 @@
 
 This plan builds what [DESIGN.md](DESIGN.md) describes: Caja programs that answer questions about their own rules, from the command line, over MCP and over HTTP.
 
-**Status:** phases 1 to 20 are implemented. Phases 11 to 14 came later, and replace parts of phases 8 and 9. Phases 15 to 20 are for [the universe](DESIGN.md#the-universe), and begin with a library that its laws need.
+**Status:** phases 1 to 21 are implemented. Phases 11 to 14 came later, and replace parts of phases 8 and 9. Phases 15 to 20 are for [the universe](DESIGN.md#the-universe), and begin with a library that its laws need.
 
 ## Rules
 
@@ -536,7 +536,7 @@ What came up while building it:
 
 ## Phase 21: Comparing texts
 
-It depends on nothing else, and can come at any time. Today, `<`, `<=`, `>` and `>=` only take numbers and dates, so nothing can be sorted by a name.
+It depends on nothing else, and can come at any time. Before, `<`, `<=`, `>` and `>=` only took numbers and dates, so nothing could be sorted by a name.
 
 - They take two texts as well. The analyzer, the IL, the verifier and the runtime have to know it.
 - **The order is that of the Unicode code points.** It's the same on every machine and in every version, which an oracle needs, and equal texts are exactly those that `==` calls equal. It means that `"Z" < "a"`, and that `"é"` comes after `"z"`.
@@ -546,6 +546,12 @@ It depends on nothing else, and can come at any time. Today, `<`, `<=`, `>` and 
 - A constrained text, such as `define Code constraints String`, can be compared like a text. A text and a number can't.
 
 **Done when** `sortedBy` of `@caja/collections` sorts names, all four operators have programs with capital letters, accents, emoji and empty texts, and comparing a text with something else is a compile error.
+
+What came up while building it:
+
+- **Members of an enum can't be compared with `<`.** Like their values, they're texts inside. So with `Low = "low"` and `High = "high"`, `Level.High < Level.Low` would be true. They have no order, and the error says so. To compare the values anyway, pass them to a function that takes a `String`.
+- **No new instruction.** `lt`, `le`, `gt` and `ge` take two Strings as well as two Numbers, and the verifier refuses anything else. UTF-8 has the same order as the code points, so the runtime compares the bytes.
+- **Inside a generic function, `<` still means numbers.** With `fn<T>(a: T, b: T)`, `a < b` compiles for every `T`, but stops for anything but numbers: "expected Number, found a String". It was like this for dates before. A function that gets the comparison, as `sortedBy` does, works for all types.
 
 ## Phase 22: `and` with `or`
 

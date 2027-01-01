@@ -1,0 +1,36 @@
+import "log"
+import "string"
+import "http"
+define Code constraints String with: fn(text: String) -> Boolean { return text != "" }
+
+# For two texts: <, <=, > and >=.
+const compared = fn(a: String, b: String) -> [Boolean] { return [a < b, a <= b, a > b, a >= b] }
+log.info("first is less", compared("Ana", "Ben"))
+log.info("first is greater", compared("Ben", "Ana"))
+log.info("equal", compared("Ana", "Ana"))
+log.info("both empty", compared("", ""))
+log.info("empty and a space", compared("", " "))
+log.info("the beginning of the other", compared("Ana", "Anabel"))
+log.info("capital letters first", compared("Z", "a"))
+log.info("an accent after z", compared("é", "z"))
+log.info("an accent of its own", compared("é", "z"))
+log.info("the same look, not the same text", compared("é", "é"))
+# These two are the other way around where texts are made of UTF-16.
+log.info("an emoji after all letters", compared("😀", "～"))
+log.info("digits, not numbers", compared("10", "9"))
+
+# With constants, in conditions, and with other kinds of texts.
+const name = "Ben"
+log.info("constants", [name < "Cleo", name <= "Ben", name > "Ben", "Ana" >= name])
+const half = fn(text: String) -> String { return if (text < "n") { "A to M" } else { "N to Z" } }
+log.info("in conditions", ["Ana", "Mia", "m", "n", "zoe"] |>> string.toLower |>> half)
+const showCodes = fn(first: String, second: String) -> Nothing {
+	let a: Code? = first
+	let b: Code? = second
+	if (a != nil and b != nil) { log.info("constrained", [a < b, a <= "x", "b" > b]) }
+}
+showCodes("A1", "B1")
+showCodes("z", "a")
+log.info("without capitals", string.toLower("Zoe") < string.toLower("ana"))
+let parsed = http.parseJSON("{\"name\": \"Ana\"}")
+log.info("from JSON", [parsed["name"] < "Ben", "Ben" < parsed["name"]])

@@ -203,7 +203,7 @@ String literals support `\"`, `\\`, `\n`, `\r`, `\t` and `\u{HEX}`.
 |---|---|
 | `add` `sub` `mul` `div` `mod` `pow` `%d, %a, %b` | Number |
 | `neg %d, %a` | Number |
-| `lt` `le` `gt` `ge` `%d, %a, %b` | Number |
+| `lt` `le` `gt` `ge` `%d, %a, %b` | Two Numbers or two Strings. Strings are ordered by their Unicode code points, so `"Z"` comes before `"a"`, and an empty one before all others |
 | `eq` `ne` `%d, %a, %b` | Any two values, compared by content |
 | `not %d, %a`, `xor %d, %a, %b` | Boolean |
 | `text %d, %a` | Text form of any value (section 12) |

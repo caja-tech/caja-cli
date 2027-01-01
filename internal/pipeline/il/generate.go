@@ -1936,6 +1936,10 @@ func (g *generator) infix(n *ast.InfixExpression, target func(Type) string) stri
 		operands = Any
 	case "xor":
 		operands = Boolean
+	case "<", "<=", ">", ">=":
+		if NotNil(g.typeIn(left)) == String || NotNil(g.typeIn(right)) == String {
+			operands = String
+		}
 	case "+":
 		// The analyzer lets one side be of any type.
 		if NotNil(g.typeIn(left)) == String || NotNil(g.typeIn(right)) == String {

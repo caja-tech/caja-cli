@@ -1,4 +1,5 @@
 import "log"
+import "string"
 import * from "../index"
 
 type Person struct {
@@ -42,6 +43,12 @@ const people = [
 ]
 log.info("equal ones keep their order", names(sortedBy(people, younger)))
 log.info("the list is as before", names(people))
+const alphabetical = fn(a: String, b: String) -> Boolean { return a < b }
+const byName = fn(a: Person, b: Person) -> Boolean { return a.name < b.name }
+const ignoringCapitals = fn(a: String, b: String) -> Boolean { return string.toLower(a) < string.toLower(b) }
+log.info("texts", sortedBy(["ben", "Zoe", "", "ana", "Élan", "an"], alphabetical))
+log.info("without capitals", sortedBy(["ben", "Zoe", "ana"], ignoringCapitals))
+log.info("by name", names(sortedBy(reversed(people), byName)))
 log.info("dates", sortedBy(['2026-03-01', '2025-12-31'], fn(a: Date, b: Date) -> Boolean { return a < b }))
 
 log.info("distinct", distinct([3, 1, 3, 2, 1, 1.0]))

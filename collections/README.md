@@ -86,7 +86,7 @@ Removing gives the rest, so look first. The items of a stack or a queue are in i
 ## Good to know
 
 - **The times hold while you go on with the new value.** If you keep the old one too, the first change of the new one copies it.
-- **Sorting by text doesn't work yet,** because Caja only compares numbers and dates with `<`.
+- **Texts are sorted by their Unicode code points,** so `"Zoe"` comes before `"ana"`, and `"Élan"` after both. To ignore capital letters, compare `string.toLower(a) < string.toLower(b)`.
 
 ## Tests
 
