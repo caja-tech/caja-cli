@@ -3,6 +3,7 @@ package conformance
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -97,6 +98,9 @@ func designExample(t *testing.T) string {
 	return example
 }
 
+// draft ends every description of a program that isn't a release.
+const draft = "\n\nDraft: this wasn't built with 'caja release', so nobody knows whether its tests pass."
+
 const describedExample = `Finance: Everything about the company's money
 
 Finance.Accounting: Balance sheets, invoices and payments
@@ -115,7 +119,39 @@ Finance.Accounting: Balance sheets, invoices and payments
   Actions
     netWorthOf(sheet: BalanceSheet) -> Number
   Generators
-    bsGenerator -> BalanceSheet`
+    bsGenerator -> BalanceSheet` + draft
+
+// TestReleasedDomain checks that a program says what it is.
+func TestReleasedDomain(t *testing.T) {
+	t.Setenv(ilruntime.PathVariable, runtimetest.Build(t))
+	folder := t.TempDir()
+	source := exposing(designExample(t), "exposeMCP(finance)")
+	if _, err := compileWithDomains(t, folder, map[string]string{"main.caja": source}); err != nil {
+		t.Fatal(err)
+	}
+	for files, want := range map[int]string{1: "Release: its test file passed.", 3: "Release: its 3 test files passed."} {
+		program, _, analyzed, err := script.ParseWithDir(source, folder, filepath.Join(folder, "main.caja"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		module, err := il.GenerateRelease(program, analyzed, files)
+		if err != nil {
+			t.Fatal(err)
+		}
+		o := &oracle{t, []byte(module.String()), filepath.Join(folder, "main"+file.IL_EXTENSION)}
+		if err := os.WriteFile(o.path, o.program, 0644); err != nil {
+			t.Fatal(err)
+		}
+		o.expect(0, strings.TrimSuffix(describedExample, draft)+"\n\n"+want, "describe")
+		if got, _ := o.ask("", "describe", "--json"); !strings.Contains(got, fmt.Sprintf(`"release":{"testFiles":%d}`, files)) {
+			t.Errorf("describe --json doesn't say that it's a release:\n%s", got)
+		}
+		instructions := newAgent(o, true).ask("server/discover", "{}").Result["instructions"].(string)
+		if !strings.Contains(instructions, "\n"+want+"\n") {
+			t.Errorf("an agent gets\n%s", instructions)
+		}
+	}
+}
 
 func TestAskTheDesignExample(t *testing.T) {
 	o := newOracle(t, map[string]string{"main.caja": designExample(t)})
@@ -280,7 +316,7 @@ Shipping
 Own: Only here
   Concepts
     Price
-      euros Number`, "describe")
+      euros Number`+draft, "describe")
 	const order = `{"price":{"euros":50}}`
 	o.expect(2, "error: 'Order' can mean different things. Use one of these: Sales.Order, Shipping.Order", "verify", "Order", order)
 	// The price is a part of an order, so its rules matter too.

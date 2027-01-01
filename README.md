@@ -141,7 +141,22 @@ failed  shop/prices.test.caja
 
 The exit code is 1 if a script fails: with `program.fail("reason")`, with another error, or because it doesn't compile.
 
-### 6. Check Version
+### 6. Release a Program
+Make the same executable as `caja build`, but only if all tests of the program pass. Use it for a program that others rely on.
+
+```bash
+caja release -f <file.caja>
+```
+
+- **Its tests** are the `*.test.caja` files that import one of its modules, directly or through others. They are in the folder of the script, or of `cajaproj.yml`, or below. There has to be at least one.
+- **Each test has to mean something:** it has to be able to fail, and can't depend on the time, random numbers or the network. So keep `exposeMCP(...)` and `http.listen(...)` out of the modules that you test.
+- **No option skips the tests.** `caja build` makes an executable without them.
+- `--timeout` (Optional): How long all tests together may take, such as `5m`. One minute if left out.
+- `--os`, `--arch`, `--emit-il` (Optional): As for `caja build`.
+
+A program with domains says at the end of `describe`, and to agents, whether it is a release or a draft.
+
+### 7. Check Version
 Retrieve the currently installed version of the Caja CLI.
 
 ```bash

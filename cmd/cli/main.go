@@ -76,6 +76,12 @@ func main() {
 		os.Exit(1)
 	}
 
+	release, err := NewReleaseCmd()
+	if err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+
 	root.AddCommand(run)
 	root.AddCommand(test)
 	root.AddCommand(ask)
@@ -83,6 +89,7 @@ func main() {
 	root.AddCommand(start)
 	root.AddCommand(lsp)
 	root.AddCommand(build)
+	root.AddCommand(release)
 	root.AddCommand(listen)
 	root.AddCommand(serve)
 	root.AddCommand(initCmd)

@@ -14,6 +14,7 @@ import (
 // to other instructions, or to functions around other built-ins.
 var notInTable = map[string]string{
 	"js.raw":                      "a constant",
+	"program.testFiles":           "a constant",
 	"mcp.tool":                    "a function that makes an mcp.Tool",
 	"http.ok":                     "a struct",
 	"http.text":                   "a struct",

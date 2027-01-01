@@ -4,6 +4,8 @@ import (
 	"caja-cli/internal/bundle"
 	"caja-cli/internal/file"
 	"caja-cli/internal/ilruntime"
+	"caja-cli/internal/pipeline/analyzer"
+	"caja-cli/internal/pipeline/ast"
 	"caja-cli/internal/pipeline/il"
 	"caja-cli/internal/project"
 	"caja-cli/internal/script"
@@ -35,6 +37,10 @@ func compile(filePath string) (*il.Module, error) {
 // compileWith is compile for a caller that wants the errors in the source
 // somewhere else than on standard output.
 func compileWith(filePath string, report io.Writer) (*il.Module, error) {
+	return compileBy(filePath, report, il.Generate)
+}
+
+func compileBy(filePath string, report io.Writer, generate func(*ast.Program, *analyzer.Analyzer) (*il.Module, error)) (*il.Module, error) {
 	if ext := filepath.Ext(filePath); ext != file.EXTENSION {
 		return nil, fmt.Errorf("invalid file type: expected a %s file, but got '%s'", file.EXTENSION, ext)
 	}
@@ -46,7 +52,7 @@ func compileWith(filePath string, report io.Writer) (*il.Module, error) {
 	if err != nil {
 		return nil, err
 	}
-	return il.Generate(program, analyzed)
+	return generate(program, analyzed)
 }
 
 // runProgram runs a program in IL on the Caja runtime, connected to this
@@ -90,7 +96,7 @@ func buildWebApp(filePath, projectDir string) error {
 
 // build makes an executable for a script, out of the Caja runtime and the
 // script's IL. A web app has none: its files are the result.
-func build(cmd *cobra.Command, filePath string, manifest *project.Manifest) error {
+func build(cmd *cobra.Command, filePath string, manifest *project.Manifest, compile func(filePath string) (*il.Module, error)) error {
 	targetOS, _ := cmd.Flags().GetString("os")
 	targetArch, _ := cmd.Flags().GetString("arch")
 	emitIL, _ := cmd.Flags().GetBool("emit-il")
@@ -98,10 +104,11 @@ func build(cmd *cobra.Command, filePath string, manifest *project.Manifest) erro
 	if isWebApp && (targetOS != "" || targetArch != "") {
 		return fmt.Errorf("--os and --arch don't apply to a web app: its files are the same for every system")
 	}
-	program, err := generateIL(filePath)
+	module, err := compile(filePath)
 	if err != nil {
 		return err
 	}
+	program := []byte(module.String())
 	if emitIL {
 		output := strings.TrimSuffix(filePath, filepath.Ext(filePath)) + file.IL_EXTENSION
 		if err := os.WriteFile(output, program, 0644); err != nil {

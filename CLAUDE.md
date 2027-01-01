@@ -49,7 +49,7 @@ Programs run on a runtime written in Rust, so users need no other tools. Read [d
 
 ## The composition root and the client
 
-- **[cmd/cli](cmd/cli/CLAUDE.md)** — the Cobra-based `caja` binary: `init`, `run`, `test`, `ask`, `check`, `build`, `serve`, `listen`, `lsp` subcommands, wiring together everything above.
+- **[cmd/cli](cmd/cli/CLAUDE.md)** — the Cobra-based `caja` binary: `init`, `run`, `test`, `ask`, `check`, `build`, `release`, `serve`, `listen`, `lsp` subcommands, wiring together everything above.
 - **[editors](editors/CLAUDE.md)** — the VS Code extension (TypeScript, not Go). Talks to `internal/lsp` indirectly by spawning `caja lsp` as a subprocess over stdio.
 
 ## Orienting yourself

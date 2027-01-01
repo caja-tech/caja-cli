@@ -19,6 +19,7 @@ import (
 
 	"caja-cli/internal/file"
 	"caja-cli/internal/ilruntime"
+	"caja-cli/internal/pipeline/il"
 	"caja-cli/internal/project"
 )
 
@@ -57,7 +58,7 @@ does, with another error, or because it doesn't compile.`,
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			isVerbose, _ := cmd.Flags().GetBool("verbose")
-			return runTests(ctx, cmd.OutOrStdout(), paths, isVerbose)
+			return runTests(ctx, cmd.OutOrStdout(), paths, isVerbose, runTest)
 		},
 	}
 	cmd.Flags().BoolP("verbose", "v", false, "Show what the tests print also if they pass")
@@ -101,6 +102,9 @@ func findTests(places []string) ([]string, error) {
 	return slices.Compact(paths), nil
 }
 
+// errStopped says that not every test could end.
+var errStopped = errors.New("stopped")
+
 // testRun is how the script of a test ended.
 type testRun struct {
 	output []byte
@@ -109,7 +113,7 @@ type testRun struct {
 
 // runTests runs several scripts at the same time, and tells about them in
 // order, each as soon as those before it are done.
-func runTests(ctx context.Context, w io.Writer, paths []string, isVerbose bool) error {
+func runTests(ctx context.Context, w io.Writer, paths []string, isVerbose bool, runTest func(ctx context.Context, path string) testRun) error {
 	runs := make([]chan testRun, len(paths))
 	for i := range runs {
 		runs[i] = make(chan testRun, 1)
@@ -127,8 +131,9 @@ func runTests(ctx context.Context, w io.Writer, paths []string, isVerbose bool) 
 	failed := 0
 	for i, path := range paths {
 		run := <-runs[i]
-		if ctx.Err() != nil {
+		if run.err != nil && ctx.Err() != nil {
 			// Each script that runs still has to end.
+			_, _ = fmt.Fprintf(w, "stopped %s\n", path)
 			continue
 		}
 		result := "ok    "
@@ -144,7 +149,7 @@ func runTests(ctx context.Context, w io.Writer, paths []string, isVerbose bool) 
 		}
 	}
 	if ctx.Err() != nil {
-		return errors.New("stopped")
+		return errStopped
 	}
 	noun := "files"
 	if len(paths) == 1 {
@@ -164,11 +169,18 @@ func runTest(ctx context.Context, path string) testRun {
 	}
 	var output bytes.Buffer
 	module, err := compileWith(path, &output)
-	if err == nil {
-		err = runProgramWith(ctx, path, []byte(module.String()), ilruntime.Options{Stdout: &output, Stderr: &output})
+	if err != nil {
+		_, _ = fmt.Fprintln(&output, err)
+		return testRun{output.Bytes(), err}
 	}
-	// The runtime and the compiler have already said what is wrong with the
-	// script, but not why it couldn't start.
+	return runCompiledTest(ctx, path, module)
+}
+
+func runCompiledTest(ctx context.Context, path string, module *il.Module) testRun {
+	var output bytes.Buffer
+	err := runProgramWith(ctx, path, []byte(module.String()), ilruntime.Options{Stdout: &output, Stderr: &output})
+	// The runtime has already said what is wrong with the script, but not why
+	// it couldn't start.
 	var exit *ilruntime.ExitError
 	if err != nil && !errors.As(err, &exit) {
 		_, _ = fmt.Fprintln(&output, err)

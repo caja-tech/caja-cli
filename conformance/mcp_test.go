@@ -553,7 +553,7 @@ const travelers = domain("Travelers")
 		content := a.ask("tools/call", `{"name":"describe","arguments":{}}`).Result["content"].([]any)
 		return content[0].(map[string]any)["text"].(string)
 	}
-	const hotelPart = "Travel.Hotels\n  Concepts\n    Hotel\n      stars Number"
+	const hotelPart = "Travel.Hotels\n  Concepts\n    Hotel\n      stars Number" + draft
 	if got := description(exposing(source, "exposeMCP(hotels)")); got != hotelPart {
 		t.Errorf("a subdomain alone gives\n%s", got)
 	}
@@ -561,7 +561,7 @@ const travelers = domain("Travelers")
 		t.Errorf("a domain gives\n%s", got)
 	}
 	// One that nothing else can name has no description, but works.
-	if got := description(exposing(source, `exposeMCP(domain("Own") { concepts { concept(::Hotel) } })`)); got != "Own\n  Concepts\n    Hotel\n      stars Number" {
+	if got := description(exposing(source, `exposeMCP(domain("Own") { concepts { concept(::Hotel) } })`)); got != "Own\n  Concepts\n    Hotel\n      stars Number"+draft {
 		t.Errorf("a domain without a constant gives\n%s", got)
 	}
 

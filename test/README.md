@@ -66,5 +66,6 @@ const expectPrice = fn(item: Item, price: Number) -> Check {
 
 `caja test` runs every `*.test.caja` in the folder and below it. `caja run -f cart.test.caja` runs one alone. Each file ends with `report([...])`, which prints the results and makes the program fail if a test did. A file without `report` passes, so don't forget it.
 
+- **`caja release`** builds an executable only if the tests of the program pass.
 - **A test without checks fails,** and so does a report without tests.
 - **An error stops the whole file,** as in a division by zero. It says the line, but no test in the file is reported. Other files still run.

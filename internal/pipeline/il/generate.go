@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"caja-cli/internal/pipeline/analyzer"
@@ -44,10 +45,21 @@ func (e *SourceError) Error() string {
 }
 
 // Generate compiles an analyzed program.
-func Generate(program *ast.Program, a *analyzer.Analyzer) (module *Module, err error) {
+func Generate(program *ast.Program, a *analyzer.Analyzer) (*Module, error) {
+	return generate(program, a, "nil")
+}
+
+// GenerateRelease is Generate for a program that knows how many files with
+// tests have passed, by program.testFiles.
+func GenerateRelease(program *ast.Program, a *analyzer.Analyzer, testFiles int) (*Module, error) {
+	return generate(program, a, Operand(strconv.Itoa(testFiles)))
+}
+
+func generate(program *ast.Program, a *analyzer.Analyzer, testFiles Operand) (module *Module, err error) {
 	g := &generator{
-		module: &Module{Entry: entryName},
-		units:  map[string]*unit{},
+		testFiles: testFiles,
+		module:    &Module{Entry: entryName},
+		units:     map[string]*unit{},
 		// The runtime knows the structs of this module by their names.
 		moduleNames:    map[string]int{"http": 1, symbol.ReflectionModule: 1, symbol.MCPModule: 1},
 		needs:          map[string]bool{},
@@ -106,6 +118,8 @@ type generator struct {
 	// moduleNames counts the files that asked for each name.
 	moduleNames map[string]int
 	needs       map[string]bool
+	// testFiles is the value of program.testFiles.
+	testFiles Operand
 	// names counts the functions that asked for each name.
 	names map[string]int
 	// globals holds the top-level variables by register name.

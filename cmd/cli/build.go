@@ -58,14 +58,18 @@ func NewBuildCmd() (*cobra.Command, error) {
 				return fmt.Errorf("the --file flag is required to compile a script (or run this from a directory containing %s)", project.ManifestFile)
 			}
 
-			return build(cmd, filePath, manifest)
+			return build(cmd, filePath, manifest, compile)
 		},
 	}
 
+	addBuildFlags(cmd)
+
+	return cmd, nil
+}
+
+func addBuildFlags(cmd *cobra.Command) {
 	cmd.Flags().StringP("file", "f", "", "File path of the script to compile")
 	cmd.Flags().Bool("emit-il", false, "Also write the program's IL, a .cajail file that 'caja start' runs")
 	cmd.Flags().String("os", "", "Target OS for cross-compilation (linux, darwin or windows); defaults to the host OS when omitted")
 	cmd.Flags().String("arch", "", "Target architecture for cross-compilation (amd64 or arm64); defaults to the host architecture when omitted")
-
-	return cmd, nil
 }

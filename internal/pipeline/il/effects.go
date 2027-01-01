@@ -179,10 +179,13 @@ func IsRepeatable(uses []Use) bool {
 	return !slices.ContainsFunc(uses, func(use Use) bool { return LearnsFromOutside(use.Effect) })
 }
 
+// ProgramEffect is the one of ending the program with a failure.
+const ProgramEffect = "program"
+
 // LearnsFromOutside tells whether a program can get something from an effect
 // that it doesn't have itself.
 func LearnsFromOutside(effect string) bool {
-	return effect != "log" && effect != "fs.write" && effect != "program" && effect != sharedEffect
+	return effect != "log" && effect != "fs.write" && effect != ProgramEffect && effect != sharedEffect
 }
 
 // effectsOf is a function that returns the effects of another one, as texts.

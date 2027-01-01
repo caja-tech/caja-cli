@@ -214,6 +214,10 @@ func (g *generator) builtin(module, function string, given []ast.Expression, tar
 	case name == "js.raw":
 		// The analyzer has checked that it is a literal with valid JavaScript.
 		return g.evaluate(given[0], target(String))
+	case name == "program.testFiles":
+		register := target(OrNil(Number))
+		g.emitWith(name, "const", Register(register), g.testFiles)
+		return register
 	case name == "cast.to":
 		return g.cast(given[0], given[1], target)
 	case isResponse(name):

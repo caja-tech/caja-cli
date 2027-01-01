@@ -352,6 +352,8 @@ A built-in used as a value, as in `let up = string.toUpper`, becomes a function 
 
 `program.fail(%reason)` ends the program with exit code 1 and `error: reason`, without a list of calls. That counts for the whole program, also from a task, a stream or a request to a server.
 
+`program.testFiles()` isn't in IL: the compiler puts its value there. That is the number of files with tests that passed before `caja release` built the program, and `nil` otherwise.
+
 ### Options of a program
 
 Whoever starts a program can give it files by name, as in `./shop --universe data.json` or `--universe=data.json`.

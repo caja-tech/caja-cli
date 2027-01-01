@@ -3,6 +3,7 @@ import "http"
 import "map"
 import "mcp"
 import "options" as startOptions
+import "program"
 import "reflection"
 import "restart"
 import "shared"
@@ -551,11 +552,22 @@ private const domainJSON = fn(exposed: Exposed) -> String {
 	])
 }
 
+# Whether the answers come from a program whose tests have passed.
+private const statusText = fn() -> String {
+	let files = program.testFiles()
+	if (files == nil) { return "Draft: this wasn't built with 'caja release', so nobody knows whether its tests pass." }
+	return if (files == 1) { "Release: its test file passed." } else { "Release: its ${files} test files passed." }
+}
+private const statusJSON = fn() -> String {
+	let files = program.testFiles()
+	return if (files == nil) { "null" } else { object([pair("testFiles", "${files}")]) }
+}
+
 private const describe = fn(model: Model) -> Answer {
 	return Answer {
 		code: 0,
-		text: string.join(model.domains |>> domainText, "\n\n"),
-		data: object([pair("domains", list(model.domains |>> domainJSON))]),
+		text: string.join(array.push(model.domains |>> domainText, statusText()), "\n\n"),
+		data: object([pair("domains", list(model.domains |>> domainJSON)), pair("release", statusJSON())]),
 		notes: nil,
 	}
 }
@@ -1747,7 +1759,7 @@ private const toolsOf = fn(model: Model) -> [mcp.Tool] {
 
 private const instructionsOf = fn(model: Model) -> String {
 	let names = model.domains |>> fn(exposed: Exposed) -> String { return "- " + withDescription(exposed.domain.name, exposed.description) }
-	return lines(array.join(["This server answers questions about business rules, by running them. Use its tools instead of guessing, start with describe, and say so if the model doesn't cover a question."], names))
+	return lines(array.join(["This server answers questions about business rules, by running them. Use its tools instead of guessing, start with describe, and say so if the model doesn't cover a question.", statusText()], names))
 }
 
 # The domains of the program, with this one. It can be private, or in no

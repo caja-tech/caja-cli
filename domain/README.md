@@ -36,6 +36,8 @@ caja ask -f travel.caja generate Trip --invalid
 
 An executable from `caja build -f travel.caja` answers the same: `./travel describe`. `./travel help` shows all options.
 
+**Draft or release:** `describe` ends with "Draft", unless `caja release` built the program, which needs tests that pass. Then it says how many test files did. Agents hear it when they connect, so they know what they can rely on.
+
 This package isn't on npm yet, so link this folder into `node_modules/@caja/domain` by hand.
 
 ## For agents
