@@ -1,0 +1,28 @@
+import "log"
+import "reflection"
+import "array"
+type Order struct {
+	id Number
+	note String?
+}
+type Bad struct {
+	f fn() -> Number
+}
+const total = fn(orders: [Order], first: Order, more: Number = 5) -> Number {
+	return array.len(orders) * 100 + first.id * 10 + more
+}
+const box = fn<T>(shape: reflection.Shape<T>, value: T) -> [reflection.Value] {
+	const held = shape.hold(value).value
+	return if (held == nil) { [] } else { [held] }
+}
+const a = box(::Order, Order { id: 1, note: nil })
+const b = box(::Order, Order { id: 2, note: "x" })
+log.info("held", array.join(a, b))
+const shape = ::total
+log.info("total", shape.callHeld({ "orders": array.join(a, b), "first": b }))
+log.info("missing", shape.callHeld({ "orders": a }))
+log.info("two", shape.callHeld({ "orders": a, "first": array.join(a, b) }))
+log.info("unknown", shape.callHeld({ "orders": a, "first": a, "x": [] }))
+log.info("bad", (::Bad).hold(Bad { f: fn() -> Number { return 1 } }))
+log.info("made", shape.callHeld({ "orders": [reflection.Value { id: "held_values.Other" }], "first": a }))
+log.info("number", shape.callHeld({ "orders": a, "first": a, "more": a }))

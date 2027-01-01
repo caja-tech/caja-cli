@@ -1,0 +1,59 @@
+import "array"
+import "log"
+import * from "../index"
+
+type Place struct {
+	row Number
+	column Number
+}
+type Order struct {
+	number Number
+	customer String
+	day Date
+}
+const numberOf = fn(order: Order) -> Number { return order.number }
+const customerOf = fn(order: Order) -> String { return order.customer }
+const dayOf = fn(order: Order) -> Date { return order.day }
+const numbers = fn(orders: [Order]?) -> [Number] {
+	if (orders == nil) { return [] }
+	return orders |>> numberOf
+}
+
+const seats = dictionaryOf([
+	Entry::<Place, String> { key: Place { row: 1, column: 2 }, value: "Ana" },
+	Entry::<Place, String> { key: Place { row: 2, column: 1 }, value: "Ben" },
+	Entry::<Place, String> { key: Place { column: 2, row: 1 }, value: "Cleo" },
+])
+const free = Place { row: 1, column: 1 }
+const taken = Place { row: 1, column: 2 }
+log.info("size", seats.size)
+log.info("the last one counts", get(seats, taken))
+log.info("get nothing", get(seats, free) == nil)
+log.info("hasKey", [hasKey(seats, taken), hasKey(seats, free)])
+const full = put(seats, free, "Dan")
+log.info("put", get(full, free))
+log.info("the old one is as before", [hasKey(seats, free), seats.size == 2, full.size == 3])
+log.info("put again", get(put(full, taken, "Eva"), taken))
+log.info("put again keeps the size", put(full, taken, "Eva").size)
+log.info("removeKey", [removeKey(full, free) == seats, removeKey(seats, free) == seats])
+log.info("values", setOf(valuesOf(seats)) == setOf(["Ben", "Cleo"]))
+log.info("keys and entries", [array.len(keysOf(seats)), array.len(entriesOf(seats))])
+log.info("keys", contains(keysOf(seats), taken))
+log.info("removed all", removeKey(removeKey(seats, taken), Place { row: 2, column: 1 }).size)
+
+const maybe = dictionaryOf([Entry::<String, Number?> { key: "a", value: nil }])
+log.info("a value that is nil", [get(maybe, "a") == nil, hasKey(maybe, "a"), hasKey(maybe, "b")])
+
+const orders = [
+	Order { number: 1, customer: "Ana", day: '2026-01-02' },
+	Order { number: 2, customer: "Ben", day: '2026-01-02' },
+	Order { number: 3, customer: "Ana", day: '2026-01-03' },
+]
+const byNumber = indexBy(orders, numberOf)
+log.info("indexBy", get(byNumber, 2)?.customer)
+log.info("indexBy keeps the last", get(indexBy(orders, customerOf), "Ana")?.number)
+const byDay = groupBy(orders, dayOf)
+log.info("groupBy", [numbers(get(byDay, '2026-01-02')), numbers(get(byDay, '2026-01-03')), numbers(get(byDay, '2026-01-04'))])
+log.info("groupBy keeps the order", numbers(get(groupBy(orders, customerOf), "Ana")))
+const no: [Order] = []
+log.info("groupBy nothing", [groupBy(no, dayOf).size, indexBy(no, dayOf).size])

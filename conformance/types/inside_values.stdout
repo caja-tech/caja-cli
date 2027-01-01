@@ -1,0 +1,35 @@
+[INFO] double [
+.email true nil item: expected inside_values.Item, got inside_values.Email, 
+.state true nil item: expected inside_values.Item, got inside_values.State, 
+.state true nil item: expected inside_values.Item, got inside_values.Open, 
+.items[0] true 0.2 nil, 
+.items[1] true 10 nil, 
+.items[1].size true nil item: expected inside_values.Item, got inside_values.Size]
+[INFO] daysOf [
+.email true nil state: expected inside_values.State, got inside_values.Email, 
+.state true 3 nil, 
+.state true nil state: expected inside_values.State, got inside_values.Open, 
+.items[0] true nil state: expected inside_values.State, got inside_values.Item, 
+.items[1] true nil state: expected inside_values.State, got inside_values.Item, 
+.items[1].size true nil state: expected inside_values.State, got inside_values.Size]
+[INFO] next [
+.email true nil open: expected inside_values.Open, got inside_values.Email, 
+.state true nil open: expected inside_values.Open, got inside_values.State, 
+.state true 4 nil, 
+.items[0] true nil open: expected inside_values.Open, got inside_values.Item, 
+.items[1] true nil open: expected inside_values.Open, got inside_values.Item, 
+.items[1].size true nil open: expected inside_values.Open, got inside_values.Size]
+[INFO] greet [
+.email true Hello a@b nil, 
+.state true nil email: expected inside_values.Email, got inside_values.State, 
+.state true nil email: expected inside_values.Email, got inside_values.Open, 
+.items[0] true nil email: expected inside_values.Email, got inside_values.Item, 
+.items[1] true nil email: expected inside_values.Email, got inside_values.Item, 
+.items[1].size true nil email: expected inside_values.Email, got inside_values.Size]
+[INFO] isSmall [
+.email true nil size: expected inside_values.Size, got inside_values.Email, 
+.state true nil size: expected inside_values.Size, got inside_values.State, 
+.state true nil size: expected inside_values.Size, got inside_values.Open, 
+.items[0] true nil size: expected inside_values.Size, got inside_values.Item, 
+.items[1] true nil size: expected inside_values.Size, got inside_values.Item, 
+.items[1].size true true nil]

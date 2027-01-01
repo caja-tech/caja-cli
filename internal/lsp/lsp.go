@@ -327,7 +327,11 @@ func (h *CajaHandler) Hover(_ context.Context, params *lsp.HoverParams) (res *ls
 		return nil, nil
 	}
 
-	markdown := "```caja\n" + sym.String() + "\n```"
+	text := sym.String()
+	if function, ok := sym.(*symbol.FunctionSymbol); ok {
+		text = function.Signature(a.FunctionOf(node))
+	}
+	markdown := "```caja\n" + text + "\n```"
 
 	return &lsp.Hover{
 		Contents: lsp.NewHoverContents(lsp.Markdown, markdown),
@@ -451,7 +455,7 @@ func (h *CajaHandler) SignatureHelp(_ context.Context, params *lsp.SignatureHelp
 	var paramsList []string
 
 	if fnSym, ok := sym.(*symbol.FunctionSymbol); ok {
-		label = fnSym.String()
+		label = fnSym.Signature(a.FunctionOf(callExpr.Function))
 		for i, paramType := range fnSym.ParamTypes() {
 			paramName := "arg"
 			if fnLit, ok := callExpr.Function.(*ast.FunctionLiteral); ok && i < len(fnLit.Parameters) {

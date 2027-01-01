@@ -1,0 +1,97 @@
+# @caja/test: checks for Caja programs.
+# It's ordinary Caja, so a check of your own is a function that returns a Check.
+
+import "array"
+import "log"
+import "program"
+
+# What a check found: what is wrong, or nil if nothing is.
+type Check struct { problem String? }
+
+type Test struct {
+	name String
+	checks [Check]
+}
+
+type Suite struct {
+	name String
+	tests [Test]
+}
+
+private const passed = Check { problem: nil }
+private const wrong = fn(problem: String) -> Check { return Check { problem: problem } }
+
+# Both are equal. Structs, lists and maps are if what is in them is.
+const expect = fn<T>(actual: T, toBe: T) -> Check {
+	return if (actual == toBe) { passed } else { wrong("expected ${toBe}, got ${actual}") }
+}
+
+# They are different.
+const expectNot = fn<T>(actual: T, toBe: T) -> Check {
+	return if (actual == toBe) { wrong("expected anything but ${actual}") } else { passed }
+}
+
+# Anything else. The text says what is wrong if the condition is false.
+const expectTrue = fn(condition: Boolean, because: String = "expected true, got false") -> Check {
+	return if (condition) { passed } else { wrong(because) }
+}
+
+private const trySamples = fn<T>(make: fn(Number) -> T, holds: fn(T) -> Boolean, number: Number, samples: Number) -> Check {
+	if (number >= samples) { return passed }
+	let sample = make(number)
+	if (!holds(sample)) { return wrong("sample ${number} breaks it: ${sample}") }
+	return trySamples(make, holds, number + 1, samples)
+}
+
+# It's true for every sample. make gets the numbers from 0, like a generator of
+# a domain, so the samples are the same every time.
+const always = fn<T>(make: fn(Number) -> T, holds: fn(T) -> Boolean, samples: Number = 100) -> Check {
+	if (samples < 1) { return wrong("there are no samples to try") }
+	return trySamples(make, holds, 0, samples)
+}
+
+const test = fn(name: String, checks: [Check]) -> Test { return Test { name: name, checks: checks } }
+const suite = fn(name: String, tests: [Test]) -> Suite { return Suite { name: name, tests: tests } }
+
+private const problemsOf = fn(checks: [Check], found: String) -> String {
+	if (array.len(checks) == 0) { return found }
+	let problem = checks[0].problem
+	if (problem == nil) { return problemsOf(array.tail(checks), found) }
+	return problemsOf(array.tail(checks), "${found}\n    ${problem}")
+}
+
+type Count struct {
+	passed Number
+	failed Number
+}
+
+private const showTest = fn(suite: Suite, test: Test, count: Count) -> Count {
+	# A test without checks would pass whatever the program does.
+	let problems = if (array.len(test.checks) == 0) { "\n    it checks nothing" } else { problemsOf(test.checks, "") }
+	if (problems == "") {
+		log.info("ok", "${suite.name}: ${test.name}")
+		return Count { passed: count.passed + 1, failed: count.failed }
+	}
+	log.error("failed", "${suite.name}: ${test.name}${problems}")
+	return Count { passed: count.passed, failed: count.failed + 1 }
+}
+
+private const showTests = fn(suite: Suite, tests: [Test], count: Count) -> Count {
+	if (array.len(tests) == 0) { return count }
+	return showTests(suite, array.tail(tests), showTest(suite, tests[0], count))
+}
+
+private const showSuites = fn(suites: [Suite], count: Count) -> Count {
+	if (array.len(suites) == 0) { return count }
+	return showSuites(array.tail(suites), showTests(suites[0], suites[0].tests, count))
+}
+
+# Prints the result of every test, and ends the program with a failure if one
+# of them failed.
+const report = fn(suites: [Suite]) -> Nothing {
+	let count = showSuites(suites, Count { passed: 0, failed: 0 })
+	let all = count.passed + count.failed
+	if (all == 0) { program.fail("there are no tests") }
+	if (count.failed > 0) { program.fail("${count.failed} of ${all} tests failed") }
+	log.info("passed", all)
+}

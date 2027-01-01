@@ -1,0 +1,65 @@
+import "shared"
+import "log"
+import "array"
+import "map"
+import "./lib/counter" as counter
+import { visit } from "./lib/counter"
+
+type Order struct {
+	id Number
+	coupon String?
+}
+type Shop struct {
+	orders [Order]
+	prices map[String]Number
+	last Order?
+}
+type Box<T> struct {
+	content T
+}
+
+const shop = shared.new(Shop { orders: [], prices: {"tea": 2.5}, last: nil })
+const names = shared.new::<[String]>([])
+const maybe = shared.new::<Order?>(nil)
+const box = shared.new(Box::<Number> { content: 1 })
+
+const order = fn(id: Number, coupon: String?) -> Shop {
+	return shared.update(shop, fn(old: Shop) -> Shop {
+		let next = old
+		const made = Order { id: id, coupon: coupon }
+		next.orders = array.push(next.orders, made)
+		next.last = made
+		return next
+	})
+}
+
+# What somebody has read stays as it is.
+const before = shared.read(shop)
+log.info("ordered", order(1, nil).orders)
+log.info("ordered", order(2, "HALF").last)
+log.info("before", before)
+log.info("prices", shared.read(shop).prices["tea"])
+
+# Changing a copy doesn't change the shared one.
+let copy = shared.read(shop)
+copy.prices["tea"] = 100
+log.info("copy", copy.prices)
+log.info("shared", shared.read(shop).prices)
+
+shared.update(names, fn(all: [String]) -> [String] { return array.push(all, "Ada") })
+shared.update(names, fn(all: [String]) -> [String] { return array.push(all, "Bob") })
+log.info("names", shared.read(names))
+
+log.info("none", shared.read(maybe))
+shared.update(maybe, fn(old: Order?) -> Order? { return Order { id: 7, coupon: nil } })
+log.info("some", shared.read(maybe))
+
+const double = fn(box: Box<Number>) -> Box<Number> { return Box::<Number> { content: box.content * 2 } }
+log.info("box", shared.update(box, double).content)
+
+# A function without types takes them from the value, and a generic one fits all.
+const same = fn<T>(value: T) -> T { return value }
+log.info("same", shared.update(counter.visits, same))
+visit()
+counter.visit()
+log.info("visits", shared.read(counter.visits))

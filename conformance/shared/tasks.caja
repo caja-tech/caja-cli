@@ -1,0 +1,63 @@
+import "shared"
+import "log"
+import "array"
+import "time"
+
+# Computing takes many turns, so all tasks want to change it at the same time.
+const entries = shared.new::<[Number]>([])
+const count = fn(n: Number, total: Number) -> Number {
+	if (n == 0) { return total }
+	return count(n - 1, total + 1)
+}
+const add = fn(number: Number, work: Number) -> Number {
+	const all = shared.update(entries, fn(old: [Number]) -> [Number] {
+		return array.push(old, number + count(work, 0) - work)
+	})
+	return array.len(all)
+}
+
+# They get their turns in the order in which they ask.
+const run = fn() -> [Number] {
+	const a = async add(1, 30000)
+	const b = async add(2, 15000)
+	const c = async add(3, 1)
+	const d = async add(4, 12000)
+	await a & b & c & d
+	const first = unwrap a
+	const second = unwrap b
+	const third = unwrap c
+	const fourth = unwrap d
+	return [first, second, third, fourth]
+}
+log.info("lengths", run())
+log.info("entries", shared.read(entries))
+
+# Whoever only reads doesn't wait for them.
+const look = fn() -> Number {
+	time.sleep(time.milliseconds(1))
+	return array.len(shared.read(entries))
+}
+const watch = fn() -> [Number] {
+	const adding = async add(5, 60000)
+	const looking = async look()
+	await adding & looking
+	const seen = unwrap looking
+	const length = unwrap adding
+	return [seen, length]
+}
+log.info("seen and length", watch())
+
+# A failure changes nothing, and the next one gets its turn.
+const fail = fn() -> Nothing {
+	shared.update(entries, fn(old: [Number]) -> [Number] {
+		const none: [Number] = []
+		return array.push(old, none[count(15000, 0)])
+	})
+}
+const afterFailure = fn() -> Number {
+	async fail()
+	const next = async add(6, 12000)
+	const length = unwrap next
+	return length
+}
+log.info("length", afterFailure())

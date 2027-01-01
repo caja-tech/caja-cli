@@ -206,7 +206,7 @@ Main risk: part 2 is where a mistake would make Caja give different answers. If 
 
 - The clients ran on the same machine, so the server didn't have all cores for itself. A request that does nothing isn't faster: its time goes into the connection, not into Caja. `go run ./benchmarks -server` measures it again.
 - The benchmarks of phase 12, which hardly use tasks, take as long as before (-0.8%, which is chance).
-- **Copies, not shared counters.** Shared ones would slow down every program. A task is copied only after it has used up a turn, so small ones never are.
+- **Copies, not shared counters.** Shared ones would slow down every program. (Since the module `shared`, the counters are shared after all: it costs 2.5%, and threads still get copies of everything else.) A task is copied only after it has used up a turn, so small ones never are.
 - **Recordings use one thread** instead of an order per request. That is simpler, and it keeps old recordings valid.
 - **`active` variables need no rule.** The compiler doesn't let a handler use one. The runtime checks what handlers can reach all the same.
 - **Order.** The concurrency programs gave the same output in 1,000 runs with each of 1, 2 and 8 threads. `tasks_test.go` also makes random programs whose output depends on the order, and compares them. It was tried on runtimes with mistakes made on purpose, and found all four.

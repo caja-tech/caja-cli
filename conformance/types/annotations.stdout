@@ -1,0 +1,22 @@
+[INFO] type Something for sale
+[INFO] defaults Review { level: high, owners: [nobody], limit: 10, since: 2026-01-02 }
+[INFO] without fields Mark {}
+[INFO] constraint Under 1
+[INFO] enum about sizes
+[INFO] union An animal
+[INFO] alias Another name
+[INFO] generic A list
+[INFO] function Adds
+[INFO] none none
+[INFO] another type none
+[INFO] inside a function 0
+[INFO] fields [In euros, none, about stock]
+[INFO] field Review { level: low, owners: [Ana, Bo], limit: -1, since: nil }
+[INFO] on one line How it's called
+[INFO] generic field What is in it
+[INFO] parameter none
+[INFO] library [Product: Something for sale, Pet: An animal]
+[INFO] shown [Field { name: price, kind: Number, id: Number }, Field { name: name, kind: String, id: String }, Field { name: stock, kind: Number, id: Number }]
+[INFO] schema {"title":"Cat","type":"object","properties":{"name":{"type":"string"}},"required":["name"],"additionalProperties":false}
+[INFO] built in none
+[INFO] read Reading { value: Field { name: a, kind: b, id: c }, problem: nil }

@@ -26,6 +26,7 @@ import "log"
 import "time"
 import "math"
 import "doc"
+import "shared"
 let router = http.newRouter()
 let everyone = fn(req: http.Request) -> String { return "everyone" }
 let count = fn(n: Number, total: Number) -> Number {
@@ -37,8 +38,12 @@ let ask = fn(path: String) -> String {
 	let answer = client.get(path)
 	return cast.to(answer?.body, "no answer")
 }
+const totals = shared.new(0)
 router.get("/work/:n", fn(req: http.Request) -> http.Response {
 	let total = count(25000, 0)
+	# It takes several turns, so others ask for theirs meanwhile.
+	let all = shared.update(totals, fn(old: Number) -> Number { return old + count(20000, 0) })
+	log.info("all", all)
 	log.info("work", req.pathParams["n"])
 	return http.ok("${total} ${math.rand()}")
 })
@@ -196,7 +201,7 @@ func TestReplaysAChangedServer(t *testing.T) {
 	}
 	report := stderr.String()
 	if strings.Count(report, "replay: another response") != 2 || strings.Count(report, "] inside\n") != 2 ||
-		strings.Count(report, "replay: ") != 3 || !strings.Contains(report, "now:      log.info(new, 1) at main.caja:7\n") {
+		strings.Count(report, "replay: ") != 3 || !strings.Contains(report, "now:      log.info(new, 1) at main.caja:8\n") {
 		t.Errorf("wrong report:\n%s", report)
 	}
 }

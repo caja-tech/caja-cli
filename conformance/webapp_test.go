@@ -3,6 +3,7 @@ package conformance
 import (
 	"bytes"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,31 +19,7 @@ import (
 // TestWebAppTemplate builds the project that `caja init --type web-app` makes,
 // which uses all the UI packages.
 func TestWebAppTemplate(t *testing.T) {
-	t.Setenv(ilruntime.PathVariable, runtimetest.Build(t))
-
-	project := t.TempDir()
-	copyFolder(t, filepath.Join("..", "cmd", "cli", "templates", "web-app"), project)
-	for _, name := range []string{"ui", "js", "siriguela"} {
-		copyFolder(t, filepath.Join("..", name), filepath.Join(project, "node_modules", "@caja", name))
-	}
-	program, analyzed := parse(t, filepath.Join(project, file.MAIN_FILE))
-
-	// The program writes to dist/ in the folder it starts in.
-	output := t.TempDir()
-	module, err := il.Generate(program, analyzed)
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(project, "main"+file.IL_EXTENSION)
-	if err := os.WriteFile(path, []byte(module.String()), 0644); err != nil {
-		t.Fatal(err)
-	}
-	var stderr bytes.Buffer
-	if err := ilruntime.Run(path, ilruntime.Options{Dir: output, Stderr: &stderr}); err != nil {
-		t.Fatalf("%v\n%s", err, &stderr)
-	}
-
-	files := readFolder(t, output)
+	files := buildWebApp(t, func(source string) string { return source })
 	for name, texts := range map[string][]string{
 		"dist/index.html":           {"<!doctype html>", "href='style.css'", "href='about.html'", "</html>"},
 		"dist/about.html":           {"<!doctype html>", "</html>"},
@@ -60,6 +37,61 @@ func TestWebAppTemplate(t *testing.T) {
 	for name := range files {
 		t.Errorf("it also wrote %s", name)
 	}
+}
+
+// TestWebAppWithoutParentheses checks that a block means the same without the
+// empty parentheses before it.
+func TestWebAppWithoutParentheses(t *testing.T) {
+	changed := 0
+	shorten := func(source string) string {
+		changed += strings.Count(source, "() {\n")
+		return strings.ReplaceAll(source, "() {\n", " {\n")
+	}
+	got := buildWebApp(t, shorten)
+	if changed == 0 {
+		t.Fatal("no page has a block to change")
+	}
+	want := buildWebApp(t, func(source string) string { return source })
+	if !maps.Equal(got, want) {
+		t.Errorf("the pages are different: %v and %v", got, want)
+	}
+}
+
+// buildWebApp builds the project of the template, with a change to the source
+// of its pages, and returns the files that it writes.
+func buildWebApp(t *testing.T, change func(string) string) map[string]string {
+	t.Helper()
+	t.Setenv(ilruntime.PathVariable, runtimetest.Build(t))
+
+	project := t.TempDir()
+	copyFolder(t, filepath.Join("..", "cmd", "cli", "templates", "web-app"), project)
+	pages := filepath.Join(project, "pages")
+	for name, source := range readFolder(t, pages) {
+		if err := os.WriteFile(filepath.Join(pages, name), []byte(change(source)), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"ui", "js", "siriguela"} {
+		copyFolder(t, filepath.Join("..", name), filepath.Join(project, "node_modules", "@caja", name))
+	}
+	program, analyzed := parse(t, filepath.Join(project, file.MAIN_FILE))
+
+	// The program writes to dist/ in the folder it starts in.
+	output := t.TempDir()
+	module, err := il.Generate(program, analyzed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(project, "main"+file.IL_EXTENSION)
+	if err := os.WriteFile(path, []byte(module.String()), 0644); err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	if err := ilruntime.Run(t.Context(), path, ilruntime.Options{Dir: output, Stderr: &stderr}); err != nil {
+		t.Fatalf("%v\n%s", err, &stderr)
+	}
+
+	return readFolder(t, output)
 }
 
 // TestJsLibraryRejectsUnsafeIdentifiers checks that @caja/js never writes a

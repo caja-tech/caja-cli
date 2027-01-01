@@ -247,6 +247,14 @@ fn verifier_rejects_wrong_uses_of_data() {
             ".type struct t.A { x: Number, x: Number }",
             "declared twice",
         ),
+        (
+            ".type struct t.A { x: Number, hidden x: Number }",
+            "declared twice",
+        ),
+        (
+            ".type struct t.A { hidden x: Number, y: Number }",
+            "a hidden field must come after the others",
+        ),
         (".type struct t.A { x: t.B }", "unknown type 't.B'"),
         (".type union t.U = t.B", "unknown struct 't.B'"),
         (".type list t.U", "expected 'struct' or 'union'"),
@@ -505,4 +513,37 @@ fn sharing_is_never_visible() {
     }
     #[cfg(debug_assertions)]
     assert_eq!(caja_rt::value::live_containers(), 0);
+}
+
+#[test]
+fn hidden_fields_are_not_shown() {
+    let of = |types: &str, body: &str, result: &str| {
+        let source = format!(
+            ".il 1\n.entry @main\n{types}\n.func @main() -> {result}\n  .reg %n: Number\n  .reg %m: Number\n  .reg %a: t.A\n  .reg %b: t.A\n  .reg %s: String\n  .reg %same: Boolean\n  const %n, 1\n  const %m, 2\n  struct %a, t.A {{ x: %n, y: %n }}\n  struct %b, t.A {{ x: %n, y: %m }}\n{body}\n.end\n"
+        );
+        let program = load(&source).unwrap_or_else(|e| panic!("{e}\n{source}"));
+        let result = interpreter::run(&program, &mut Vec::new(), Limits::default());
+        result.unwrap().unwrap().to_string()
+    };
+    let hidden = ".type struct t.A { x: Number, hidden y: Number }";
+    assert_eq!(
+        of(hidden, "  text %s, %b\n  ret %s", "String"),
+        "A { x: 1 }"
+    );
+    assert_eq!(
+        of(hidden, "  native %s, http.toJSON(%b)\n  ret %s", "String"),
+        r#"{"x":1}"#
+    );
+    // They can be read, and tell two values apart.
+    assert_eq!(of(hidden, "  get %n, %b.y\n  ret %n", "Number"), "2");
+    assert_eq!(
+        of(hidden, "  eq %same, %a, %b\n  ret %same", "Boolean"),
+        "false"
+    );
+    // Without a second word, it's only a name.
+    let named = ".type struct t.A { x: Number, y: Number }\n.type struct t.B { hidden: Number }";
+    assert_eq!(
+        of(named, "  text %s, %b\n  ret %s", "String"),
+        "A { x: 1, y: 2 }"
+    );
 }

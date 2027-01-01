@@ -1,0 +1,35 @@
+import "log"
+import "array"
+import "http"
+
+type Box<V> struct { value V }
+const pick = fn<A, B>(a: A, b: B) -> A { return a }
+const isTrue = fn<A>(a: A, test: fn(A) -> Boolean) -> Boolean { return test(a) }
+const same = fn<A>(a: A) -> A { return a }
+const nothing: [Number] = []
+
+# What works for a value of any type.
+const show = fn<T>(a: T, b: T, test: fn(T) -> Boolean) -> Nothing {
+	log.info("text", "${a} and ${b}")
+	log.info("equal", [a == b, a == a, a != b, a == nil])
+	log.info("JSON", http.toJSON([a, b]))
+	log.info("lists", array.push([a], b).len())
+	log.info("stream", [a, b] |>> fn(item: T) -> Boolean { return test(item) })
+	log.info("conditions", if (test(a) and !test(b)) { a } else { b })
+	log.info("struct", Box::<T> { value: a }.value == a)
+	log.info("other functions", [pick(a, 1), pick(b, "x"), same(a)])
+	log.info("given on", [isTrue(a, test), isTrue(b, item => test(item))])
+	log.info("in a map", {"k": a}["k"])
+	let maybe: T? = nil
+	log.info("nothing yet", maybe == nil)
+	maybe = b
+	if (maybe != nil) { log.info("something", same(maybe)) }
+}
+show("x", "y", fn(s: String) -> Boolean { return s == "x" })
+show(1, 1, n => n > 0)
+
+# Generic functions as values, and lists without items.
+const numbers: fn(Number) -> Number = same
+log.info("as a value", numbers(3) + 1)
+log.info("as an argument", [1, 2] |>> same)
+log.info("an empty branch", array.join([1], if (array.len(nothing) > 0) { [2] } else { [] }))

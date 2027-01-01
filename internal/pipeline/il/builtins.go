@@ -111,7 +111,7 @@ func (p *signatureParser) typ() Type {
 		return Map{key, p.typ()}
 	} else {
 		switch word := p.word(); Basic(word) {
-		case Number, String, Boolean, Date, Instant, Duration, Any, Nothing, Router, Client, Limiter, Pass:
+		case Number, String, Boolean, Date, Instant, Duration, Any, Nothing, Router, Client, Limiter, Tools, Pass:
 			typ = Basic(word)
 		case "fn":
 			p.expect("(")
@@ -122,6 +122,10 @@ func (p *signatureParser) typ() Type {
 			}
 			p.expect("->")
 			return NewCallable(parameters, p.typ())
+		case "Shared":
+			p.expect("<")
+			typ = Shared{p.typ()}
+			p.expect(">")
 		default:
 			typ = Named(word)
 		}
@@ -150,6 +154,9 @@ func (v typeVariables) substitute(typ Type) (Type, bool) {
 	case Array:
 		item, ok := v.substitute(t.Item)
 		return Array{item}, ok
+	case Shared:
+		value, ok := v.substitute(t.Value)
+		return Shared{value}, ok
 	case Map:
 		key, hasKey := v.substitute(t.Key)
 		value, hasValue := v.substitute(t.Value)
@@ -172,6 +179,8 @@ func (v typeVariables) infer(wanted, given Type) {
 			item = array.Item
 		}
 		v.infer(w.Item, item)
+	case Shared:
+		v.infer(w.Value, given.(Shared).Value)
 	case Map:
 		key, value := Type(Any), Type(Any)
 		if m, ok := NotNil(given).(Map); ok {
@@ -205,16 +214,22 @@ func (g *generator) builtin(module, function string, given []ast.Expression, tar
 	case name == "js.raw":
 		// The analyzer has checked that it is a literal with valid JavaScript.
 		return g.evaluate(given[0], target(String))
+	case name == "program.testFiles":
+		register := target(OrNil(Number))
+		g.emitWith(name, "const", Register(register), g.testFiles)
+		return register
 	case name == "cast.to":
 		return g.cast(given[0], given[1], target)
 	case isResponse(name):
 		return g.response(name, g.responseArguments(name, given), target)
+	case module == symbol.OptionsModule:
+		g.noteOption(function, given[0])
 	case name == "string.format":
 		if format, ok := given[0].(*ast.StringLiteral); ok && !isValidFormat(format.Value) {
 			g.fail("invalid format '%s': it needs exactly one of %%s, %%v, %%d, %%f and %%t", format.Value)
 		}
 	}
-	helper, isHelper := g.httpHelper(name)
+	helper, isHelper := g.helper(name)
 	candidates, ok := signatures()[name]
 	if !ok && !isHelper {
 		g.unsupported(name)
@@ -222,6 +237,9 @@ func (g *generator) builtin(module, function string, given []ast.Expression, tar
 	container, _ := g.symbolOf(first(given))
 	arguments := make([]string, len(given))
 	for i, argument := range given {
+		if missing, ok := argument.(*ast.DefaultArgument); ok {
+			argument = g.analyzer.FunctionOf(missing.Function).Parameters[i].Default
+		}
 		arguments[i] = g.evaluateAs(argument, g.builtinParameter(module, function, i, container), "")
 		if arguments[i] == "" {
 			g.unsupported("using the result of a function that returns nothing")
@@ -295,8 +313,8 @@ func (g *generator) callBuiltin(name string, s signature, arguments []string, ta
 		}
 		if slices.Contains(s.Effects, "http") {
 			// The runtime makes and reads both, so it wants to know them.
-			g.httpStruct("Request")
-			g.httpStruct("Response")
+			g.builtinStruct("http.Request")
+			g.builtinStruct("http.Response")
 		}
 	}
 	result, _ := variables.substitute(s.Result)
@@ -311,7 +329,7 @@ func (g *generator) builtinValue(module, name string, target func(Type) string) 
 		return register
 	}
 	fullName := module + "." + name
-	if helper, ok := g.httpHelper(fullName); ok {
+	if helper, ok := g.helper(fullName); ok {
 		return g.closure(helper, nil, target)
 	}
 	functions, _, _ := symbol.GetStandardModule(module)
@@ -340,7 +358,9 @@ func (g *generator) builtinValue(module, name string, target func(Type) string) 
 			typ, _ := variables.substitute(parameter)
 			arguments[i] = g.parameter(fmt.Sprintf("a%d", i+1), typ)
 		}
-		g.emit("ret", Register(g.callBuiltin(fullName, s, arguments, g.temporary)))
+		if result := g.callBuiltin(fullName, s, arguments, g.temporary); result != "" {
+			g.emit("ret", Register(result))
+		}
 		g.leave()
 	}
 	return g.closure(function, nil, target)
@@ -447,7 +467,7 @@ func (g *generator) responseArguments(name string, given []ast.Expression) []str
 // responseFunction makes a function that does what such a built-in does, for a
 // program that uses it as a value.
 func (g *generator) responseFunction(name string) *Function {
-	function := g.addHelper(name, g.httpStruct("Response"))
+	function := g.addHelper(name, g.builtinStruct("http.Response"))
 	var arguments []string
 	if responseStatus[name] == "" {
 		arguments = append(arguments, g.parameter("status", Number))
@@ -469,7 +489,7 @@ func (g *generator) response(name string, arguments []string, target func(Type) 
 		status = g.newRegister("", Number)
 		g.emit("const", Register(status), code)
 	}
-	typ := g.httpStruct("Response")
+	typ := g.builtinStruct("http.Response")
 	var headers []string
 	if name == "http.json" {
 		body = g.callBuiltin("http.toJSON", signatures()["http.toJSON"][0], []string{body}, g.temporary)
@@ -486,31 +506,45 @@ func (g *generator) response(name string, arguments []string, target func(Type) 
 	return register
 }
 
-// httpFields holds the fields of the structs that the http module declares, in
-// the order they are shown.
-var httpFields = map[string][]string{
-	"Request":  {"method", "path", "pathParams", "query", "queryAll", "headers", "headersAll", "body", "ip"},
-	"Response": {"status", "headers", "body"},
+// builtinFields holds the fields of the structs that built-in modules declare,
+// in the order they are shown.
+var builtinFields = map[Named][]string{
+	"http.Request":             {"method", "path", "pathParams", "query", "queryAll", "headers", "headersAll", "body", "ip"},
+	"http.Response":            {"status", "headers", "body"},
+	"reflection.Shape":         {"name", "id", "parts", "fields", "schema", "read", "hold", "inside"},
+	"reflection.FunctionShape": {"name", "parameters", "result", "resultId", "effects", "schema", "call", "callHeld"},
+	"reflection.Field":         {"name", "kind", "id"},
+	"reflection.Reading":       {"value", "problem"},
+	"reflection.Part":          {"path", "id", "json", "value"},
+	"reflection.Constant":      {"name", "kind", "value"},
+	"reflection.JSON":          {"text"},
+	"reflection.Value":         {"id"},
+	"mcp.Tool":                 {"name", "description", "schema", "isReadOnly", "call"},
+	"mcp.Answer":               {"text", "data", "isError"},
 }
 
-// httpStruct returns a struct of the http module, and declares it the first
-// time.
-func (g *generator) httpStruct(name string) Named {
-	if typ, ok := g.httpStructs[name]; ok {
+// builtinStruct returns a struct of a built-in module, and declares it the
+// first time.
+func (g *generator) builtinStruct(typ Named) Named {
+	if g.builtinStructs[typ] {
 		return typ
 	}
-	typ := Named("http." + name)
-	g.httpStructs[name] = typ
+	g.builtinStructs[typ] = true
 	g.structs[typ] = map[string]Type{}
-	_, types, _ := symbol.GetStandardModule("http")
+	module, name, _ := strings.Cut(string(typ), ".")
+	_, types, _ := symbol.GetStandardModule(module)
 	fields := types[name].(*symbol.StructDefSymbol).Fields
-	if len(fields) != len(httpFields[name]) {
-		panic("httpFields doesn't list the fields of http." + name + ": " + fmt.Sprint(slices.Sorted(maps.Keys(fields))))
+	if len(fields) != len(builtinFields[typ]) {
+		panic("builtinFields doesn't list the fields of " + string(typ) + ": " + fmt.Sprint(slices.Sorted(maps.Keys(fields))))
 	}
 	declaration := TypeDeclaration{Name: typ}
-	for _, field := range httpFields[name] {
+	for _, field := range builtinFields[typ] {
 		g.structs[typ][field] = g.typeFor(fields[field].Type)
 		declaration.Fields = append(declaration.Fields, Variable{Name: field, Type: g.structs[typ][field]})
+	}
+	if hidden := hiddenField(typ); hidden != nil {
+		g.structs[typ][hidden.Name] = hidden.Type
+		declaration.Hidden = hidden
 	}
 	g.module.Types = append(g.module.Types, declaration)
 	return typ

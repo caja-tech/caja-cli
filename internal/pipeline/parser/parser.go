@@ -6,6 +6,7 @@ import (
 	"context"
 
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 	"time"
@@ -36,6 +37,10 @@ type Parser struct {
 	peekToken lexer.Token
 	// afterPeek has the tokens after peekToken that were read already.
 	afterPeek []lexer.Token
+	// beforeOperator is the left side of the and, or or xor that comes next.
+	beforeOperator span
+	// chains has the expressions that go on with another and, or or xor.
+	chains map[ast.Expression]*logicalChain
 
 	prefixParseFuncs map[lexer.TokenType]prefixParseFunc
 	infixParseFuncs  map[lexer.TokenType]infixParseFunc
@@ -65,6 +70,9 @@ func New(t *lexer.Lexer) *Parser {
 	p.prefixParseFuncs[lexer.LBRACKET] = p.parseArrayLiteral
 	p.prefixParseFuncs[lexer.LBRACE] = p.parseMapLiteral
 
+	p.prefixParseFuncs[lexer.DOUBLE_COLON] = p.parseShapeExpression
+	p.prefixParseFuncs[lexer.AT] = p.parseMisplacedAnnotation
+
 	p.prefixParseFuncs[lexer.BANG] = p.parsePrefixExpression
 	p.prefixParseFuncs[lexer.MINUS] = p.parsePrefixExpression
 	p.prefixParseFuncs[lexer.MOVE] = p.parsePrefixExpression
@@ -93,9 +101,9 @@ func New(t *lexer.Lexer) *Parser {
 	p.infixParseFuncs[lexer.LBRACKET] = p.parseIndexExpression
 	p.infixParseFuncs[lexer.DOT] = p.parsePropertyExpression
 	p.infixParseFuncs[lexer.QUESTIONDOT] = p.parsePropertyExpression
-	p.infixParseFuncs[lexer.AND] = p.parseInfixExpression
-	p.infixParseFuncs[lexer.OR] = p.parseInfixExpression
-	p.infixParseFuncs[lexer.XOR] = p.parseInfixExpression
+	p.infixParseFuncs[lexer.AND] = p.parseLogicalExpression
+	p.infixParseFuncs[lexer.OR] = p.parseLogicalExpression
+	p.infixParseFuncs[lexer.XOR] = p.parseLogicalExpression
 	p.infixParseFuncs[lexer.PIPE] = p.parsePipeExpression
 	p.infixParseFuncs[lexer.SAFE_PIPE] = p.parseSafePipeExpression
 	p.infixParseFuncs[lexer.STREAM_PIPE] = p.parseStreamPipeExpression
@@ -138,12 +146,12 @@ func (p *Parser) Parse() *ast.Program {
 	return program
 }
 
-// PrintErrors prints all encountered parser errors to standard output.
-func (p *Parser) PrintErrors() {
+// WriteErrors writes all encountered parser errors.
+func (p *Parser) WriteErrors(w io.Writer) {
 	if p.HasErrors() {
-		fmt.Println("Parser errors found:")
+		fmt.Fprintln(w, "Parser errors found:")
 		for _, msg := range p.Errors() {
-			fmt.Printf("\t- %s\n", msg)
+			fmt.Fprintf(w, "\t- %s\n", msg)
 		}
 	}
 }
@@ -475,6 +483,7 @@ func (p *Parser) parseFunctionLiteral() ast.Expression {
 	}
 
 	lit.Parameters = p.parseFunctionParameters()
+	lit.PrepareDefaults()
 
 	if p.peekToken.Type == lexer.LBRACE {
 		lit.ReturnType = implicitNothingType()
@@ -564,6 +573,10 @@ func (p *Parser) parseFunctionParameters() []*ast.Parameter {
 
 	p.nextToken()
 	parseSingleParam := func() *ast.Parameter {
+		if p.currToken.Type == lexer.AT {
+			p.reportError(p.currToken, misplacedAnnotation)
+			return nil
+		}
 		if lexer.IsKeyword(p.currToken.Type) {
 			p.reportError(p.currToken, fmt.Sprintf("syntax error: cannot use keyword '%s' as a parameter name", p.currToken.Literal))
 			return nil
@@ -578,6 +591,13 @@ func (p *Parser) parseFunctionParameters() []*ast.Parameter {
 		param.Type = p.parseTypeExpr()
 		if param.Type.Text() == "" {
 			return nil
+		}
+
+		if p.peekToken.Type == lexer.ASSIGN {
+			p.nextToken() // Move to '='
+			p.nextToken()
+			param.DefaultToken = p.currToken
+			param.Default = p.parseExpression(lexer.LOWEST_PRECEDENCE)
 		}
 
 		return param
@@ -605,13 +625,44 @@ func (p *Parser) parseFunctionParameters() []*ast.Parameter {
 // parseBraceInfixExpression is the sole entry point registered for '{' in
 // infix position. If left is a call expression, '{' introduces a trailing
 // block (Kotlin-style DSL sugar: call(args) { x y } -> call(args, [x, y])).
+// The name of a function is enough for that: call { x y } -> call([x, y]).
 // Otherwise it's a struct literal (existing behavior), including the
 // existing error for any other left type.
 func (p *Parser) parseBraceInfixExpression(left ast.Expression) ast.Expression {
 	if call, ok := left.(*ast.CallExpression); ok {
 		return p.parseTrailingBlockCall(call)
 	}
+	if name, ok := functionName(left); ok && name.Line == p.currToken.Line && !p.isBeforeField() {
+		return p.parseTrailingBlockCall(&ast.CallExpression{Token: p.currToken, Function: left})
+	}
 	return p.parseStructLiteral(left)
+}
+
+// functionName returns the last part of a name that a function can have, but a
+// type can't, since types start with a capital letter.
+func functionName(n ast.Expression) (lexer.Token, bool) {
+	var name *ast.Identifier
+	switch n := n.(type) {
+	case *ast.Identifier:
+		name = n
+	case *ast.PropertyExpression:
+		name = n.Property
+	}
+	if name == nil || startsWithCapital(name.Value) {
+		return lexer.Token{}, false
+	}
+	return name.Token, true
+}
+
+func startsWithCapital(name string) bool {
+	first, _ := utf8.DecodeRuneInString(name)
+	return unicode.IsUpper(first)
+}
+
+// isBeforeField tells whether "name:" comes next. No line of a block starts
+// like that, so it must be a struct whose name was written in lowercase.
+func (p *Parser) isBeforeField() bool {
+	return p.peekToken.Type == lexer.IDENT && p.tknzr.Clone().NextToken().Type == lexer.COLON
 }
 
 // parseTrailingBlockCall implements Kotlin-style trailing-block sugar:
@@ -757,6 +808,75 @@ func (p *Parser) parseStructLiteral(left ast.Expression) ast.Expression {
 	return literal
 }
 
+const misplacedAnnotation = "syntax error: an annotation must be above a type, a field of a struct, a function or a constant"
+
+// parseMisplacedAnnotation refuses an annotation where a value should be.
+func (p *Parser) parseMisplacedAnnotation() ast.Expression {
+	p.reportError(p.currToken, misplacedAnnotation)
+	return nil
+}
+
+// parseAnnotatedStatement parses the annotations above a declaration, and the
+// declaration.
+func (p *Parser) parseAnnotatedStatement() ast.Statement {
+	annotations, ok := p.parseAnnotations()
+	if !ok {
+		return nil
+	}
+	if len(annotations) == 0 {
+		return p.parseStatement() // the problem is reported
+	}
+	switch p.currToken.Type {
+	case lexer.PRIVATE, lexer.LET, lexer.CONST, lexer.TYPE, lexer.DEFINE, lexer.UNION, lexer.ENUM:
+	default:
+		p.reportError(annotations[0].Token, misplacedAnnotation)
+		return nil
+	}
+	statement := p.parseStatement()
+	if statement == nil {
+		return nil
+	}
+	if statement, ok := statement.(interface{ Annotate([]*ast.Annotation) }); ok {
+		statement.Annotate(annotations)
+	}
+	return statement
+}
+
+// parseAnnotations parses each @name(...) or @module.name(...) from the current
+// token on, and moves to what comes after them.
+func (p *Parser) parseAnnotations() ([]*ast.Annotation, bool) {
+	var annotations []*ast.Annotation
+	for p.currToken.Type == lexer.AT {
+		annotation := &ast.Annotation{Token: p.currToken}
+		if p.peekToken.Type != lexer.IDENT {
+			p.reportError(p.peekToken, "syntax error: expected the name of a function after '@'")
+			return nil, false
+		}
+		p.nextToken()
+		var function ast.Expression = &ast.Identifier{Token: p.currToken, Value: p.currToken.Literal}
+		if p.peekToken.Type == lexer.DOT {
+			p.nextToken()
+			if function = p.parsePropertyExpression(function); function == nil {
+				return nil, false
+			}
+		}
+		if p.peekToken.Type != lexer.LPAREN {
+			p.reportError(annotation.Token, fmt.Sprintf("syntax error: an annotation needs parentheses, as in @%s()", strings.Trim(function.String(), "()")))
+			p.nextToken()
+			continue
+		}
+		p.nextToken()
+		before := len(p.diagnosticErrors)
+		annotation.Call = p.parseFunctionCallExpression(function).(*ast.CallExpression)
+		if len(p.diagnosticErrors) > before {
+			return nil, false
+		}
+		annotations = append(annotations, annotation)
+		p.nextToken()
+	}
+	return annotations, true
+}
+
 // parseStatement determines the kind of statement to parse by peeking at the
 // next token. If the next token is an ASSIGN_PRECEDENCE operator, an AssignStatement is
 // parsed; otherwise the current tokens are treated as an ExpressionStatement.
@@ -767,6 +887,10 @@ func (p *Parser) parseStatement() ast.Statement {
 			return nil
 		}
 		return stmt
+	}
+
+	if p.currToken.Type == lexer.AT {
+		return p.parseAnnotatedStatement()
 	}
 
 	isPrivate := false
@@ -965,6 +1089,7 @@ func (p *Parser) parseImportStatement() *ast.ImportStatement {
 		}
 
 		statement.Name = &ast.Identifier{Token: p.currToken, Value: p.currToken.Literal}
+		statement.HasAlias = true
 	}
 
 	return statement
@@ -1004,6 +1129,7 @@ func (p *Parser) parseLetStatement() *ast.LetStatement {
 
 	p.nextToken()
 	statement.Value = p.parseExpression(lexer.LOWEST_PRECEDENCE)
+	ast.NameDefaults(statement.Name, statement.Value)
 
 	return statement
 }
@@ -1035,6 +1161,7 @@ func (p *Parser) parseConstStatement() *ast.ConstStatement {
 
 	p.nextToken()
 	statement.Value = p.parseExpression(lexer.LOWEST_PRECEDENCE)
+	ast.NameDefaults(statement.Name, statement.Value)
 
 	return statement
 }
@@ -1160,6 +1287,10 @@ func (p *Parser) parseEnumStatement() *ast.EnumStatement {
 	for p.peekToken.Type != lexer.RBRACE && p.peekToken.Type != lexer.EOF {
 		p.nextToken() // move to member name
 
+		if p.currToken.Type == lexer.AT {
+			p.reportError(p.currToken, misplacedAnnotation)
+			return nil
+		}
 		if p.currToken.Type != lexer.IDENT {
 			p.reportError(p.currToken, fmt.Sprintf("expected identifier as enum member, got %s", p.currToken.Type))
 			return nil
@@ -1263,7 +1394,16 @@ func (p *Parser) parseTypeAliasStatement() *ast.TypeAliasStatement {
 
 		// parse fields
 		for p.peekToken.Type != lexer.RBRACE && p.peekToken.Type != lexer.EOF {
-			p.nextToken() // move to first token of field (const or IDENT)
+			p.nextToken() // move to first token of field (annotation, const or IDENT)
+
+			annotations, ok := p.parseAnnotations()
+			if !ok {
+				return nil
+			}
+			if p.currToken.Type == lexer.RBRACE && len(annotations) > 0 {
+				p.reportError(annotations[0].Token, misplacedAnnotation)
+				return nil
+			}
 
 			isConstant := false
 			if p.currToken.Type == lexer.CONST {
@@ -1283,6 +1423,7 @@ func (p *Parser) parseTypeAliasStatement() *ast.TypeAliasStatement {
 				Name:       &ast.Identifier{Token: p.currToken, Value: p.currToken.Literal},
 				IsConstant: isConstant,
 			}
+			field.Annotate(annotations)
 
 			field.Type = p.parseTypeExpr()
 			if field.Type.Text() == "" {
@@ -1410,6 +1551,21 @@ func (p *Parser) parseTypeExpr() *ast.TypeExpr {
 		ref := &ast.TypeRef{Token: leadToken, Name: typeName}
 		te.Refs = append(te.Refs, ref)
 
+		if p.peekToken.Type == lexer.DOT {
+			p.nextToken() // move to .
+			if p.expectPeek(lexer.IDENT) {
+				typeName += "." + p.currToken.Literal
+				// A qualified type is one reference, not two: the qualifier names the
+				// module and Token names the type, so go-to-definition works on either.
+				qualifier := leadToken
+				ref.Qualifier = &qualifier
+				ref.Token = p.currToken
+				ref.Name = typeName
+			} else {
+				return nil
+			}
+		}
+
 		if p.peekToken.Type == lexer.LT {
 			p.nextToken() // move to <
 			var typeArgs []string
@@ -1444,21 +1600,6 @@ func (p *Parser) parseTypeExpr() *ast.TypeExpr {
 			}
 			valueType := absorb(p.parseTypeExpr())
 			return finish("map[" + keyType + "]" + valueType)
-		}
-
-		if p.peekToken.Type == lexer.DOT {
-			p.nextToken() // move to .
-			if p.expectPeek(lexer.IDENT) {
-				typeName += "." + p.currToken.Literal
-				// A qualified type is one reference, not two: the qualifier names the
-				// module and Token names the type, so go-to-definition works on either.
-				qualifier := leadToken
-				ref.Qualifier = &qualifier
-				ref.Token = p.currToken
-				ref.Name = typeName
-			} else {
-				return nil
-			}
 		}
 
 		if p.eatNullable() {
@@ -1641,11 +1782,15 @@ func (p *Parser) parseExpression(precedence int) ast.Expression {
 		return nil
 	}
 
+	first := p.currToken
 	leftExpression := prefix()
 	for p.peekToken.Type != lexer.EOF && precedence < lexer.VerifyPrecedenceLevel(p.peekToken.Type) {
 		infix := p.infixParseFuncs[p.peekToken.Type]
-		if infix == nil {
+		if infix == nil || p.isBeforeShape() {
 			return leftExpression
+		}
+		if isLogical(p.peekToken.Type) {
+			p.beforeOperator = span{first, p.currToken}
 		}
 
 		p.nextToken()
@@ -2137,8 +2282,45 @@ func (p *Parser) parseFunctionCallExpression(function ast.Expression) ast.Expres
 	return exp
 }
 
+// isBeforeShape tells whether the next token starts a shape, such as ::Name on
+// the next line of a block. Before a '<', it gives type arguments instead.
+func (p *Parser) isBeforeShape() bool {
+	return p.peekToken.Type == lexer.DOUBLE_COLON && p.tknzr.Clone().NextToken().Type != lexer.LT
+}
+
+// parseShapeExpression parses ::Name, ::module.Name and ::Name::<Type>.
+func (p *Parser) parseShapeExpression() ast.Expression {
+	shape := &ast.ShapeExpression{Token: p.currToken}
+	switch p.peekToken.Type {
+	case lexer.IDENT:
+	case lexer.FN:
+		p.reportError(p.peekToken, "syntax error: a function without a name has no shape. Suggestion: declare it with 'const', and use that name after '::'")
+		return nil
+	default:
+		p.reportError(p.peekToken, "syntax error: expected the name of a type or function after '::'")
+		return nil
+	}
+	p.nextToken()
+	shape.Name = &ast.Identifier{Token: p.currToken, Value: p.currToken.Literal}
+	if p.peekToken.Type == lexer.DOT {
+		p.nextToken()
+		if !p.expectPeek(lexer.IDENT) {
+			return nil
+		}
+		shape.Module = shape.Name
+		shape.Name = &ast.Identifier{Token: p.currToken, Value: p.currToken.Literal}
+	}
+	if p.peekToken.Type == lexer.DOUBLE_COLON && !p.isBeforeShape() {
+		p.nextToken()
+		p.nextToken()
+		shape.TypeArguments = p.parseTypeArguments()
+	}
+	return shape
+}
+
 // parseTurbofishExpression parses a turbofish operator `::` followed by `<Type>`.
-// It returns either a GenericIdentifier (if not followed by `(`) or a CallExpression.
+// It returns a CallExpression if a function follows with its arguments or a block, otherwise a
+// GenericIdentifier.
 func (p *Parser) parseTurbofishExpression(left ast.Expression) ast.Expression {
 	tok := p.currToken // The '::' token
 
@@ -2155,6 +2337,11 @@ func (p *Parser) parseTurbofishExpression(left ast.Expression) ast.Expression {
 		exp.Arguments, exp.NamedArguments = p.parseCallArgumentList(lexer.RPAREN)
 		exp.RParenToken = p.currToken
 		return exp
+	}
+
+	// Before a block, the parentheses can be left out.
+	if _, ok := functionName(left); ok && p.peekToken.Type == lexer.LBRACE {
+		return &ast.CallExpression{Token: tok, Function: left, TypeArguments: typeArgs}
 	}
 
 	// Otherwise, it's a generic identifier (e.g. for struct instantiation)

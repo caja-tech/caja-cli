@@ -6,6 +6,7 @@
     { "include": "#comments" },
     { "include": "#strings" },
     { "include": "#dates" },
+    { "include": "#annotations" },
     { "include": "#keywords" },
     { "include": "#constants" },
     { "include": "#types" },
@@ -87,6 +88,20 @@
         }
       ]
     },
+    "annotations": {
+      "patterns": [
+        {
+          "comment": "@name(...) or @module.name(...) above a declaration or a field.",
+          "match": "(@)(?:([a-zA-Z_][a-zA-Z0-9_]*)(\\.))?([a-zA-Z_][a-zA-Z0-9_]*)",
+          "captures": {
+            "1": { "name": "punctuation.definition.annotation.caja" },
+            "2": { "name": "variable.other.module.caja" },
+            "3": { "name": "punctuation.accessor.caja" },
+            "4": { "name": "entity.name.function.annotation.caja" }
+          }
+        }
+      ]
+    },
     "keywords": {
       "patterns": [
         {
@@ -144,6 +159,11 @@
       "patterns": [
         {
           "match": "\\b([a-zA-Z_][a-zA-Z0-9_]*)\\s*(?=\\()",
+          "name": "entity.name.function.caja"
+        },
+        {
+          "comment": "A block without parentheses: rules { ... }",
+          "match": "\\b([a-z_][a-zA-Z0-9_]*)[ \\t]*(?=\\{)",
           "name": "entity.name.function.caja"
         }
       ]

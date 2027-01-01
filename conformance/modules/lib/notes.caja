@@ -1,0 +1,2 @@
+type Note struct { text String }
+const note = fn(text: String) -> Note { return Note { text: text } }

@@ -6,7 +6,10 @@ log.info("or", [yes or yes, yes or no, no or yes, no or no])
 log.info("xor", [yes xor yes, yes xor no, no xor yes, no xor no])
 log.info("not", !no)
 log.info("eq", yes == no)
-log.info("chained", yes and yes or no)
+log.info("chained", (yes and yes) or no)
+# These differ, so parentheses have to say which one is meant.
+log.info("or first", (yes or yes) and no)
+log.info("and first", yes or (yes and no))
 if ((yes or no) and (yes xor no)) {
 	log.info("in a condition", yes)
 }

@@ -1,0 +1,8 @@
+[INFO] held [Value { id: held_values.Order }, Value { id: held_values.Order }]
+[INFO] total Reading { value: 225, problem: nil }
+[INFO] missing Reading { value: nil, problem: first is missing }
+[INFO] two Reading { value: nil, problem: first: expected one value }
+[INFO] unknown Reading { value: nil, problem: total has no 'x' }
+[INFO] bad Reading { value: nil, problem: only data can be held, and fn() -> Number isn't }
+[INFO] made Reading { value: nil, problem: orders: expected held_values.Order, got held_values.Other }
+[INFO] number Reading { value: nil, problem: more: expected Number, got held_values.Order }

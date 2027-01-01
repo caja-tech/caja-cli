@@ -1,0 +1,5 @@
+[INFO] type [Product, Product]
+[INFO] same true
+[INFO] enum {"title":"Color","type":"string","enum":["red","blue"]}
+[INFO] enum by name Color
+[INFO] function [total, total, Number]

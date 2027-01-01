@@ -1,17 +1,23 @@
+use std::ffi::OsString;
 use std::fs::File;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
 
+use caja_rt::VERSION;
+use caja_rt::ask;
 use caja_rt::bundle;
-use caja_rt::host::Host;
+use caja_rt::host::{Host, read_options, standard_output};
 use caja_rt::interpreter::{self, Limits};
+use caja_rt::mcp;
 use caja_rt::program::Program;
 use caja_rt::recording::{Recorder, Replayer, Tape};
+use caja_rt::restart::{Notes, SharedNotes};
 use caja_rt::syntax::IL_VERSION;
 use caja_rt::trace::{Format, Tracer};
 use caja_rt::verify;
-use caja_rt::workers::Threads;
+use caja_rt::workers::{self, Threads};
 
 /// Exit code when no program ran: wrong usage, or a file that is missing or
 /// invalid. Code 1 is for programs that trap.
@@ -23,17 +29,6 @@ const EXIT_DIFFERENT: u8 = 3;
 /// Names the CSV file for `log.export`. `caja run --export` sets it.
 const EXPORT_VARIABLE: &str = "CAJA_EXPORT_PATH";
 
-/// How many threads a server may use for its requests. Without it, as many as
-/// the machine can run at the same time.
-const THREADS_VARIABLE: &str = "CAJA_THREADS";
-const MOST_THREADS: usize = 256;
-
-/// The release sets the version that caja has.
-const VERSION: &str = match option_env!("CAJA_VERSION") {
-    Some(version) => version,
-    None => "dev",
-};
-
 const USAGE: &str = "usage: caja-rt [options] <file.cajail> | --version
 options:
   --trace, --trace=json   write down what the program does
@@ -43,7 +38,12 @@ options:
   --trace-only=<name>     only what happens in this function
   --trace-limit=<count>   how many events at most
   --record=<path>         keep what the program learns from outside
-  --replay=<path>         run with what was recorded instead";
+  --replay=<path>         run with what was recorded instead
+  --watched               tell agents that the tools of the program can change
+  --keep=<path>           take what the program before this one kept in this file,
+                          and keep more there for the next one
+  --problem               the file only has a text, which says why there is no
+                          program. Give it to every agent that asks";
 
 /// What the options ask for.
 #[derive(Default)]
@@ -55,6 +55,9 @@ struct Options {
     limit: Option<u64>,
     record: Option<PathBuf>,
     replay: Option<PathBuf>,
+    watched: bool,
+    problem: bool,
+    keep: Option<PathBuf>,
 }
 
 impl Options {
@@ -82,6 +85,9 @@ impl Options {
             ("--trace-only", name) if !name.is_empty() => self.only = Some(name.into()),
             ("--record", path) if !path.is_empty() => self.record = Some(path.into()),
             ("--replay", path) if !path.is_empty() => self.replay = Some(path.into()),
+            ("--keep", path) if !path.is_empty() => self.keep = Some(path.into()),
+            ("--watched", "") => self.watched = true,
+            ("--problem", "") => self.problem = true,
             ("--trace-limit", count) => match count.parse() {
                 Ok(limit) => self.limit = Some(limit),
                 Err(_) => return Err(format!("--trace-limit is no whole number: '{count}'")),
@@ -89,6 +95,18 @@ impl Options {
             _ => return Err(format!("unknown option '{option}'\n{USAGE}")),
         }
         Ok(())
+    }
+
+    /// Opens the notes of the program before this one. A recording doesn't have
+    /// them, so there can't be both.
+    fn notes(&self) -> Result<SharedNotes, String> {
+        let Some(path) = &self.keep else {
+            return Ok(None);
+        };
+        if self.record.is_some() || self.replay.is_some() {
+            return Err("--keep doesn't work with --record or --replay".to_string());
+        }
+        Notes::open(path).map(|notes| Some(Arc::new(notes)))
     }
 
     /// Opens the recording, if there is one for this text of a program.
@@ -140,17 +158,7 @@ impl Options {
 }
 
 fn threads(text: &str) -> Result<Option<Threads>, String> {
-    let count = match std::env::var(THREADS_VARIABLE) {
-        Ok(chosen) if !chosen.is_empty() => {
-            let count = chosen.parse().ok();
-            count
-                .filter(|count| (1..=MOST_THREADS).contains(count))
-                .ok_or_else(|| {
-                    format!("{THREADS_VARIABLE} has to be from 1 to {MOST_THREADS}: '{chosen}'")
-                })?
-        }
-        _ => std::thread::available_parallelism().map_or(1, |count| count.get().min(MOST_THREADS)),
-    };
+    let count = workers::thread_count()?;
     let text = || Threads {
         count,
         text: text.into(),
@@ -161,7 +169,10 @@ fn threads(text: &str) -> Result<Option<Threads>, String> {
 fn main() -> ExitCode {
     match bundle::program() {
         // An executable from `caja build`. All arguments are the program's.
-        Ok(Some(text)) => return run("this program", &text, &Options::default()),
+        Ok(Some(text)) => {
+            let arguments = std::env::args_os().skip(1).collect();
+            return start("this program", &text, &Options::default(), arguments);
+        }
         Ok(None) => {}
         Err(error) => {
             eprintln!("error: this program is damaged: {error}");
@@ -169,7 +180,7 @@ fn main() -> ExitCode {
         }
     }
     // The options of the runtime come before the file. The arguments after it
-    // belong to the program, and nothing reads them yet.
+    // belong to the program.
     let mut options = Options::default();
     let mut arguments = std::env::args_os().skip(1);
     let first = loop {
@@ -193,7 +204,14 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     match std::fs::read_to_string(&first) {
-        Ok(text) => run(&first.display().to_string(), &text, &options),
+        Ok(text) if options.problem => {
+            mcp::explain(mcp::name_of(Some(Path::new(&first))), text.trim_end());
+            ExitCode::SUCCESS
+        }
+        Ok(text) => {
+            let name = first.display().to_string();
+            start(&name, &text, &options, arguments.collect())
+        }
         Err(error) => {
             eprintln!("error: cannot read {}: {error}", first.display());
             ExitCode::from(EXIT_NOT_RUN)
@@ -201,8 +219,8 @@ fn main() -> ExitCode {
     }
 }
 
-/// Runs the text of a program. The name is for errors in the text itself.
-fn run(name: &str, text: &str, options: &Options) -> ExitCode {
+/// Runs a program, or asks it if the arguments are a question. The name is for errors in the text itself.
+fn start(name: &str, text: &str, options: &Options, arguments: Vec<OsString>) -> ExitCode {
     let loaded = match options.format {
         Some(_) => verify::load_for_trace(text),
         None => verify::load(text),
@@ -214,10 +232,32 @@ fn run(name: &str, text: &str, options: &Options) -> ExitCode {
             return ExitCode::from(EXIT_NOT_RUN);
         }
     };
-    let opened = options
-        .tracer(&program)
-        .and_then(|tracer| Ok((tracer, threads(text)?, options.tape(text)?)));
-    let (tracer, threads, mut tape) = match opened {
+    if ask::is_question(&program, &arguments) {
+        let arguments = arguments.iter().map(|a| a.to_string_lossy().into_owned());
+        return ExitCode::from(ask::answer_command(&program, arguments.collect()));
+    }
+    // One without options or domains does nothing with its arguments.
+    let arguments: Vec<_> = arguments
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .filter(|_| !program.options.is_empty() || program.oracle.is_some())
+        .collect();
+    let given = match read_options(&program.options, &arguments) {
+        Ok(given) => given,
+        Err(error) => {
+            eprintln!("error: {error}");
+            return ExitCode::from(EXIT_NOT_RUN);
+        }
+    };
+    let opened = options.tracer(&program).and_then(|tracer| {
+        Ok((
+            tracer,
+            threads(text)?,
+            options.notes()?,
+            options.tape(text)?,
+        ))
+    });
+    let (tracer, threads, notes, mut tape) = match opened {
         Ok(opened) => opened,
         Err(error) => {
             eprintln!("error: {error}");
@@ -225,12 +265,15 @@ fn run(name: &str, text: &str, options: &Options) -> ExitCode {
         }
     };
     // Without a lock, since other threads may print too.
-    let mut output = std::io::stdout();
+    let mut output = standard_output(&program);
     let export = std::env::var_os(EXPORT_VARIABLE).filter(|path| !path.is_empty());
     let host = Host::new(&mut output)
         .with_export(export.map(PathBuf::from))
         .with_tape(tape.as_mut())
-        .with_threads(threads);
+        .with_threads(threads)
+        .with_watch(options.watched)
+        .with_options(given)
+        .with_notes(notes);
     let result = interpreter::run_traced(&program, host, Limits::default(), tracer);
     let failure = result.err();
     if let Some(trap) = &failure {

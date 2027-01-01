@@ -1,0 +1,10 @@
+import "options"
+import "log"
+
+const check = fn() -> Nothing {
+	log.info("checking", 1)
+	options.refuse("data", "there has to be one")
+	log.info("not", "here")
+}
+check()
+log.info("nor", "here")

@@ -3,8 +3,7 @@
 //! it can't make the interpreter panic.
 
 use std::collections::HashMap;
-
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::builtins;
 use crate::fuse::fuse;
@@ -36,17 +35,18 @@ impl Signature {
     /// The type of a closure of this function.
     fn ty(&self) -> Type {
         let parameters = self.parameters.iter().cloned().collect();
-        Type::Function(parameters, Rc::new(self.result.clone()))
+        Type::Function(parameters, Arc::new(self.result.clone()))
     }
 }
 
 struct StructInfo<'a> {
-    ty: Rc<StructType>,
+    ty: Arc<StructType>,
     fields: &'a [syntax::Variable],
 }
 
-const EFFECTS: [&str; 7] = [
-    "log", "time", "rand", "fs.read", "fs.write", "http", "redis",
+const EFFECTS: [&str; 12] = [
+    "log", "time", "rand", "fs.read", "fs.write", "http", "redis", "mcp", "shared", "options",
+    "restart", "program",
 ];
 
 /// Everything a function body can refer to.
@@ -66,6 +66,39 @@ struct Names<'a> {
 }
 
 impl<'a> Names<'a> {
+    /// Finds the function that answers questions. It takes the question as
+    /// JSON, and `ask.rs` reads its result.
+    fn oracle(&self, line: usize, name: &str, types: &[syntax::TypeDeclaration]) -> Result<usize> {
+        let Some((index, signature)) = self.functions.get(name) else {
+            return error(line, format!("unknown function @{name}"));
+        };
+        let has_fields = |result: &str| {
+            let declared = types.iter().find(|declared| declared.name == result);
+            let Some(Definition::Struct(fields, _)) = declared.map(|d| &d.definition) else {
+                return false;
+            };
+            let wanted = [
+                ("code", Type::Number),
+                ("text", Type::String),
+                ("data", Type::String),
+                ("notes", Type::Nullable(Arc::new(Type::String))),
+            ];
+            let fields = fields
+                .iter()
+                .map(|field| (field.name.as_ref(), field.ty.clone()));
+            fields.eq(wanted)
+        };
+        let is_right = matches!(signature.parameters.as_slice(), [Type::String])
+            && signature.captures.is_empty()
+            && matches!(&signature.result, Type::Named(result) if has_fields(result));
+        if !is_right {
+            let wanted =
+                "(String) -> a struct { code: Number, text: String, data: String, notes: String? }";
+            return error(line, format!("the oracle @{name} has to be {wanted}"));
+        }
+        Ok(*index)
+    }
+
     fn add_types(&mut self, module: &'a Module) -> Result<()> {
         for declaration in &module.types {
             let name = declaration.name.as_str();
@@ -76,15 +109,17 @@ impl<'a> Names<'a> {
                 Definition::Union(variants) => {
                     self.unions.insert(name, variants);
                 }
-                Definition::Struct(fields) => {
+                Definition::Struct(fields, shown) => {
                     let mut seen = FastSet::default();
                     if let Some(field) = fields.iter().find(|f| !seen.insert(&f.name)) {
                         let message = format!("field '{}' is declared twice", field.name);
                         return error(declaration.line, message);
                     }
-                    let ty = Rc::new(StructType {
+                    let ty = Arc::new(StructType {
+                        index: self.structs.len(),
                         name: name.rsplit('.').next().unwrap_or(name).to_string(),
-                        fields: fields.iter().map(|f| f.name.clone()).collect(),
+                        fields: fields[..*shown].iter().map(|f| f.name.clone()).collect(),
+                        is_json: name == "reflection.JSON" && fields.len() == 1,
                     });
                     self.structs.insert(name, StructInfo { ty, fields });
                 }
@@ -92,7 +127,7 @@ impl<'a> Names<'a> {
         }
         for declaration in &module.types {
             match &declaration.definition {
-                Definition::Struct(fields) => {
+                Definition::Struct(fields, _) => {
                     self.all_known(fields)?;
                     only_values(fields)?;
                 }
@@ -107,25 +142,62 @@ impl<'a> Names<'a> {
         Ok(())
     }
 
+    /// Finds a struct that the runtime makes or reads itself. It must be what it
+    /// expects.
+    fn find_struct(&self, name: &str, wanted: &[(&str, Type)]) -> Result<Option<Arc<StructType>>> {
+        let Some(info) = self.structs.get(name) else {
+            return Ok(None);
+        };
+        let given = info.fields.iter().map(|f| (f.name.as_str(), &f.ty));
+        if !given.eq(wanted.iter().map(|(name, ty)| (*name, ty))) {
+            return error(1, format!("{name} doesn't have the fields it should"));
+        }
+        Ok(Some(info.ty.clone()))
+    }
+
+    /// Whether the program can use standard output for agents. Also checks the
+    /// tools for them, which the runtime reads.
+    fn offers_tools(&self) -> Result<bool> {
+        let is_needed = self.needs.contains("mcp");
+        let maybe_text = Type::Nullable(Arc::new(Type::String));
+        let answer = self.find_struct(
+            "mcp.Answer",
+            &[
+                ("text", Type::String),
+                ("data", maybe_text),
+                ("isError", Type::Boolean),
+            ],
+        )?;
+        let call = Type::Function(
+            [Type::String].into(),
+            Arc::new(Type::Named("mcp.Answer".into())),
+        );
+        let tool = self.find_struct(
+            "mcp.Tool",
+            &[
+                ("name", Type::String),
+                ("description", Type::String),
+                ("schema", Type::String),
+                ("isReadOnly", Type::Boolean),
+                ("call", call),
+            ],
+        )?;
+        if is_needed && (answer.is_none() || tool.is_none()) {
+            let message = "'.needs mcp' needs the types mcp.Tool and mcp.Answer";
+            return error(1, message);
+        }
+        Ok(is_needed)
+    }
+
     /// The structs that the runtime makes and reads itself. They must be what it
     /// expects.
     fn http_types(&self) -> Result<Option<HttpTypes>> {
-        let texts = || Type::Map(Rc::new(Type::String), Rc::new(Type::String));
+        let texts = || Type::Map(Arc::new(Type::String), Arc::new(Type::String));
         let lists = || {
-            let list = Type::Array(Rc::new(Type::String));
-            Type::Map(Rc::new(Type::String), Rc::new(list))
+            let list = Type::Array(Arc::new(Type::String));
+            Type::Map(Arc::new(Type::String), Arc::new(list))
         };
-        let find = |name: &str, wanted: &[(&str, Type)]| {
-            let Some(info) = self.structs.get(name) else {
-                return Ok(None);
-            };
-            let given = info.fields.iter().map(|f| (f.name.as_str(), &f.ty));
-            if !given.eq(wanted.iter().map(|(name, ty)| (*name, ty))) {
-                return error(1, format!("{name} doesn't have the fields it should"));
-            }
-            Ok(Some(info.ty.clone()))
-        };
-        let request = find(
+        let request = self.find_struct(
             "http.Request",
             &[
                 ("method", Type::String),
@@ -139,7 +211,7 @@ impl<'a> Names<'a> {
                 ("ip", Type::String),
             ],
         )?;
-        let response = find(
+        let response = self.find_struct(
             "http.Response",
             &[
                 ("status", Type::Number),
@@ -175,6 +247,7 @@ impl<'a> Names<'a> {
             | Type::Nullable(inner)
             | Type::Cell(inner)
             | Type::Active(inner)
+            | Type::Shared(inner)
             | Type::Task(inner) => self.known(inner, line),
             Type::Function(parameters, result) => {
                 parameters.iter().try_for_each(|ty| self.known(ty, line))?;
@@ -195,7 +268,7 @@ impl<'a> Names<'a> {
         given == wanted
             || match (given, wanted) {
                 (given, Type::Any) => given.is_value(),
-                (Type::Nothing | Type::Cell(_) | Type::Active(_), _) => false,
+                (Type::Nothing | Type::Cell(_) | Type::Active(_) | Type::Shared(_), _) => false,
                 (Type::Nullable(given), Type::Nullable(wanted)) => self.assignable(given, wanted),
                 (_, Type::Nullable(wanted)) => self.assignable(given, wanted),
                 (Type::Array(given), Type::Array(wanted)) => self.assignable(given, wanted),
@@ -244,6 +317,7 @@ impl<'a> Names<'a> {
             (Type::Any, Type::Router) => Check::Router,
             (Type::Any, Type::Client) => Check::Client,
             (Type::Any, Type::Limiter) => Check::Limiter,
+            (Type::Any, Type::Tools) => Check::Tools,
             (Type::Any, Type::Pass) => Check::Pass,
             (Type::Any, Type::Array(item)) => Check::Array(inner(&Type::Any, item)?),
             (Type::Any, Type::Map(key, value)) => {
@@ -259,7 +333,7 @@ impl<'a> Names<'a> {
                 let shared: Box<[_]> = self
                     .members(wanted)
                     .into_iter()
-                    .filter(|ty| possible.iter().any(|p| Rc::ptr_eq(p, ty)))
+                    .filter(|ty| possible.iter().any(|p| p.is(ty)))
                     .collect();
                 if shared.is_empty() {
                     return None;
@@ -283,7 +357,7 @@ impl<'a> Names<'a> {
                     let result = &signature.result;
                     spawned[*index] = self.accepts_result(result, wanted);
                     streamed[*index] = result.is_value()
-                        && self.accepts_result(&Type::Array(Rc::new(result.clone())), wanted);
+                        && self.accepts_result(&Type::Array(Arc::new(result.clone())), wanted);
                 }
                 if *given != Type::Any && !spawned.contains(&true) && !streamed.contains(&true) {
                     return None;
@@ -309,7 +383,7 @@ impl<'a> Names<'a> {
 
     /// Whether a value of type `given` can be a `wanted`, which may contain
     /// type variables. The first type a variable stands for decides it.
-    fn bind(&self, wanted: &Type, given: &Type, variables: &mut FastMap<Rc<str>, Type>) -> bool {
+    fn bind(&self, wanted: &Type, given: &Type, variables: &mut FastMap<Arc<str>, Type>) -> bool {
         if let Some(wanted) = substitute(wanted, variables) {
             return self.assignable(given, &wanted);
         }
@@ -319,6 +393,10 @@ impl<'a> Names<'a> {
                 true
             }
             (Type::Array(wanted), Type::Array(given)) => self.bind(wanted, given, variables),
+            (Type::Shared(wanted), Type::Shared(given)) => {
+                self.bind(wanted, given, variables)
+                    && substitute(wanted, variables).as_ref() == Some(given)
+            }
             (Type::Map(wanted_key, wanted), Type::Map(given_key, given)) => {
                 self.bind(wanted_key, given_key, variables) && self.bind(wanted, given, variables)
             }
@@ -327,7 +405,7 @@ impl<'a> Names<'a> {
     }
 
     /// The structs a named type stands for.
-    fn members(&self, name: &str) -> Vec<Rc<StructType>> {
+    fn members(&self, name: &str) -> Vec<Arc<StructType>> {
         match self.unions.get(name) {
             Some(variants) => variants
                 .iter()
@@ -341,11 +419,12 @@ impl<'a> Names<'a> {
 /// Puts types in the place of the type variables of a built-in. `None` if it
 /// has one that isn't known yet. A name in its type is a variable, except for a
 /// struct, whose name has a dot.
-fn substitute(ty: &Type, variables: &FastMap<Rc<str>, Type>) -> Option<Type> {
-    let inner = |ty| substitute(ty, variables).map(Rc::new);
+fn substitute(ty: &Type, variables: &FastMap<Arc<str>, Type>) -> Option<Type> {
+    let inner = |ty| substitute(ty, variables).map(Arc::new);
     Some(match ty {
         Type::Named(name) if !name.contains('.') => variables.get(name)?.clone(),
         Type::Array(item) => Type::Array(inner(item)?),
+        Type::Shared(value) => Type::Shared(inner(value)?),
         Type::Map(key, value) => Type::Map(inner(key)?, inner(value)?),
         ty => ty.clone(),
     })
@@ -381,6 +460,7 @@ fn verify(module: Module, is_traced: bool) -> Result<Program> {
     };
     names.add_types(&module)?;
     let http = names.http_types()?;
+    let offers_tools = names.offers_tools()?;
     names.all_known(&module.globals)?;
     for (index, global) in module.globals.iter().enumerate() {
         let entry = (index, global.ty.clone());
@@ -434,6 +514,10 @@ fn verify(module: Module, is_traced: bool) -> Result<Program> {
         }
         None => return error(*line, format!("unknown function @{entry}")),
     };
+    let oracle = match &module.oracle {
+        Some((line, name)) => Some(names.oracle(*line, name, &module.types)?),
+        None => None,
+    };
     let functions = module
         .functions
         .iter()
@@ -444,11 +528,15 @@ fn verify(module: Module, is_traced: bool) -> Result<Program> {
     let structs = structs.filter_map(|t| Some(names.structs.get(t.name.as_str())?.ty.clone()));
     Ok(Program {
         entry: names.entry,
+        oracle,
         structs: structs.collect(),
+        refusals: module.refusals,
+        options: module.options,
         functions,
         globals: module.globals.iter().map(|g| g.name.clone()).collect(),
         files: module.files,
         http,
+        offers_tools,
     })
 }
 
@@ -786,7 +874,7 @@ impl<'a> Body<'a> {
             item = result;
             functions.push((function, *is_safe));
         }
-        let task = Type::Task(Rc::new(Type::Array(Rc::new(item.clone()))));
+        let task = Type::Task(Arc::new(Type::Array(Arc::new(item.clone()))));
         Ok(Op::Stream(
             self.write(d, &task)?,
             source(items),
@@ -896,9 +984,8 @@ impl<'a> Body<'a> {
         for signature in signatures {
             if let Some(result) = self.names.fit(signature, &types) {
                 return Ok(Builtin {
-                    arguments: names
-                        .iter()
-                        .map(|name| self.named_source(name, &Type::Any))
+                    arguments: (names.iter().zip(&types))
+                        .map(|(name, ty)| self.named_source(name, ty))
                         .collect::<Result<_>>()?,
                     result,
                     effects: &signature.effects,
@@ -943,11 +1030,16 @@ impl<'a> Body<'a> {
             ))
         };
         let compare = |comparison, d, a, b| {
+            // Two numbers or two texts.
+            let operands = match self.register(a)? {
+                (_, String) => String,
+                _ => Number,
+            };
             Ok(Op::Compare(
                 comparison,
                 self.write(d, &Boolean)?,
-                self.read(a, &Number)?,
-                self.read(b, &Number)?,
+                self.read(a, &operands)?,
+                self.read(b, &operands)?,
             ))
         };
         match (name, operands) {
@@ -1136,7 +1228,7 @@ impl<'a> Body<'a> {
             }
             ("spawn", [d, Operand::CallValue { target, arguments }]) => {
                 let (function, arguments, result) = self.value_call(target, arguments)?;
-                let task = Type::Task(Rc::new(result.clone()));
+                let task = Type::Task(Arc::new(result.clone()));
                 Ok(Op::SpawnValue(self.write(d, &task)?, function, arguments))
             }
             ("spawn", [d, target]) => {
@@ -1144,7 +1236,7 @@ impl<'a> Body<'a> {
                 if self.names.memo.contains(&function) {
                     return self.fail("a memo function can't be spawned");
                 }
-                let task = Type::Task(Rc::new(result.clone()));
+                let task = Type::Task(Arc::new(result.clone()));
                 Ok(Op::Spawn(self.write(d, &task)?, function, arguments))
             }
             ("wait", [task]) => Ok(Op::Wait(None, self.task(task)?.0)),

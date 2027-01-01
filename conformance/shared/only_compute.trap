@@ -1,0 +1,2 @@
+error: log.info isn't allowed in the function of shared.update, which can only compute
+at only_compute.noisy (only_compute.caja:6)

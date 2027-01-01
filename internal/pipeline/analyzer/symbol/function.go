@@ -1,6 +1,7 @@
 package symbol
 
 import (
+	"caja-cli/internal/pipeline/ast"
 	"caja-cli/internal/pipeline/environment"
 	"fmt"
 	"slices"
@@ -51,6 +52,11 @@ func (fs *FunctionSymbol) Equals(other Symbol) bool {
 		return true
 	}
 
+	if len(fs.TypeParameters) > 0 || len(otherSymbol.TypeParameters) > 0 {
+		fs := fs.Opened()
+		return fs.Equals(otherSymbol.For(fs))
+	}
+
 	if fs.symbolType != otherSymbol.symbolType {
 		return false
 	}
@@ -80,19 +86,33 @@ func (fs *FunctionSymbol) Equals(other Symbol) bool {
 
 // isOpen tells whether a type has a type parameter in it.
 func isOpen(sym Symbol) bool {
+	return hasParameter(sym, func(*GenericSymbol) bool { return true })
+}
+
+// Mentions tells whether a type has the type parameter with this name in it.
+func Mentions(sym Symbol, name string) bool {
+	return hasParameter(sym, func(parameter *GenericSymbol) bool { return parameter.Name == name })
+}
+
+func hasParameter(sym Symbol, isWanted func(*GenericSymbol) bool) bool {
+	has := func(part Symbol) bool { return part != nil && hasParameter(part, isWanted) }
 	switch s := sym.(type) {
 	case *GenericSymbol:
-		return true
+		return isWanted(s)
 	case *NullableSymbol:
-		return isOpen(s.Underlying)
+		return has(s.Underlying)
 	case *ArraySymbol:
-		return s.elementSymbol != nil && isOpen(s.elementSymbol)
+		return has(s.elementSymbol)
 	case *MapSymbol:
-		return isOpen(s.Key) || isOpen(s.Value)
+		return has(s.Key) || has(s.Value)
 	case *FunctionSymbol:
-		return s.returnType != nil && isOpen(s.returnType) || slices.ContainsFunc(s.paramTypes, isOpen)
+		return has(s.returnType) || slices.ContainsFunc(s.paramTypes, has)
 	case *StructDefSymbol:
-		return slices.ContainsFunc(s.InstantiatedTypes, isOpen)
+		return slices.ContainsFunc(s.InstantiatedTypes, has)
+	case *StructInstanceSymbol:
+		return has(s.Def)
+	case *AsyncSymbol:
+		return has(s.Underlying)
 	}
 	return false
 }
@@ -134,17 +154,23 @@ func (fs *FunctionSymbol) ReturnType() Symbol {
 }
 
 // String returns the string representation of the function type.
-func (fs *FunctionSymbol) String() string {
-	var params []string
+func (fs *FunctionSymbol) String() string { return fs.Signature(nil) }
+
+// Signature is String with the default values of the parameters. The function
+// is declared with literal, which is nil if that isn't known.
+func (fs *FunctionSymbol) Signature(literal *ast.FunctionLiteral) string {
+	params := make([]string, len(fs.paramTypes))
 	for i, p := range fs.paramTypes {
+		params[i] = p.String()
 		if i < len(fs.ParamNames) && fs.ParamNames[i] != "" {
-			params = append(params, fmt.Sprintf("%s: %s", fs.ParamNames[i], p.String()))
-		} else {
-			params = append(params, p.String())
+			params[i] = fs.ParamNames[i] + ": " + params[i]
+		}
+		if literal.HasDefault(i) {
+			params[i] += " = " + literal.Parameters[i].Default.String()
 		}
 	}
 	ret := "Nothing"
-	if fs.returnType != nil {
+	if fs.returnType != nil && fs.returnType.Type() != environment.NULL_OBJ {
 		ret = fs.returnType.String()
 	}
 	

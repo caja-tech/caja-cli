@@ -34,6 +34,8 @@ type Lexer struct {
 	position     int    // current position in input (points to current char)
 	readPosition int    // current reading position in input (after current char)
 	ch           rune   // current char under examination
+	// Where input begins in its file.
+	startLine, startColumn int
 	ErrorTracker
 }
 
@@ -41,10 +43,7 @@ type Lexer struct {
 // reading the first character so that the first call to nextToken is ready to
 // produce a token without any extra setup.
 func New(input string) *Lexer {
-	t := &Lexer{input: input, ErrorTracker: ErrorTracker{Line: 1, Column: 0}}
-	t.readChar()
-
-	return t
+	return NewAt(input, 1, 0)
 }
 
 // NewAt is like New, but seeds the starting Line/Column instead of always
@@ -52,7 +51,7 @@ func New(input string) *Lexer {
 // source file (e.g. an interpolated string's "${...}" segment) while still
 // reporting positions relative to the original file, not the substring.
 func NewAt(input string, startLine, startColumn int) *Lexer {
-	t := &Lexer{input: input, ErrorTracker: ErrorTracker{Line: startLine, Column: startColumn}}
+	t := &Lexer{input: input, startLine: startLine, startColumn: startColumn, ErrorTracker: ErrorTracker{Line: startLine, Column: startColumn}}
 	t.readChar()
 
 	return t
@@ -64,6 +63,22 @@ func (l *Lexer) Clone() *Lexer {
 	clone := *l
 	clone.Errors = nil
 	return &clone
+}
+
+// Source returns the text from one token to another, with both. It looks for
+// them from the beginning, so it is only for error messages.
+func (l *Lexer) Source(first, last Token) string {
+	reader := NewAt(l.input, l.startLine, l.startColumn)
+	goTo := func(token Token) {
+		for reader.position < len(reader.input) && (reader.Line != token.Line || reader.Column != token.Column) {
+			reader.readChar()
+		}
+	}
+	goTo(first)
+	start := min(reader.position, len(l.input))
+	goTo(last)
+	reader.NextToken()
+	return l.input[start:max(start, min(reader.position, len(l.input)))]
 }
 
 // nextToken skips any leading whitespace and then reads the next token from the

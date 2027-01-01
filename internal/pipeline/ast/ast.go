@@ -2,6 +2,7 @@ package ast
 
 import (
 	"caja-cli/internal/pipeline/lexer"
+	"slices"
 	"strings"
 )
 
@@ -169,12 +170,150 @@ type Parameter struct {
 	Token lexer.Token // The token for the parameter name
 	Name  string
 	Type  *TypeExpr
+	// Default is the value of an argument that a call leaves out, or nil.
+	Default      Expression
+	DefaultToken lexer.Token // The first token of Default
+
+	// computed declares the function that computes Default from the parameters
+	// before this one. For the parameter b of
+	// "let f = fn(a: Number, b: Number = a + 1) ...", that is
+	// "const f.b = fn(a: Number) -> Number { return a + 1 }". No name in the
+	// source has a dot. The name is empty if the function has none itself.
+	computed *ConstStatement
 }
+
+// HasDefault tells whether a call can leave out the parameter at an index. A
+// nil function has no parameters.
+func (fl *FunctionLiteral) HasDefault(index int) bool {
+	return fl != nil && index < len(fl.Parameters) && fl.Parameters[index].Default != nil
+}
+
+// DefaultFunction returns the function that computes the default value.
+func (p *Parameter) DefaultFunction() *FunctionLiteral { return p.computed.Value.(*FunctionLiteral) }
+
+// PrepareDefaults makes the functions for the default values, when all
+// parameters are known.
+func (fl *FunctionLiteral) PrepareDefaults() {
+	var before []*Parameter
+	for _, p := range fl.Parameters {
+		if p.Default != nil {
+			p.computed = &ConstStatement{
+				Token: p.DefaultToken,
+				Name:  &Identifier{Token: p.Token},
+				Value: &FunctionLiteral{
+					Token:          fl.Token,
+					TypeParameters: fl.TypeParameters,
+					Parameters:     slices.Clone(before),
+					ReturnType:     p.Type,
+					DefaultOf:      p.Name,
+					Body: &BlockStatement{
+						Token:      p.DefaultToken,
+						Statements: []Statement{&ReturnStatement{Token: p.DefaultToken, ReturnValue: p.Default}},
+					},
+				},
+			}
+		}
+		before = append(before, &Parameter{Token: p.Token, Name: p.Name, Type: p.Type})
+	}
+}
+
+// NameDefaults names the functions for the default values of a function that a
+// variable is declared with.
+func NameDefaults(name *Identifier, value Expression) {
+	literal, ok := value.(*FunctionLiteral)
+	if !ok {
+		return
+	}
+	for _, p := range literal.Parameters {
+		if p.computed != nil {
+			p.computed.Name.Value = DefaultName(name.Value, p.Name)
+		}
+	}
+}
+
+// Defaults returns the declarations of the functions for the default values of
+// a function, which have to come before its own. It returns nil for any other
+// value, and for a function without a name.
+func Defaults(value Expression) []*ConstStatement {
+	literal, ok := value.(*FunctionLiteral)
+	if !ok {
+		return nil
+	}
+	var defaults []*ConstStatement
+	for _, p := range literal.Parameters {
+		if p.computed != nil && p.computed.Name.Value != "" {
+			defaults = append(defaults, p.computed)
+		}
+	}
+	return defaults
+}
+
+// DefaultName is the name of the function that computes a default value.
+func DefaultName(function, parameter string) string { return function + "." + parameter }
+
+// ShapeExpression is ::Name or ::module.Name, the shape of a type or function.
+type ShapeExpression struct {
+	Token  lexer.Token // The '::' token
+	Module *Identifier // nil without one
+	Name   *Identifier
+	// TypeArguments are those in ::Box::<Number>.
+	TypeArguments []string
+}
+
+func (s *ShapeExpression) expressionNode()      {}
+func (s *ShapeExpression) TokenLiteral() string { return s.Token.Literal }
+func (s *ShapeExpression) String() string {
+	text := "::"
+	if s.Module != nil {
+		text += s.Module.Value + "."
+	}
+	text += s.Name.Value
+	if len(s.TypeArguments) > 0 {
+		text += "::<" + strings.Join(s.TypeArguments, ", ") + ">"
+	}
+	return text
+}
+
+// Annotation is @name(arguments) above a declaration or a field: a call whose
+// result belongs to that item. It never changes what the item does.
+type Annotation struct {
+	Token lexer.Token // The '@' token
+	Call  *CallExpression
+}
+
+func (a *Annotation) TokenLiteral() string { return a.Token.Literal }
+func (a *Annotation) String() string       { return "@" + a.Call.String() }
+
+// Annotated is embedded in everything that can have annotations.
+type Annotated struct {
+	Annotations []*Annotation
+}
+
+// Annotate sets the annotations, in the order of the source.
+func (a *Annotated) Annotate(annotations []*Annotation) { a.Annotations = annotations }
+
+func (a *Annotated) annotations() []*Annotation { return a.Annotations }
+
+// DefaultArgument stands for an argument that a call leaves out. The analyzer
+// makes it, so it is never a part of the tree.
+type DefaultArgument struct {
+	// Function is what the call has before the arguments.
+	Function  Expression
+	Parameter string
+}
+
+func (d *DefaultArgument) expressionNode()      {}
+func (d *DefaultArgument) TokenLiteral() string { return "" }
+func (d *DefaultArgument) String() string       { return d.Parameter }
 
 func (p *Parameter) TokenLiteral() string { return p.Token.Literal }
 
 func (p *Parameter) String() string {
-	return p.Name + ": " + p.Type.Text()
+	text := p.Name + ": " + p.Type.Text()
+	if p.Default != nil {
+		text += " = " + p.Default.String()
+	}
+	return text
 }
 
 // FunctionLiteral is an expression node that represents a function definition.
@@ -186,6 +325,8 @@ type FunctionLiteral struct {
 	ReturnType     *TypeExpr
 	Body           *BlockStatement
 	IsMemo         bool
+	// DefaultOf is the parameter whose default value this computes, if any.
+	DefaultOf string
 }
 
 func (fl *FunctionLiteral) expressionNode()      {}
@@ -253,6 +394,7 @@ func (sl *StructLiteral) String() string {
 // and initialization (e.g. "let rate = 100"). Token holds the "let" keyword token,
 // Name is the target identifier, and Value is the right-hand-side expression.
 type LetStatement struct {
+	Annotated
 	Token     lexer.Token
 	Name      *Identifier
 	Value     Expression
@@ -290,6 +432,7 @@ func (ls *LetStatement) String() string {
 // and initialization (e.g. "const rate = 100"). Token holds the "const" keyword token,
 // Name is the target identifier, and Value is the right-hand-side expression.
 type ConstStatement struct {
+	Annotated
 	Token     lexer.Token
 	Name      *Identifier
 	Value     Expression
@@ -321,9 +464,12 @@ func (cs *ConstStatement) String() string {
 // ImportStatement represents an import declaration (e.g. "import second").
 // Token holds the "import" keyword token, and Name is the module identifier.
 type ImportStatement struct {
-	Token        lexer.Token
-	Name         *Identifier
-	Path         string
+	Token lexer.Token
+	Name  *Identifier
+	Path  string
+	// HasAlias tells whether "as" gave the Name. Otherwise it's the last part
+	// of the Path.
+	HasAlias     bool
 	NamedImports []*Identifier
 	// IsWildcard marks `import * from mod`, which binds every exported member
 	// of the module directly into the importing scope. Mutually exclusive with
@@ -462,6 +608,7 @@ func (fs *FunctionSignature) String() string {
 // StructField represents a single field definition within a struct type alias,
 // holding the field's name, expected type string, and constant modifier.
 type StructField struct {
+	Annotated
 	Name       *Identifier
 	Type       *TypeExpr
 	IsConstant bool
@@ -495,6 +642,7 @@ func (sd *StructDefinition) String() string {
 // TypeConstraintStatement represents a predicate subtyping definition.
 // e.g., define MajorCustomer from Customer with: fn(c: Customer) -> Boolean { ... }
 type TypeConstraintStatement struct {
+	Annotated
 	Token     lexer.Token // The 'define' token
 	Name      *Identifier // The new constrained type name
 	BaseType  *Identifier // The base type being constrained
@@ -517,6 +665,7 @@ func (ts *TypeConstraintStatement) String() string {
 // UnionStatement declares a closed union type as a named set of existing
 // struct type variants, e.g. `union Animal = Cat | Dog | Pig`.
 type UnionStatement struct {
+	Annotated
 	Token     lexer.Token // The 'union' token
 	Name      *Identifier
 	Variants  []*Identifier
@@ -560,6 +709,7 @@ func (em *EnumMember) String() string {
 // type does not narrow to the enum — see analyzer.go's analyzeEnumStatement
 // and symbol.EnumSymbol for the asymmetric Equals rule that enforces this.
 type EnumStatement struct {
+	Annotated
 	Token     lexer.Token // The 'enum' token
 	Name      *Identifier
 	Members   []EnumMember
@@ -583,6 +733,7 @@ func (es *EnumStatement) String() string {
 }
 
 type TypeAliasStatement struct {
+	Annotated
 	Token            lexer.Token
 	Name             *Identifier
 	TypeParameters   []string           // Used for generic aliases like type Map<K, V> ...

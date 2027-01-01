@@ -70,6 +70,16 @@ func TestDiagnosticsCarryAStableCode(t *testing.T) {
 	}
 }
 
+func TestMixedLogicalOperatorsAreShownAtTheSecondOne(t *testing.T) {
+	_, _, diags := diagnosticsFor(t, "let x = true\nlet y = x or x and x\n")
+	if len(diags) != 1 || !strings.Contains(diags[0].Message, "Write '(x or x) and x' or 'x or (x and x)'") {
+		t.Fatalf("unexpected diagnostics: %+v", diags)
+	}
+	if start := diags[0].Range.Start; start.Line != 1 || start.Character != 15 {
+		t.Errorf("it is shown at %+v", start)
+	}
+}
+
 func TestClassifyDiagnostic(t *testing.T) {
 	cases := []struct{ message, want string }{
 		{"type error: cannot assign String to Number", codeTypeError},

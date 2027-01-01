@@ -22,18 +22,6 @@ func main() {
 		os.Exit(1)
 	}
 
-	encode, err := NewEncodeCmd()
-	if err != nil {
-		_, _ = fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
-
-	decode, err := NewDecodeCmd()
-	if err != nil {
-		_, _ = fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
-
 	lsp, err := NewLspCmd()
 	if err != nil {
 		_, _ = fmt.Fprintln(os.Stderr, err)
@@ -76,13 +64,32 @@ func main() {
 		os.Exit(1)
 	}
 
+	ask, err := NewAskCmd()
+	if err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+
+	test, err := NewTestCmd()
+	if err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+
+	release, err := NewReleaseCmd()
+	if err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+
 	root.AddCommand(run)
+	root.AddCommand(test)
+	root.AddCommand(ask)
 	root.AddCommand(check)
 	root.AddCommand(start)
-	root.AddCommand(encode)
-	root.AddCommand(decode)
 	root.AddCommand(lsp)
 	root.AddCommand(build)
+	root.AddCommand(release)
 	root.AddCommand(listen)
 	root.AddCommand(serve)
 	root.AddCommand(initCmd)

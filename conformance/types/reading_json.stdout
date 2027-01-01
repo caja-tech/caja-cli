@@ -1,0 +1,41 @@
+[INFO] problem nil
+[INFO] sum 0.3
+[INFO] missing note is missing
+[INFO] missing inside lines[0]: price is missing
+[INFO] unknown Order has no 'tax'
+[INFO] repeated invalid JSON: 'paid' appears a second time at line 2, column 1
+[INFO] null paid: expected a Boolean, got null
+[INFO] wrong type lines[0].item: expected a String, got a Number
+[INFO] not an array lines: expected an array, got an object
+[INFO] not an object expected an object for Order, got an array
+[INFO] constraint lines[1].price: 0 isn't a valid Positive
+[INFO] no JSON invalid JSON: expected a value at line 1, column 11
+[INFO] empty invalid JSON: expected a value at line 1, column 1
+[INFO] more invalid JSON: expected the end of the text at line 1, column 4
+[INFO] number Reading { value: -150, problem: nil }
+[INFO] exact 0.1234567890123456789012345678901234
+[INFO] too long invalid JSON: a number with more than 34 digits at line 1, column 1
+[INFO] zeros 1e39
+[INFO] inner constraint -2 isn't a valid Positive
+[INFO] outer constraint 3 isn't a valid Even
+[INFO] date [nil, "2026-02-29" isn't a Date. Write it like "2026-12-28", expected a Date, got a Number]
+[INFO] instant 2026-12-28 13:40:00.25
+[INFO] instant "2026-12-28T24:00:00Z" isn't an Instant. Write it like "2026-12-28T13:40:00Z"
+[INFO] duration [1m30s, -1ns]
+[INFO] duration 0.5 isn't a Duration. Write it like 1500000000, in whole nanoseconds
+[INFO] enum [true, true]
+[INFO] enum "Red" isn't a Color. It can be "red", "blue"
+[INFO] enum expected a String for Color, got a Number
+[INFO] map Stock { left: {red: 1}, days: {9.5: 2026-01-02, 10: 2026-01-01} }
+[INFO] map left["green"]: "green" isn't a Color. It can be "red", "blue"
+[INFO] map left["blue"]: 0 isn't a valid Positive
+[INFO] map days["01"]: this key isn't a Number as Caja writes it, such as 12.5
+[INFO] union Dog { name: Rex, tricks: [] }
+[INFO] union Cat { name: Tom }
+[INFO] none it isn't a Pet: as a Dog, name is missing; as a Cat, Cat has no 'tricks'
+[INFO] several it can be more than one Animal: Cat and Wolf
+[INFO] no object expected an object for Pet, got a String
+[INFO] generic Box { item: 7 }
+[INFO] generic item: -7 isn't a valid Positive
+[INFO] recursive Tree { children: [Tree { children: [] }] }
+[INFO] no JSON press: a function can't be read from JSON

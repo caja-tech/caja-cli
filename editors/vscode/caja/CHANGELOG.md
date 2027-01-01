@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Code folding for `#region`/`#endregion`**: wrap a block in C#-style `#region` and `#endregion` comments (a name after `#region` is optional) to make it collapsible. Provided by the Caja language server's new `textDocument/foldingRange` support, so it requires the same CLI version as the other LSP features below.
 - Highlighting for the `union` and `is` keywords, for the `^`, `%`, `!`, `?`, `::` and `|`
   operators, and for date literals (`'2024-01-01'`), none of which were recognised before.
+- Highlighting for annotations, such as `@description("...")`.
 - Highlighting for string interpolation: the code inside `${...}` is now highlighted as
   code rather than as part of the surrounding string.
 - Language server features surfaced by the editor: document outline and breadcrumbs,

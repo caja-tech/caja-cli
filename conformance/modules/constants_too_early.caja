@@ -1,0 +1,9 @@
+import "log"
+import "reflection"
+type Page struct { path String }
+const first = Page { path: "/" }
+const paths = fn() -> [String] {
+	return reflection.constants::<Page>() |>> fn(page: reflection.Constant<Page>) -> String { return page.value.path }
+}
+log.info("too early", paths())
+const second = Page { path: "/second" }

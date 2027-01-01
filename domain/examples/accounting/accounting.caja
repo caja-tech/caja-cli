@@ -1,0 +1,7 @@
+# Exposes everything that the company has, once for all who ask.
+import { exposeHTTP } from "@caja/domain"
+import { finance } from "./company"
+import "./ledger"
+import "./invoices"
+
+exposeHTTP(finance, port: 8081)

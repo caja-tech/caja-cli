@@ -5,12 +5,17 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::mpsc::Sender;
 use std::time;
 
 use crate::errands::{Away, Size};
 use crate::http::Response;
+use crate::http::server::Pending;
 use crate::interpreter::Frame;
+use crate::jobs::{End, Job};
+use crate::mcp;
+use crate::memory::Update;
 use crate::program::Register;
 use crate::value::{Array, Closure, Task, TaskState, Value};
 
@@ -31,6 +36,8 @@ pub struct Context<'a> {
     pub number: u64,
     /// The request that it works for, or 0.
     pub request: u64,
+    /// What it belongs to, if that can end before the program does.
+    pub job: Option<Arc<Job>>,
     /// How often it was interrupted.
     pub turns: u32,
     /// From which turn on a helper may be asked to go on with it.
@@ -38,6 +45,12 @@ pub struct Context<'a> {
     /// Set while another thread goes on with it. The rest is then as it was
     /// before.
     pub away: Option<Box<Away>>,
+    /// Set while it computes a new shared value. Few tasks do, and all are moved
+    /// around, so it only takes the space of a pointer.
+    pub update: Option<Box<Update>>,
+    /// The update of a shared value that it helps with, or has itself. Others
+    /// wait for that, so it can only compute. 0 for none.
+    pub within: u64,
 }
 
 /// Where the response to a request goes.
@@ -45,14 +58,32 @@ pub struct Context<'a> {
 pub struct Reply {
     /// Requests count from 1.
     pub number: u64,
-    pub sender: Sender<Response>,
+    pub to: Asker,
+}
+
+/// Who gets the response.
+#[derive(Clone)]
+pub enum Asker {
+    Client(Sender<Response>),
+    Agent(Rc<Agent>),
+    /// The task with this number, which goes on with the response. There can be
+    /// a limit for that.
+    Handler(u64, Option<End>),
+}
+
+/// An agent that has called a tool.
+pub struct Agent {
+    pub reply: mcp::Reply,
+    /// When it has waited for long enough.
+    pub end: End,
+    pub _pending: Option<Pending>,
 }
 
 /// What a task's result is for.
 #[derive(Clone)]
 pub enum Role {
     Main,
-    Task(Rc<Task>),
+    Task(Arc<Task>),
     /// It is what a stage makes of one element.
     Stage(Rc<Stream>, usize),
     /// It answers a request to a server.
@@ -60,6 +91,10 @@ pub enum Role {
 }
 
 impl Context<'_> {
+    pub fn belongs_to(&self, job: &Arc<Job>) -> bool {
+        self.job.as_ref().is_some_and(|own| Arc::ptr_eq(own, job))
+    }
+
     /// What it uses of the program's limits.
     #[inline]
     pub fn size(&self) -> Size {
@@ -135,6 +170,19 @@ impl<'a> Scheduler<'a> {
             if let Some(register) = register {
                 context.registers[context.frame.base + register as usize] = value.clone();
             }
+            self.ready.push_back(context);
+        }
+    }
+
+    /// Makes the one that waits for this turn to change a shared value ready.
+    pub fn start_update(&mut self, number: u64, register: Option<Register>, update: Update) {
+        let mut waiting = self.waiting.remove(&number).into_iter().flatten();
+        if let Some(mut context) = waiting.next() {
+            if let Some(register) = register {
+                context.registers[context.frame.base + register as usize] = update.value();
+            }
+            context.update = Some(Box::new(update));
+            context.within = number;
             self.ready.push_back(context);
         }
     }
@@ -223,6 +271,34 @@ impl<'a> Scheduler<'a> {
         }
     }
 
+    /// Takes out all tasks that belong to a job, wherever they wait.
+    pub fn remove(&mut self, job: &Arc<Job>) -> Vec<Context<'a>> {
+        let is_out = |context: &mut Context| context.belongs_to(job);
+        let mut removed = Vec::new();
+        for context in std::mem::take(&mut self.ready) {
+            match context.belongs_to(job) {
+                true => removed.push(context),
+                false => self.ready.push_back(context),
+            }
+        }
+        for contexts in self.waiting.values_mut() {
+            removed.extend(contexts.extract_if(.., is_out));
+        }
+        self.waiting.retain(|_, contexts| !contexts.is_empty());
+        let sleepers = std::mem::take(&mut self.sleepers);
+        for (deadline, sleeper) in sleepers {
+            match sleeper.context.belongs_to(job) {
+                true => removed.push(sleeper.context),
+                false => drop(self.sleepers.insert(deadline, sleeper)),
+            }
+        }
+        for size in removed.iter().map(Context::size) {
+            self.frames -= size.frames;
+            self.registers -= size.registers;
+        }
+        removed
+    }
+
     /// Finds the task of the program itself among those that wait.
     pub fn take_main(&mut self) -> Option<Context<'a>> {
         let mut waiting = self.waiting.drain().flat_map(|(_, contexts)| contexts);
@@ -233,14 +309,14 @@ impl<'a> Scheduler<'a> {
 /// Elements on their way through the stages of a `stream`.
 pub struct Stream {
     /// Its result is the array of what the last stage gives.
-    pub task: Rc<Task>,
+    pub task: Arc<Task>,
     pub stages: Vec<Stage>,
-    items: Rc<Array>,
+    items: Arc<Array>,
     progress: RefCell<Progress>,
 }
 
 pub struct Stage {
-    pub function: Rc<Closure>,
+    pub function: Arc<Closure>,
     /// It drops nil instead of taking it.
     pub is_safe: bool,
 }
@@ -260,7 +336,7 @@ enum StageState {
 }
 
 impl Stream {
-    pub fn new(task: Rc<Task>, items: Rc<Array>, stages: Vec<Stage>) -> Stream {
+    pub fn new(task: Arc<Task>, items: Arc<Array>, stages: Vec<Stage>) -> Stream {
         Stream {
             task,
             items,

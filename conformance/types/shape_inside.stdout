@@ -1,0 +1,24 @@
+[INFO] problem true
+[INFO] parts [
+.email shape_inside.Email "a@b", 
+.state shape_inside.State {"days":3}, 
+.state shape_inside.Open {"days":3}, 
+.items[0] shape_inside.Item {"price":1,"size":null}, 
+.items[1] shape_inside.Item {"price":2,"size":"small"}, 
+.items[1].size shape_inside.Size "small", 
+.extra[1][1] shape_inside.Item {"price":3,"size":null}, 
+.named["x y"] shape_inside.Item {"price":4,"size":null}, 
+.by["c@d"] shape_inside.Email "c@d", 
+.big shape_inside.BigItem {"price":500,"size":null}, 
+.big shape_inside.Item {"price":500,"size":null}, 
+.any reflection.JSON [1]]
+[INFO] parts [
+.children[0] shape_inside.Tree {"children":[{"children":[],"name":"c"}],"name":"b"}, 
+.children[0].children[0] shape_inside.Tree {"children":[],"name":"c"}]
+[INFO] parts [
+ shape_inside.Paid {"on":"2026-01-02"}]
+[INFO] parts []
+[INFO] parts []
+[INFO] parts [
+.item shape_inside.Tree {"children":[],"name":"a"}, 
+.more[0] shape_inside.Tree {"children":[],"name":"b"}]

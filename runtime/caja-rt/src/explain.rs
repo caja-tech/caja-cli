@@ -7,14 +7,15 @@
 //! place, and what remains belongs to the value it writes.
 
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
+use std::sync::Arc;
 
-use crate::program::{Function, Op, Program, Register};
+use crate::memory::Memory;
+use crate::program::{Function, Op, Program, Register, SystemCall};
 use crate::scheduler::{Context, Role};
 use crate::value::{Cell, Value};
 
 /// Events by number, in order.
-type Causes = Rc<[u32]>;
+type Causes = Arc<[u32]>;
 
 /// How many events an explanation shows. The last ones are the closest to the
 /// result.
@@ -34,6 +35,8 @@ pub struct Explainer<'a> {
     cells: HashMap<*const Cell, Causes>,
     /// Reactive variables, by their order of creation.
     actives: HashMap<u64, Causes>,
+    /// Shared values that have changed, by address.
+    shared: HashMap<*const Memory, Causes>,
     /// For the derived ones, their function and its arguments.
     derived: HashMap<u64, (Causes, Vec<Causes>)>,
     /// What tasks gave or why they failed, by the number of the task.
@@ -41,7 +44,7 @@ pub struct Explainer<'a> {
     streams: HashMap<u64, Stream>,
     /// Results that memo functions gave.
     memos: Vec<Causes>,
-    joins: HashMap<*const Function, Rc<HashMap<usize, Join>>>,
+    joins: HashMap<*const Function, Arc<HashMap<usize, Join>>>,
 }
 
 struct Event {
@@ -108,6 +111,7 @@ impl<'a> Explainer<'a> {
             globals: HashMap::new(),
             cells: HashMap::new(),
             actives: HashMap::new(),
+            shared: HashMap::new(),
             derived: HashMap::new(),
             results: HashMap::new(),
             streams: HashMap::new(),
@@ -120,7 +124,7 @@ impl<'a> Explainer<'a> {
     /// comes next. Returns its number.
     pub fn record(&mut self, line: String) -> usize {
         let number = self.events.len();
-        let causes = std::mem::replace(&mut self.flow, Rc::new([number as u32]));
+        let causes = std::mem::replace(&mut self.flow, Arc::new([number as u32]));
         self.events.push(Event { line, causes });
         number
     }
@@ -186,11 +190,24 @@ impl<'a> Explainer<'a> {
                 };
                 join([reason, result.unwrap_or_else(|| self.causes(now, *task))])
             }
+            Op::System(_, SystemCall::ReadShared, arguments) => {
+                join([reason, self.shared_value(now, arguments[0])])
+            }
+            // Like that of a variable, the old value doesn't matter.
+            Op::System(_, SystemCall::EndUpdate, arguments) => {
+                join([reason, self.causes(now, arguments[1])])
+            }
             _ => reads(self),
         };
         if self.flow.len() > MOST_CAUSES {
             self.record(String::new());
         }
+    }
+
+    /// Why a shared value is what it is.
+    fn shared_value(&mut self, now: &Context<'a>, register: Register) -> Causes {
+        let known = self.shared.get(&memory_of(now, register)).cloned();
+        known.unwrap_or_else(|| self.causes(now, register))
     }
 
     /// Called after the tracer has reported what an instruction needed.
@@ -200,6 +217,9 @@ impl<'a> Explainer<'a> {
             Op::Call(..) | Op::CallValue(..) | Op::TailCall(..) => self.called(now),
             Op::StoreGlobal(global, _) => {
                 self.globals.insert(*global, flow);
+            }
+            Op::System(_, SystemCall::EndUpdate, arguments) => {
+                self.shared.insert(memory_of(now, arguments[0]), flow);
             }
             Op::System(_, call, _) if call.may_wait() => self.task(now).waiting = flow,
             Op::Return(_) if now.callers.is_empty() => {
@@ -240,7 +260,7 @@ impl<'a> Explainer<'a> {
         let flow = self.flow.clone();
         match value_of(now, register) {
             Value::Cell(cell) => {
-                self.cells.insert(Rc::as_ptr(cell), flow);
+                self.cells.insert(Arc::as_ptr(cell), flow);
             }
             Value::Active(active) => {
                 self.actives.insert(active.order, flow);
@@ -283,6 +303,12 @@ impl<'a> Explainer<'a> {
     /// Called when a task goes on. Its last instruction may have waited.
     pub fn resumed(&mut self, now: &Context<'a>) {
         self.flow = self.task(now).waiting.clone();
+        let op = &now.frame.function.code[now.frame.position - 1];
+        if let Op::System(_, SystemCall::StartUpdate, arguments) = op {
+            // Others may have changed it since.
+            let value = self.shared_value(now, arguments[0]);
+            self.flow = join([self.flow.clone(), value]);
+        }
     }
 
     /// Called before the call that computes a derived variable. That is the
@@ -525,7 +551,7 @@ impl<'a> Explainer<'a> {
     /// The causes of what a register stands for.
     fn causes(&self, now: &Context<'a>, register: Register) -> Causes {
         let known = match value_of(now, register) {
-            Value::Cell(cell) => self.cells.get(&Rc::as_ptr(cell)).cloned(),
+            Value::Cell(cell) => self.cells.get(&Arc::as_ptr(cell)).cloned(),
             Value::Active(active) => self.actives.get(&active.order).cloned(),
             _ => return self.own_causes(now, register),
         };
@@ -539,7 +565,7 @@ impl<'a> Explainer<'a> {
         known.cloned().unwrap_or_else(none)
     }
 
-    fn joins(&mut self, function: &'a Function) -> Rc<HashMap<usize, Join>> {
+    fn joins(&mut self, function: &'a Function) -> Arc<HashMap<usize, Join>> {
         debug_assert!(
             self.program
                 .functions
@@ -548,7 +574,7 @@ impl<'a> Explainer<'a> {
         );
         let known = self.joins.entry(std::ptr::from_ref(function));
         known
-            .or_insert_with(|| Rc::new(find_joins(&function.code)))
+            .or_insert_with(|| Arc::new(find_joins(&function.code)))
             .clone()
     }
 }
@@ -579,7 +605,7 @@ impl Stream {
 }
 
 fn none() -> Causes {
-    Rc::new([])
+    Arc::new([])
 }
 
 fn join(all: impl IntoIterator<Item = Causes>) -> Causes {
@@ -595,6 +621,14 @@ fn join(all: impl IntoIterator<Item = Causes>) -> Causes {
         }
     }
     joined
+}
+
+/// Where the shared value is that a register holds.
+fn memory_of(now: &Context, register: Register) -> *const Memory {
+    let Value::Shared(memory) = value_of(now, register) else {
+        unreachable!("the verifier checks the type of every operand");
+    };
+    Arc::as_ptr(memory)
 }
 
 fn value_of<'c>(now: &'c Context, register: Register) -> &'c Value {

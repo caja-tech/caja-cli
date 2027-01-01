@@ -58,7 +58,7 @@ func NewListenCmd() (*cobra.Command, error) {
 			if options.Replay == "" {
 				fmt.Printf("Listening on port %d...\n", port)
 			}
-			return runIL(filePath, options)
+			return runScript(cmd, filePath, options)
 		},
 	}
 
@@ -66,6 +66,7 @@ func NewListenCmd() (*cobra.Command, error) {
 	cmd.Flags().IntP("port", "p", standardHTTPPort, "Port for the server to listen on")
 	addTraceFlags(cmd)
 	addRecordFlags(cmd)
+	addWatchFlag(cmd)
 
 	return cmd, nil
 }

@@ -9,6 +9,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use super::files::{self, http_date};
+use super::guard::Guard;
 use super::routes::{Found, Routes, clean};
 use super::wire::{Connection, Framing, Problem, framing, keeps_alive};
 use super::{Event, Request, Response, decode, encode_url, header, is_token, parse_query, stop};
@@ -43,14 +44,14 @@ pub struct Desk {
 struct Line {
     events: Sender<Event>,
     /// The requests that aren't answered yet.
-    open: AtomicUsize,
+    open: Arc<AtomicUsize>,
 }
 
 impl Desk {
     pub fn new(server: usize, interpreters: impl IntoIterator<Item = Sender<Event>>) -> Desk {
         let line = |events| Line {
             events,
-            open: AtomicUsize::new(0),
+            open: Arc::default(),
         };
         Desk {
             server,
@@ -62,28 +63,45 @@ impl Desk {
     /// Has a request answered by the one with the fewest. `None` if the program
     /// is about to end.
     fn ask(&self, route: usize, request: Request) -> Option<Response> {
+        let (reply, replies) = mpsc::channel();
+        let _pending = self.pass(|server, pending| {
+            let event = Event::Request {
+                server,
+                route,
+                request,
+                reply,
+            };
+            (event, pending)
+        })?;
+        replies.recv().ok()
+    }
+
+    /// Sends an event to the one with the fewest that aren't done. It isn't
+    /// done until what `make` gets is dropped.
+    pub fn pass<T>(&self, make: impl FnOnce(usize, Pending) -> (Event, T)) -> Option<T> {
         let first = self.next.fetch_add(1, Ordering::Relaxed) % self.lines.len();
         let (before, after) = self.lines.split_at(first);
         let line = after
             .iter()
             .chain(before)
             .min_by_key(|line| line.open.load(Ordering::Relaxed))?;
-        let (reply, replies) = mpsc::channel();
-        let event = Event::Request {
-            server: self.server,
-            route,
-            request,
-            reply,
-        };
         line.open.fetch_add(1, Ordering::Relaxed);
-        let sent = line.events.send(event).ok();
-        let response = sent.and_then(|()| replies.recv().ok());
-        line.open.fetch_sub(1, Ordering::Relaxed);
-        response
+        let (event, kept) = make(self.server, Pending(line.open.clone()));
+        line.events.send(event).ok().map(|()| kept)
+    }
+}
+
+/// Something that an interpreter still has to do.
+pub struct Pending(Arc<AtomicUsize>);
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
 struct Server {
+    guard: Guard,
     routes: Routes,
     desk: Desk,
     trusts_proxy: bool,
@@ -128,21 +146,16 @@ impl Server {
 /// Starts a server, which runs until the program is asked to stop. The events
 /// go to the interpreter that started it, where it has this position.
 pub fn listen(
-    port: u16,
+    address: SocketAddr,
+    guard: Guard,
     routes: Routes,
     desk: Desk,
     index: usize,
     events: Sender<Event>,
 ) -> Result<(), String> {
-    // The first also accepts connections to addresses of the old kind, except
-    // on machines without the new one.
-    let listener = TcpListener::bind((Ipv6Addr::UNSPECIFIED, port))
-        .or_else(|error| match error.kind() {
-            ErrorKind::AddrInUse | ErrorKind::PermissionDenied => Err(error),
-            _ => TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)),
-        })
-        .map_err(|error| format!("cannot listen on port {port}: {error}"))?;
+    let listener = bind(address)?;
     let server = Arc::new(Server {
+        guard,
         routes,
         desk,
         trusts_proxy: std::env::var_os(TRUST_PROXY_VARIABLE).is_some_and(|v| !v.is_empty()),
@@ -151,10 +164,12 @@ pub fn listen(
     });
     let cannot_start = |error| format!("cannot start the server: {error}");
     let mut address = listener.local_addr().map_err(cannot_start)?;
-    address.set_ip(match address {
-        SocketAddr::V4(_) => Ipv4Addr::LOCALHOST.into(),
-        SocketAddr::V6(_) => Ipv6Addr::LOCALHOST.into(),
-    });
+    if address.ip().is_unspecified() {
+        address.set_ip(match address {
+            SocketAddr::V4(_) => Ipv4Addr::LOCALHOST.into(),
+            SocketAddr::V6(_) => Ipv6Addr::LOCALHOST.into(),
+        });
+    }
     stop::prepare()?;
     let stopping = server.clone();
     std::thread::Builder::new()
@@ -172,6 +187,22 @@ pub fn listen(
         .spawn(move || accept(&listener, &server))
         .map_err(cannot_start)?;
     Ok(())
+}
+
+fn bind(address: SocketAddr) -> Result<TcpListener, String> {
+    if !address.ip().is_unspecified() {
+        return TcpListener::bind(address)
+            .map_err(|error| format!("cannot listen on {address}: {error}"));
+    }
+    // The first also accepts connections to addresses of the old kind, except
+    // on machines without the new one.
+    let port = address.port();
+    TcpListener::bind((Ipv6Addr::UNSPECIFIED, port))
+        .or_else(|error| match error.kind() {
+            ErrorKind::AddrInUse | ErrorKind::PermissionDenied => Err(error),
+            _ => TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)),
+        })
+        .map_err(|error| format!("cannot listen on port {port}: {error}"))
 }
 
 fn accept(listener: &TcpListener, server: &Arc<Server>) {
@@ -299,6 +330,10 @@ fn read(
     if version == "HTTP/1.0" && body_framing == Some(Framing::Chunked) {
         return Err(invalid);
     }
+    if let Some(refused) = server.guard.refuse(&head.headers) {
+        // Nobody reads the body, so the connection can't go on.
+        return Ok((refused, method == "HEAD", false));
+    }
     connection.deadline = Instant::now() + BODY_TIME;
     if version == "HTTP/1.1"
         && header(&head.headers, "Expect").is_some_and(|v| v.eq_ignore_ascii_case("100-continue"))
@@ -352,7 +387,10 @@ fn read(
     };
     let ip = client_ip(ip, server, &head.headers);
     let mut headers = head.headers;
-    headers.retain(|(name, _)| name != "Host");
+    // The program doesn't need the token, and a trace would show it.
+    let is_hidden =
+        |name: &str| name == "Host" || server.guard.has_token() && name == "Authorization";
+    headers.retain(|(name, _)| !is_hidden(name));
     let request = Request {
         method: method.to_string(),
         path: decode(path, false).ok_or(Problem::Invalid(400))?,

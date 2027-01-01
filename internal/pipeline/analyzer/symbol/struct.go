@@ -39,7 +39,7 @@ func StructDefinition(sym Symbol) *StructDefSymbol {
 // isSameStruct reports whether a and b are the same struct, given the same
 // type arguments.
 func isSameStruct(a, b *StructDefSymbol) bool {
-	if a.Name != b.Name {
+	if a.Name != b.Name || a.FilePath != b.FilePath {
 		return false
 	}
 	if len(a.InstantiatedTypes) != len(b.InstantiatedTypes) {
@@ -142,14 +142,19 @@ func (sis *StructInstanceSymbol) Equals(other Symbol) bool {
 
 // String returns the string representation of the struct definition type.
 func (sds *StructDefSymbol) String() string {
+	name := sds.Name
+	if HasOwnTypes(sds.FilePath) {
+		// A program can have a type called Shape too.
+		name = sds.FilePath + "." + name
+	}
 	if len(sds.InstantiatedTypes) == 0 {
-		return sds.Name
+		return name
 	}
 	typeArgs := make([]string, len(sds.InstantiatedTypes))
 	for i, typeArg := range sds.InstantiatedTypes {
 		typeArgs[i] = typeArg.String()
 	}
-	return sds.Name + "<" + strings.Join(typeArgs, ", ") + ">"
+	return name + "<" + strings.Join(typeArgs, ", ") + ">"
 }
 
 // String returns the string representation of the struct instance type.

@@ -1,0 +1,18 @@
+[INFO] basics {"title":"Basics","type":"object","properties":{"number":{"type":"number"},"text":{"type":"string"},"yes":{"type":"boolean"},"day":{"type":"string","format":"date"},"moment":{"type":"string","format":"date-time"},"wait":{"type":"integer","description":"nanoseconds"},"script":{"type":"string"}},"required":["number","text","yes","day","moment","wait","script"],"additionalProperties":false}
+[INFO] lists {"title":"Lists","type":"object","properties":{"many":{"type":"array","items":{"type":"array","items":{"type":"number"}}},"prices":{"type":"object","additionalProperties":{"type":"number"}},"maybe":{"anyOf":[{"type":"string"},{"type":"null"}]}},"required":["many","prices","maybe"],"additionalProperties":false}
+[INFO] enum {"title":"Size","type":"string","enum":["s","l"]}
+[INFO] enum as a key {"title":"Stock","type":"object","properties":{"left":{"type":"object","propertyNames":{"enum":["s","l"]},"additionalProperties":{"type":"number"}}},"required":["left"],"additionalProperties":false}
+[INFO] constraint [{"title":"Positive","type":"number"}, {"title":"Rare","type":"string","enum":["s","l"]}]
+[INFO] union {"title":"Pet","anyOf":[{"title":"Dog","type":"object","properties":{"name":{"type":"string"}},"required":["name"],"additionalProperties":false},{"title":"Cat","type":"object","properties":{"lives":{"type":"number"}},"required":["lives"],"additionalProperties":false}]}
+[INFO] constrained struct {"title":"Old","type":"object","properties":{"lives":{"type":"number"}},"required":["lives"],"additionalProperties":false}
+[INFO] alias [Amount, {"type":"number"}]
+[INFO] generic Box<Cat>
+[INFO] generic {"title":"Box<Cat>","type":"object","properties":{"item":{"title":"Cat","type":"object","properties":{"lives":{"type":"number"}},"required":["lives"],"additionalProperties":false}},"required":["item"],"additionalProperties":false}
+[INFO] recursive {"$ref":"#/$defs/Tree","$defs":{"Tree":{"title":"Tree","type":"object","properties":{"children":{"type":"array","items":{"$ref":"#/$defs/Tree"}}},"required":["children"],"additionalProperties":false}}}
+[INFO] holds a recursive one {"title":"Forest","type":"object","properties":{"first":{"$ref":"#/$defs/Tree"}},"required":["first"],"additionalProperties":false,"$defs":{"Tree":{"title":"Tree","type":"object","properties":{"children":{"type":"array","items":{"$ref":"#/$defs/Tree"}}},"required":["children"],"additionalProperties":false}}}
+[INFO] constrained recursive {"title":"Bush","$ref":"#/$defs/Tree","$defs":{"Tree":{"title":"Tree","type":"object","properties":{"children":{"type":"array","items":{"$ref":"#/$defs/Tree"}}},"required":["children"],"additionalProperties":false}}}
+[INFO] empty {"title":"Empty","type":"object","properties":{},"additionalProperties":false}
+[INFO] no JSON {"title":"Button","type":"object","properties":{"press":{"not":{}}},"required":["press"],"additionalProperties":false}
+[INFO] built in [{"type":"number"}, Response]
+[INFO] function {"type":"object","properties":{"amount":{"title":"Positive","type":"number"},"note":{"anyOf":[{"type":"string"},{"type":"null"}]}},"required":["amount"],"additionalProperties":false}
+[INFO] no parameters {"type":"object","properties":{},"additionalProperties":false}

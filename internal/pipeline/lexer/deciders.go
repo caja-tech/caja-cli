@@ -39,6 +39,7 @@ var tokenDeciders = []tokenDeciderFunc{
 	decideQuestionToken,
 	decidePipeToken,
 	decideAmpToken,
+	decideAtToken,
 }
 
 // decideAssignToken matches the '=' character and produces an ASSIGN token.
@@ -383,6 +384,15 @@ func decidePipeToken(t *Lexer, line int, column int) deciderResult {
 func decideAmpToken(t *Lexer, line int, column int) deciderResult {
 	if t.ch == '&' {
 		return deciderResult{true, Token{Type: AMP, Literal: string(t.ch), Line: line, Column: column}}
+	}
+
+	return deciderResult{false, Token{Type: NONE, Literal: string(t.ch), Line: line, Column: column}}
+}
+
+// decideAtToken matches the '@' character, which starts an annotation.
+func decideAtToken(t *Lexer, line int, column int) deciderResult {
+	if t.ch == '@' {
+		return deciderResult{true, Token{Type: AT, Literal: string(t.ch), Line: line, Column: column}}
 	}
 
 	return deciderResult{false, Token{Type: NONE, Literal: string(t.ch), Line: line, Column: column}}

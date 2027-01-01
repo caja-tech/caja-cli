@@ -1,0 +1,36 @@
+import "log"
+import "http"
+import "string"
+
+let request = fn(path: String) -> http.Request {
+	return http.Request{
+		method: "GET", path: path, pathParams: {}, query: {}, queryAll: {},
+		headers: {}, headersAll: {}, body: "", ip: ""
+	}
+}
+let half = fn(of: Number) -> Number { return 10 / of }
+let handler = fn(req: http.Request) -> http.Response {
+	if (req.path == "/status") { return http.text(99, "") }
+	return http.text(201, "${half(if (req.path == "/") { 0 } else { 4 })}")
+}
+let safely = http.reportErrors(5)
+let show = fn(response: http.Response) -> Nothing {
+	# Without the lines where it failed.
+	log.info("${response.status} ${response.headers}", string.split(response.body, "\\n")[0])
+}
+let safe = safely(handler)
+show(safe(request("/four")))
+show(safe(request("/")))
+show(safe(request("/status")))
+
+# Several at a time, and one inside of the other.
+let one = async safe(request("/ab"))
+let two = async safely(safe)(request("/"))
+await one
+await two
+let first = unwrap one
+let second = unwrap two
+show(first)
+show(second)
+
+http.reportErrors(0)(handler)(request("/four"))

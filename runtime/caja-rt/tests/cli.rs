@@ -232,3 +232,175 @@ ret %x
     assert_eq!(lines[1], "  ... 23 earlier events");
     assert!(lines[101].ends_with("return 0  # x"), "{}", lines[101]);
 }
+
+/// A program with an oracle that answers with the question. `before` runs in
+/// it first.
+fn oracle(directives: &str, before: &str) -> String {
+    format!(
+        r#".il 1
+.file 0 "t.caja"
+.needs log, time
+.entry @main
+.oracle @oracle
+{directives}
+.type struct t.Answer {{ code: Number, text: String, data: String, notes: String? }}
+.func @main() -> Nothing
+ret
+.end
+.func @oracle(%question: String) -> t.Answer
+.reg %code: Number
+.reg %data: String
+.reg %notes: String?
+.reg %answer: t.Answer
+.reg %now: Instant
+sys %now, time.now()
+{before}
+const %code, 4
+const %data, "data"
+const %notes, "notes"
+struct %answer, t.Answer {{ code: %code, text: %question, data: %data, notes: %notes }}
+ret %answer
+.end
+"#
+    )
+}
+
+fn ask(name: &str, contents: &str, arguments: &[&str]) -> Output {
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    std::fs::write(&path, contents).unwrap();
+    caja_rt(&[&[path.to_str().unwrap()], arguments].concat())
+}
+
+#[test]
+fn puts_questions_to_the_oracle() {
+    let program = oracle("", "");
+    let out = ask("oracle.cajail", &program, &["verify", "A", "{}"]);
+    assert_eq!(out.status.code(), Some(4), "{}", text(&out.stderr));
+    let question = r#"{"ask":"verify","name":"A","data":"{}","count":1,"seed":1,"isInvalid":false,"breaks":null}"#;
+    assert_eq!(text(&out.stdout), format!("{question}\n"));
+    let out = ask("oracle.cajail", &program, &["verify", "A", "{}", "--json"]);
+    assert_eq!(text(&out.stdout), "data\n");
+    // Without a question, it's a program like any other.
+    let out = ask("oracle.cajail", &program, &[]);
+    assert_eq!((out.status.code(), text(&out.stdout)), (Some(0), ""));
+}
+
+#[test]
+fn refuses_to_do_more_than_answer() {
+    // The compiler named the line.
+    let program = oracle(".refuse log 0 7", "");
+    let out = ask("refused.cajail", &program, &["describe"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(
+        text(&out.stderr),
+        "error: this program can't answer questions, because it does more than that:\n  t.caja:7 uses log\n"
+    );
+    // It missed one.
+    let program = oracle("", "sys _, log.info(%question, %now)");
+    let out = ask("missed.cajail", &program, &["describe"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(text(&out.stdout), "");
+    assert!(
+        text(&out.stderr).contains("log.info isn't allowed while answering a question"),
+        "{}",
+        text(&out.stderr)
+    );
+}
+
+#[test]
+fn checks_the_oracle() {
+    let program = oracle("", "");
+    let wrong = "the oracle @main has to be (String) -> a struct { code: Number, text: String, data: String, notes: String? }";
+    for (from, to, message) in [
+        (".oracle @oracle", ".oracle @main", wrong),
+        (
+            ".oracle @oracle",
+            ".oracle @other",
+            "unknown function @other",
+        ),
+        (
+            ".oracle @oracle",
+            ".oracle @oracle\n.oracle @oracle",
+            "the oracle is already set",
+        ),
+        (
+            ".oracle @oracle",
+            ".oracle @oracle\n.refuse log 3 1",
+            "unknown file 3",
+        ),
+    ] {
+        let out = ask(
+            "wrong_oracle.cajail",
+            &program.replace(from, to),
+            &["describe"],
+        );
+        assert_eq!(out.status.code(), Some(2), "{to}");
+        let error = text(&out.stderr);
+        assert!(error.contains(message), "{to}: {error}");
+    }
+}
+
+#[test]
+fn a_program_gets_the_files_of_its_options() {
+    let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let program = folder.join("options.cajail");
+    let data = folder.join("options.txt");
+    std::fs::write(&data, "some data").unwrap();
+    std::fs::write(
+        &program,
+        ".il 1\n.file 0 \"t.caja\"\n.needs log, options\n.option \"data\"\n.entry @main\n.func @main() -> Nothing\n\
+         .reg %name: String\n.reg %text: String?\n.loc 0 1\nconst %name, \"data\"\nsys %text, options.file(%name)\n\
+         sys _, log.info(%name, %text)\nsys _, options.refuse(%name, %name)\nret\n.end\n",
+    )
+    .unwrap();
+    let program = program.to_str().unwrap();
+    let data = data.to_str().unwrap();
+    let out = caja_rt(&[program, "--data", data]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(text(&out.stdout), "[INFO] data some data\n");
+    assert_eq!(text(&out.stderr), format!("error: --data {data}: data\n"));
+
+    let out = caja_rt(&[program, "--other", data]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(
+        text(&out.stderr),
+        "error: this program has no option '--other'. There is: --data\n"
+    );
+
+    let out = run_file("no_name.cajail", ".il 1\n.option data\n.entry @main\n");
+    assert!(text(&out.stderr).contains("the name of an option"));
+}
+
+#[test]
+fn a_program_leaves_texts_for_the_next_one() {
+    let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let kept = folder.join("kept");
+    let _ = std::fs::remove_file(&kept);
+    let keep = format!("--keep={}", kept.display());
+    let run = |end: &str| {
+        let program = folder.join("restart.cajail");
+        let source = format!(
+            ".il 1\n.file 0 \"t.caja\"\n.needs log, restart, shared\n.entry @main\n.func @main() -> Nothing\n\
+             .reg %name: String\n.reg %texts: [String]\n.reg %s: Shared<String>\n.reg %old: String\n.loc 0 1\n\
+             const %name, \"n\"\nsys %texts, restart.kept(%name)\nsys _, log.info(%name, %texts)\n\
+             sys _, restart.keep(%name, %name)\nsys %s, shared.new(%name)\nsys %old, shared.startUpdate(%s)\n\
+             sys _, restart.keep(%name, %old)\nsys _, restart.tell(%old)\n{end}\n.end\n"
+        );
+        std::fs::write(&program, source).unwrap();
+        let out = caja_rt(&[&keep, program.to_str().unwrap()]);
+        (text(&out.stdout).to_string(), text(&out.stderr).to_string())
+    };
+    // An update that fails leaves nothing, and says nothing.
+    let (stdout, stderr) = run("trap \"no\"");
+    assert_eq!(stdout, "[INFO] n []\n");
+    assert_eq!(stderr, "error: no\n    at main (t.caja:1)\n");
+    let (stdout, stderr) = run("sys _, shared.endUpdate(%s, %old)\nret");
+    assert_eq!(
+        (stdout.as_str(), stderr.as_str()),
+        ("[INFO] n [n]\n", "[watch] n\n")
+    );
+    let (stdout, _) = run("sys _, shared.endUpdate(%s, %old)\nret");
+    assert_eq!(stdout, "[INFO] n [n, n, n]\n");
+    let out = caja_rt(&[&keep, "--record=x", "restart.cajail"]);
+    assert_eq!(out.status.code(), Some(2));
+}

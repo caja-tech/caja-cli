@@ -1,0 +1,5 @@
+import "log"
+import * from "./lib/greet"
+import { part } from "./lib/greet"
+log.info("member", greet("Ana"))
+log.info("other member", part("Ana"))

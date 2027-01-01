@@ -1,6 +1,7 @@
 //! What a program does to the world around it, and learns from it. Everything
 //! else in the runtime only depends on the program.
 
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::hash::{BuildHasher, RandomState};
 use std::io::Write;
@@ -10,7 +11,9 @@ use std::time::{self, SystemTime};
 
 use crate::json;
 use crate::number::Number;
+use crate::program::Program;
 use crate::recording::Tape;
+use crate::restart::SharedNotes;
 use crate::time::Instant;
 use crate::value::Value;
 use crate::workers::Threads;
@@ -22,12 +25,23 @@ type Result<T> = std::result::Result<T, String>;
 /// The file that is open for `log.export`, if it is already.
 type ExportFile = Arc<Mutex<Option<File>>>;
 
+/// Where a program prints. If it offers tools to agents, every line of standard
+/// output has to be a message for them, so all others go to standard error.
+pub fn standard_output(program: &Program) -> Box<dyn Write> {
+    if program.offers_tools {
+        return Box::new(std::io::stderr());
+    }
+    Box::new(std::io::stdout())
+}
+
 /// What the hosts of a program's threads have together.
 #[derive(Clone)]
 pub struct Shared {
     export_path: Option<PathBuf>,
     export_file: ExportFile,
     started: Option<(Instant, time::Instant)>,
+    options: Options,
+    notes: SharedNotes,
 }
 
 pub struct Host<'a> {
@@ -45,6 +59,23 @@ pub struct Host<'a> {
     pub(crate) tape: Option<&'a mut Tape>,
     /// What a server may use to answer its requests. `None` if only this one.
     pub(crate) threads: Option<Threads>,
+    /// Whether the program itself runs on another thread, which this one can't
+    /// end.
+    pub(crate) is_beside: bool,
+    /// Whether another program will take over once the source changes.
+    pub(crate) is_watched: bool,
+    /// The files that whoever started the program named, by their option.
+    pub(crate) options: Options,
+    /// What it leaves for the program that takes over, if there will be one.
+    pub(crate) notes: SharedNotes,
+}
+
+pub type Options = HashMap<String, OptionFile>;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct OptionFile {
+    pub path: String,
+    pub text: Arc<str>,
 }
 
 impl<'a> Host<'a> {
@@ -57,7 +88,23 @@ impl<'a> Host<'a> {
             random: None,
             tape: None,
             threads: None,
+            is_beside: false,
+            is_watched: false,
+            options: Options::new(),
+            notes: None,
         }
+    }
+
+    pub fn with_notes(self, notes: SharedNotes) -> Host<'a> {
+        Host { notes, ..self }
+    }
+
+    pub fn with_options(self, options: Options) -> Host<'a> {
+        Host { options, ..self }
+    }
+
+    pub fn with_watch(self, is_watched: bool) -> Host<'a> {
+        Host { is_watched, ..self }
     }
 
     /// Lets a server use other threads. What they print goes to standard
@@ -69,9 +116,12 @@ impl<'a> Host<'a> {
     /// The host of another thread.
     pub(crate) fn with_shared(output: &'a mut dyn Write, shared: Shared) -> Host<'a> {
         Host {
+            is_beside: true,
             export_path: shared.export_path,
             export_file: shared.export_file,
             started: shared.started,
+            options: shared.options,
+            notes: shared.notes,
             ..Host::new(output)
         }
     }
@@ -83,6 +133,8 @@ impl<'a> Host<'a> {
             export_path: self.export_path.clone(),
             export_file: self.export_file.clone(),
             started: self.started,
+            options: self.options.clone(),
+            notes: self.notes.clone(),
         })
     }
 
@@ -187,6 +239,41 @@ impl<'a> Host<'a> {
         };
         write().map_err(|e| cannot_write(path, &e))
     }
+}
+
+/// Reads the options of a program, such as `--universe data.json`. `known` are
+/// those that it has.
+pub fn read_options(known: &[String], arguments: &[String]) -> Result<Options> {
+    let mut options = Options::new();
+    let mut arguments = arguments.iter();
+    while let Some(argument) = arguments.next() {
+        let Some(option) = argument.strip_prefix("--") else {
+            return Err(format!("unknown argument '{argument}'"));
+        };
+        let (name, path) = match option.split_once('=') {
+            Some((name, path)) => (name, Some(path.to_string())),
+            None => (option, None),
+        };
+        if !known.iter().any(|known| known == name) {
+            let known: Vec<_> = known.iter().map(|name| format!("--{name}")).collect();
+            let known = match known.as_slice() {
+                [] => "It takes none".to_string(),
+                known => format!("There is: {}", known.join(", ")),
+            };
+            return Err(format!("this program has no option '--{name}'. {known}"));
+        }
+        let path = path.or_else(|| arguments.next().cloned());
+        let path = path.ok_or_else(|| format!("--{name} needs a file"))?;
+        let text = fs::read_to_string(&path).map_err(|e| format!("cannot read '{path}': {e}"))?;
+        let text = text.into();
+        if options
+            .insert(name.to_string(), OptionFile { path, text })
+            .is_some()
+        {
+            return Err(format!("give --{name} only once"));
+        }
+    }
+    Ok(options)
 }
 
 fn cannot_print(error: std::io::Error) -> String {

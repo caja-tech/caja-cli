@@ -1,0 +1,40 @@
+import "array"
+import "log"
+import * from "../index"
+
+type Task struct {
+	name String
+	urgency Number
+}
+const nothing: [Number] = []
+const smaller = fn(a: Number, b: Number) -> Boolean { return a < b }
+const moreUrgent = fn(a: Task, b: Task) -> Boolean { return a.urgency > b.urgency }
+const drained = fn(queue: PriorityQueue<Number>, made: [Number]) -> [Number] {
+	let next = first(queue)
+	if (next == nil) { return made }
+	return drained(removeFirst(queue), array.push(made, next))
+}
+
+const plates = stackOf([1, 2])
+log.info("top", top(plates))
+log.info("push", top(push(plates, 3)))
+log.info("pop", top(pop(push(push(plates, 3), 4))))
+log.info("the old stack is as before", plates.items)
+log.info("empty stack", [top(stackOf(nothing)) == nil, pop(stackOf(nothing)) == stackOf(nothing), pop(pop(plates)) == stackOf(nothing)])
+
+const line = queueOf([1, 2])
+log.info("front", front(line))
+log.info("enqueue", enqueue(line, 3).items)
+log.info("dequeue", front(dequeue(enqueue(line, 3))))
+log.info("the old queue is as before", line.items)
+log.info("empty queue", [front(queueOf(nothing)) == nil, dequeue(queueOf(nothing)) == queueOf(nothing), dequeue(dequeue(line)) == queueOf(nothing)])
+
+const numbers = priorityQueueOf([5, 3, 9, 1, 3, 7, 2], smaller)
+log.info("first", first(numbers))
+log.info("in order", drained(numbers, []))
+log.info("insert", drained(insert(insert(numbers, 4), 0), []))
+log.info("the old one is as before", first(numbers))
+log.info("empty", [first(priorityQueueOf(nothing, smaller)) == nil, first(removeFirst(priorityQueueOf(nothing, smaller))) == nil, first(removeFirst(priorityQueueOf([1], smaller))) == nil])
+const tasks = priorityQueueOf([Task { name: "tidy up", urgency: 1 }, Task { name: "put out the fire", urgency: 9 }], moreUrgent)
+log.info("by urgency", first(tasks)?.name)
+log.info("a more urgent one", first(insert(tasks, Task { name: "run", urgency: 10 }))?.name)

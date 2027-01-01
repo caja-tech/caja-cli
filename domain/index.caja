@@ -1,0 +1,1897 @@
+import "array"
+import "http"
+import "map"
+import "mcp"
+import "options" as startOptions
+import "program"
+import "reflection"
+import "restart"
+import "shared"
+import "string"
+
+# @caja/domain — says what belongs together in a business, so that people and
+# agents can ask a program about it: what is there, is this valid, what does
+# this action give, and can I have an example?
+#
+# This is an ordinary library. The compiler only knows the type Domain, the
+# function answer, which it calls with every domain of the program, and
+# description, whose texts it also puts into JSON Schemas. And it refuses what
+# rule, law, action and generator get if that does more than calculate.
+
+type Description struct { text String }
+
+# Says what something means. It goes above it: @description("...")
+const description = fn(text: String) -> Description {
+	return Description { text: text }
+}
+
+private const textOf = fn(found: Description?) -> String? {
+	if (found == nil) { return nil }
+	return found.text
+}
+
+# ---------------------------------------------------------------------
+# The parts of a domain. None of them mentions the types it is about, so parts
+# about different types fit in one list. Their functions take JSON instead.
+# ---------------------------------------------------------------------
+
+type Label struct {
+	name String
+	# The full name of its domain, once it is in one.
+	domain String
+	description String?
+}
+
+type Result struct {
+	json String?
+	problem String?
+}
+
+# What JSON is as a concept: the same with its fields in order, and what it has
+# inside. Or why it isn't one.
+type Instance struct {
+	json String
+	parts [reflection.Part]
+	# The same with its type, for laws.
+	held reflection.Value?
+	problem String?
+}
+
+type Concept struct {
+	label Label
+	id String
+	# The types that it can have inside.
+	parts [String]
+	fields [reflection.Field]
+	schema String
+	# Says why some JSON isn't one, or gives nil.
+	refuse fn(String) -> String?
+	read fn(String) -> Instance
+}
+
+type Rule struct {
+	label Label
+	parameters [reflection.Field]
+	effects [String]
+	schema String
+	holds fn(String) -> reflection.Reading<Boolean>
+	# The same with instances that were read before.
+	holdsFor fn(map[String][reflection.Value]) -> reflection.Reading<Boolean>
+}
+
+# What has to be true for all instances of some concepts together.
+type Law struct {
+	# Its parameters are lists of concepts.
+	rule Rule
+}
+
+type Action struct {
+	label Label
+	parameters [reflection.Field]
+	result String
+	effects [String]
+	schema String
+	run fn(String) -> Result
+}
+
+type Generator struct {
+	label Label
+	parameters [reflection.Field]
+	result String
+	resultId String
+	effects [String]
+	make fn(String) -> Result
+}
+
+type Concepts struct { items [Concept] }
+type Rules struct { items [Rule] }
+type Laws struct { items [Law] }
+type Actions struct { items [Action] }
+type Generators struct { items [Generator] }
+union Section = Concepts | Rules | Laws | Actions | Generators
+
+type Domain struct {
+	# With the names of the domains above it: Finance.Accounting
+	name String
+	concepts [Concept]
+	rules [Rule]
+	laws [Law]
+	actions [Action]
+	generators [Generator]
+}
+
+private const callOf = fn<R>(shape: reflection.FunctionShape<R>) -> fn(String) -> Result {
+	return fn(json: String) -> Result {
+		let reading = shape.call(json)
+		if (reading.problem != nil) { return Result { json: nil, problem: reading.problem } }
+		return Result { json: http.toJSON(reading.value), problem: nil }
+	}
+}
+
+private const instanceOf = fn<T>(shape: reflection.Shape<T>) -> fn(String) -> Instance {
+	return fn(json: String) -> Instance {
+		let reading = shape.read(json)
+		let value = reading.value
+		if (value == nil) { return Instance { json: json, parts: [], held: nil, problem: reading.problem } }
+		let held = shape.hold(value)
+		return Instance { json: http.toJSON(value), parts: shape.inside(value), held: held.value, problem: held.problem }
+	}
+}
+
+const concept = fn<T>(shape: reflection.Shape<T>) -> Concept {
+	return Concept {
+		label: Label { name: shape.name, domain: "", description: textOf(reflection.annotation::<Description>(shape)) },
+		id: shape.id,
+		parts: shape.parts,
+		fields: shape.fields,
+		schema: shape.schema,
+		refuse: fn(json: String) -> String? { return shape.read(json).problem },
+		read: instanceOf(shape),
+	}
+}
+
+const rule = fn(shape: reflection.FunctionShape<Boolean>) -> Rule {
+	return Rule {
+		label: Label { name: shape.name, domain: "", description: textOf(reflection.annotation::<Description>(shape)) },
+		parameters: shape.parameters,
+		effects: shape.effects,
+		schema: shape.schema,
+		holds: shape.call,
+		holdsFor: shape.callHeld,
+	}
+}
+
+const law = fn(shape: reflection.FunctionShape<Boolean>) -> Law { return Law { rule: rule(shape) } }
+
+const action = fn<R>(shape: reflection.FunctionShape<R>) -> Action {
+	return Action {
+		label: Label { name: shape.name, domain: "", description: textOf(reflection.annotation::<Description>(shape)) },
+		parameters: shape.parameters,
+		result: shape.result,
+		effects: shape.effects,
+		schema: shape.schema,
+		run: callOf(shape),
+	}
+}
+
+const generator = fn<T>(shape: reflection.FunctionShape<T>) -> Generator {
+	return Generator {
+		label: Label { name: shape.name, domain: "", description: textOf(reflection.annotation::<Description>(shape)) },
+		parameters: shape.parameters,
+		result: shape.result,
+		resultId: shape.resultId,
+		effects: shape.effects,
+		make: callOf(shape),
+	}
+}
+
+const concepts = fn(items: [Concept]) -> Section { return Concepts { items: items } }
+const rules = fn(items: [Rule]) -> Section { return Rules { items: items } }
+const laws = fn(items: [Law]) -> Section { return Laws { items: items } }
+const actions = fn(items: [Action]) -> Section { return Actions { items: items } }
+const generators = fn(items: [Generator]) -> Section { return Generators { items: items } }
+
+private const inDomain = fn(label: Label, domain: String) -> Label {
+	return Label { name: label.name, domain: domain, description: label.description }
+}
+private const placeConcept = fn(item: Concept, domain: String) -> Concept {
+	let next = item
+	next.label = inDomain(item.label, domain)
+	return next
+}
+private const placeRule = fn(item: Rule, domain: String) -> Rule {
+	let next = item
+	next.label = inDomain(item.label, domain)
+	return next
+}
+private const placeLaw = fn(item: Law, domain: String) -> Law { return Law { rule: placeRule(item.rule, domain) } }
+private const placeAction = fn(item: Action, domain: String) -> Action {
+	let next = item
+	next.label = inDomain(item.label, domain)
+	return next
+}
+private const placeGenerator = fn(item: Generator, domain: String) -> Generator {
+	let next = item
+	next.label = inDomain(item.label, domain)
+	return next
+}
+
+private const add = fn(to: Domain, section: Section) -> Domain {
+	let next = to
+	let someConcepts = section is Concepts
+	if (someConcepts != nil) { next.concepts = array.join(to.concepts, someConcepts.items |>> placeConcept(to.name)) }
+	let someRules = section is Rules
+	if (someRules != nil) { next.rules = array.join(to.rules, someRules.items |>> placeRule(to.name)) }
+	let someLaws = section is Laws
+	if (someLaws != nil) { next.laws = array.join(to.laws, someLaws.items |>> placeLaw(to.name)) }
+	let someActions = section is Actions
+	if (someActions != nil) { next.actions = array.join(to.actions, someActions.items |>> placeAction(to.name)) }
+	let someGenerators = section is Generators
+	if (someGenerators != nil) { next.generators = array.join(to.generators, someGenerators.items |>> placeGenerator(to.name)) }
+	return next
+}
+
+private const addAll = fn(to: Domain, sections: [Section]) -> Domain {
+	if (array.len(sections) == 0) { return to }
+	return addAll(add(to, sections[0]), array.tail(sections))
+}
+
+const domain = fn(name: String, sections: [Section] = []) -> Domain {
+	return addAll(Domain { name: name, concepts: [], rules: [], laws: [], actions: [], generators: [] }, sections)
+}
+
+const subdomain = fn(name: String, parent: Domain, sections: [Section] = []) -> Domain {
+	return domain("${parent.name}.${name}", sections)
+}
+
+# ---------------------------------------------------------------------
+# Lists
+# ---------------------------------------------------------------------
+
+private const keep = fn<T>(items: [T], isWanted: fn(T) -> Boolean, kept: [T] = []) -> [T] {
+	if (array.len(items) == 0) { return kept }
+	return keep(array.tail(items), isWanted, if (isWanted(items[0])) { array.push(kept, items[0]) } else { kept })
+}
+
+private const contains = fn(items: [String], item: String) -> Boolean {
+	return array.len(keep(items, fn(other: String) -> Boolean { return other == item })) > 0
+}
+
+private const repeated = fn(items: [String], found: [String] = []) -> [String] {
+	if (array.len(items) == 0) { return found }
+	let rest = array.tail(items)
+	let isNew = contains(rest, items[0]) and !contains(found, items[0])
+	return repeated(rest, if (isNew) { array.push(found, items[0]) } else { found })
+}
+
+private const joinAll = fn<T>(lists: [[T]], joined: [T] = []) -> [T] {
+	if (array.len(lists) == 0) { return joined }
+	return joinAll(array.tail(lists), array.join(joined, lists[0]))
+}
+
+private const sum = fn(numbers: [Number], total: Number = 0) -> Number {
+	if (array.len(numbers) == 0) { return total }
+	return sum(array.tail(numbers), total + numbers[0])
+}
+
+private const conceptLabel = fn(item: Concept) -> Label { return item.label }
+private const ruleLabel = fn(item: Rule) -> Label { return item.label }
+private const ruleOf = fn(item: Law) -> Rule { return item.rule }
+private const actionLabel = fn(item: Action) -> Label { return item.label }
+private const generatorLabel = fn(item: Generator) -> Label { return item.label }
+
+private const nameOf = fn(label: Label) -> String { return label.name }
+private const fullName = fn(label: Label) -> String { return "${label.domain}.${label.name}" }
+
+# ---------------------------------------------------------------------
+# Text and JSON
+# ---------------------------------------------------------------------
+
+private const counted = fn(count: Number, what: String) -> String {
+	return if (count == 1) { "1 ${what}" } else { "${count} ${what}s" }
+}
+
+private const withDescription = fn(text: String, about: String?) -> String {
+	if (about == nil) { return text }
+	return "${text}: ${about}"
+}
+
+private const labelLine = fn(label: Label) -> String { return "  " + withDescription(label.name, label.description) }
+
+private const lines = fn(items: [String]) -> String { return string.join(items, "\n") }
+
+private const indented = fn(text: String) -> String { return "  " + text }
+
+private const pair = fn(name: String, json: String) -> String { return http.toJSON(name) + ":" + json }
+private const object = fn(pairs: [String]) -> String { return "{" + string.join(pairs, ",") + "}" }
+private const list = fn(items: [String]) -> String { return "[" + string.join(items, ",") + "]" }
+
+# ---------------------------------------------------------------------
+# What the program has
+# ---------------------------------------------------------------------
+
+private type Exposed struct {
+	domain Domain
+	description String?
+}
+
+private type Model struct {
+	# The domain that is exposed with its subdomains, or nothing.
+	root String
+	domains [Exposed]
+	concepts [Concept]
+	rules [Rule]
+	# Laws are rules here, about lists.
+	laws [Rule]
+	actions [Action]
+	generators [Generator]
+	# What decides whether data is valid, also if it isn't exposed.
+	allConcepts [Concept]
+	allRules [Rule]
+	allLaws [Rule]
+}
+
+private const exposedBy = fn(constant: reflection.Constant<Domain>) -> Exposed {
+	return Exposed { domain: constant.value, description: textOf(reflection.annotation::<Description>(constant)) }
+}
+
+private const modelOf = fn(domains: [Exposed], all: [Exposed], root: String = "") -> Model {
+	let conceptsOf = fn(exposed: Exposed) -> [Concept] { return exposed.domain.concepts }
+	let rulesOf = fn(exposed: Exposed) -> [Rule] { return exposed.domain.rules }
+	let lawsOf = fn(exposed: Exposed) -> [Rule] { return exposed.domain.laws |>> ruleOf }
+	return Model {
+		root: root,
+		domains: domains,
+		concepts: joinAll(domains |>> conceptsOf),
+		rules: joinAll(domains |>> rulesOf),
+		laws: joinAll(domains |>> lawsOf),
+		actions: joinAll(domains |>> fn(exposed: Exposed) -> [Action] { return exposed.domain.actions }),
+		generators: joinAll(domains |>> fn(exposed: Exposed) -> [Generator] { return exposed.domain.generators }),
+		allConcepts: joinAll(all |>> conceptsOf),
+		allRules: joinAll(all |>> rulesOf),
+		allLaws: joinAll(all |>> lawsOf),
+	}
+}
+
+private const partNames = fn(domain: Domain) -> [String] {
+	return joinAll([
+		domain.concepts |>> conceptLabel |>> nameOf,
+		domain.rules |>> ruleLabel |>> nameOf,
+		domain.laws |>> ruleOf |>> ruleLabel |>> nameOf,
+		domain.actions |>> actionLabel |>> nameOf,
+		domain.generators |>> generatorLabel |>> nameOf,
+	])
+}
+
+# A generator has to take a seed, and make a concept of its domain.
+private const generatorMistakes = fn(item: Generator, domain: Domain) -> [String] {
+	let made = keep(domain.concepts, fn(other: Concept) -> Boolean { return other.id == item.resultId })
+	let takesSeed = array.len(item.parameters) == 1 and item.parameters[0].id == "Number"
+	let name = fullName(item.label)
+	let noConcept = if (array.len(made) == 0) { ["${name} makes ${item.result}, which isn't a concept of ${domain.name}"] } else { [] }
+	let noSeed = if (takesSeed) { [] } else { ["${name} is a generator, so it has to take one Number, the seed"] }
+	return array.join(noConcept, noSeed)
+}
+
+# The compiler refuses these with their line, except if a shape comes here in a
+# variable. An answer can depend on the clock and on random numbers.
+private const effectMistakes = fn(label: Label, effects: [String]) -> [String] {
+	let others = keep(effects, fn(effect: String) -> Boolean { return effect != "time" and effect != "rand" })
+	return if (array.len(others) == 0) { [] } else { ["${fullName(label)} must only calculate, but it needs: ${string.join(others, ", ")}"] }
+}
+private const ruleEffects = fn(item: Rule) -> [String] { return effectMistakes(item.label, item.effects) }
+private const actionEffects = fn(item: Action) -> [String] { return effectMistakes(item.label, item.effects) }
+private const generatorEffects = fn(item: Generator) -> [String] { return effectMistakes(item.label, item.effects) }
+
+private const domainMistakes = fn(exposed: Exposed) -> [String] {
+	let domain = exposed.domain
+	let twice = repeated(partNames(domain)) |>> fn(name: String) -> String { return "${domain.name} has two parts called ${name}" }
+	let generated = domain.generators |>> fn(item: Generator) -> String { return item.result }
+	let twoGenerators = repeated(generated) |>> fn(name: String) -> String { return "${domain.name} has two generators for ${name}" }
+	let wrong = joinAll(domain.generators |>> generatorMistakes(domain))
+	let effects = [domain.rules |>> ruleEffects, domain.laws |>> ruleOf |>> ruleEffects, domain.actions |>> actionEffects, domain.generators |>> generatorEffects]
+	return joinAll([twice, twoGenerators, wrong, joinAll(joinAll(effects))])
+}
+
+# Whether a parameter takes all instances of one of these concepts.
+private const takesAll = fn(parameter: reflection.Field, concepts: [Concept]) -> Boolean {
+	return array.len(keep(concepts, fn(item: Concept) -> Boolean { return parameter.id == "[${item.id}]" })) > 0
+}
+
+private const lawMistakes = fn(item: Rule, concepts: [Concept]) -> [String] {
+	let name = fullName(item.label)
+	if (array.len(item.parameters) == 0) { return ["${name} is a law, so it has to take a list of a concept"] }
+	let others = keep(item.parameters, fn(parameter: reflection.Field) -> Boolean { return !takesAll(parameter, concepts) })
+	let known = string.join(concepts |>> fn(concept: Concept) -> String { return "[${concept.label.name}]" }, ", ")
+	return others |>> fn(parameter: reflection.Field) -> String {
+		return "${name} is a law, so it can only take lists of concepts that are exposed with it, but it takes ${parameter.name}: ${parameter.kind}. ${if (known == "") { "There is none" } else { "There is: ${known}" }}"
+	}
+}
+
+# A universe is empty at first.
+private const emptyMistakes = fn(item: Rule) -> [String] {
+	let reading = item.holds(object(item.parameters |>> fn(parameter: reflection.Field) -> String { return pair(parameter.name, "[]") }))
+	if (reading.value == true) { return [] }
+	return ["${fullName(item.label)} is a law, so it has to be true for an empty universe"]
+}
+
+private const mistakesOf = fn(model: Model) -> [String] {
+	let others = joinAll(model.laws |>> lawMistakes(model.concepts))
+	let ofLaws = if (array.len(others) > 0) { others } else { joinAll(model.laws |>> emptyMistakes) }
+	let names = model.domains |>> fn(exposed: Exposed) -> String { return exposed.domain.name }
+	let twice = repeated(names) |>> fn(name: String) -> String { return "there are two domains called ${name}" }
+	return joinAll([twice, joinAll(model.domains |>> domainMistakes), ofLaws])
+}
+
+# ---------------------------------------------------------------------
+# Questions and answers
+# ---------------------------------------------------------------------
+
+type Question struct {
+	# describe, verify, run, generate, universe or add
+	ask String
+	name String?
+	# For universe and add, the instances for each concept.
+	data String?
+	count Number
+	seed Number
+	isInvalid Boolean
+	breaks String?
+}
+
+type Answer struct {
+	# 0 for an answer, 1 for a failure, 2 for a question that can't be
+	# answered, and 4 for data that breaks a rule.
+	code Number
+	text String
+	# The same as JSON.
+	data String
+	# For people too, if the text is something to go on with, such as a file.
+	notes String?
+}
+
+private const failure = fn(code: Number, text: String) -> Answer {
+	return Answer { code: code, text: text, data: object([pair("error", http.toJSON(text))]), notes: nil }
+}
+
+# What a name stands for, or why it doesn't.
+private type Found<T> struct {
+	item T?
+	problem String?
+}
+
+private const find = fn<T>(items: [T], labelOf: fn(T) -> Label, name: String, what: String) -> Found<T> {
+	let matches = keep(items, fn(item: T) -> Boolean {
+		let label = labelOf(item)
+		return label.name == name or fullName(label) == name
+	})
+	if (array.len(matches) == 1) { return Found::<T> { item: matches[0], problem: nil } }
+	if (array.len(matches) > 1) {
+		let names = string.join(matches |>> labelOf |>> fullName, ", ")
+		return Found::<T> { item: nil, problem: "'${name}' can mean different things. Use one of these: ${names}" }
+	}
+	let names = string.join(items |>> labelOf |>> nameOf, ", ")
+	let known = if (array.len(items) == 0) { "There is none at all" } else { "There is: ${names}" }
+	return Found::<T> { item: nil, problem: "there is no ${what} called '${name}'. ${known}" }
+}
+
+# --- describe ---
+
+private const parameterText = fn(field: reflection.Field) -> String { return "${field.name}: ${field.kind}" }
+
+private const signature = fn(label: Label, parameters: [reflection.Field]) -> String {
+	return label.name + "(" + string.join(parameters |>> parameterText, ", ") + ")"
+}
+
+# Its answer can be another one tomorrow.
+private const changing = fn(effects: [String]) -> String {
+	return if (array.len(effects) == 0) { "" } else { " [depends on: " + string.join(effects, ", ") + "]" }
+}
+
+private const fieldLine = fn(field: reflection.Field) -> String {
+	return "      " + withDescription("${field.name} ${field.kind}", textOf(reflection.annotation::<Description>(field)))
+}
+private const conceptText = fn(item: Concept) -> String {
+	return lines(array.join(["  " + labelLine(item.label)], item.fields |>> fieldLine))
+}
+private const ruleText = fn(item: Rule) -> String {
+	return "    " + withDescription(signature(item.label, item.parameters) + changing(item.effects), item.label.description)
+}
+private const actionText = fn(item: Action) -> String {
+	return "    " + withDescription(signature(item.label, item.parameters) + " -> ${item.result}" + changing(item.effects), item.label.description)
+}
+private const generatorText = fn(item: Generator) -> String {
+	return "    " + withDescription("${item.label.name} -> ${item.result}", item.label.description)
+}
+
+private const section = fn(title: String, items: [String]) -> [String] {
+	return if (array.len(items) == 0) { [] } else { array.join(["  ${title}"], items) }
+}
+
+private const domainText = fn(exposed: Exposed) -> String {
+	let domain = exposed.domain
+	return lines(joinAll([
+		[withDescription(domain.name, exposed.description)],
+		section("Concepts", domain.concepts |>> conceptText),
+		section("Rules", domain.rules |>> ruleText),
+		section("Laws", domain.laws |>> ruleOf |>> ruleText),
+		section("Actions", domain.actions |>> actionText),
+		section("Generators", domain.generators |>> generatorText),
+	]))
+}
+
+private const partJSON = fn(label: Label, others: [String]) -> String {
+	return object(array.join([
+		pair("name", http.toJSON(label.name)),
+		pair("description", http.toJSON(label.description)),
+	], others))
+}
+private const conceptJSON = fn(item: Concept, domain: Domain) -> String {
+	let makers = keep(domain.generators, fn(other: Generator) -> Boolean { return other.resultId == item.id })
+	return partJSON(item.label, [pair("canGenerate", http.toJSON(array.len(makers) > 0)), pair("schema", item.schema)])
+}
+private const ruleJSON = fn(item: Rule) -> String {
+	return partJSON(item.label, [pair("dependsOn", http.toJSON(item.effects)), pair("schema", item.schema)])
+}
+private const actionJSON = fn(item: Action) -> String {
+	return partJSON(item.label, [
+		pair("result", http.toJSON(item.result)),
+		pair("dependsOn", http.toJSON(item.effects)),
+		pair("schema", item.schema),
+	])
+}
+private const domainJSON = fn(exposed: Exposed) -> String {
+	let domain = exposed.domain
+	return object([
+		pair("name", http.toJSON(domain.name)),
+		pair("description", http.toJSON(exposed.description)),
+		pair("concepts", list(domain.concepts |>> conceptJSON(domain))),
+		pair("rules", list(domain.rules |>> ruleJSON)),
+		pair("laws", list(domain.laws |>> ruleOf |>> ruleJSON)),
+		pair("actions", list(domain.actions |>> actionJSON)),
+	])
+}
+
+# Whether the answers come from a program whose tests have passed.
+private const statusText = fn() -> String {
+	let files = program.testFiles()
+	if (files == nil) { return "Draft: this wasn't built with 'caja release', so nobody knows whether its tests pass." }
+	return if (files == 1) { "Release: its test file passed." } else { "Release: its ${files} test files passed." }
+}
+private const statusJSON = fn() -> String {
+	let files = program.testFiles()
+	return if (files == nil) { "null" } else { object([pair("testFiles", "${files}")]) }
+}
+
+private const describe = fn(model: Model) -> Answer {
+	return Answer {
+		code: 0,
+		text: string.join(array.push(model.domains |>> domainText, statusText()), "\n\n"),
+		data: object([pair("domains", list(model.domains |>> domainJSON)), pair("release", statusJSON())]),
+		notes: nil,
+	}
+}
+
+# --- verify ---
+
+# Puts a type between spaces, with only its names: [shop.Order]? is " shop.Order "
+private const namesIn = fn(id: String, marks: [String] = ["[", "]", "(", ")", "<", ">", "?", ","]) -> String {
+	if (array.len(marks) == 0) { return " ${id} " }
+	return namesIn(string.replace(id, marks[0], " "), array.tail(marks))
+}
+
+private const isAbout = fn(rule: Rule, about: String) -> Boolean {
+	if (array.len(rule.parameters) != 1) { return false }
+	let id = rule.parameters[0].id
+	return id == about or id == "(${about})?"
+}
+private const takesOnly = fn(rule: Rule, concept: Concept) -> Boolean { return isAbout(rule, concept.id) }
+
+private const mentions = fn(rule: Rule, id: String) -> Boolean {
+	let found = keep(rule.parameters, fn(parameter: reflection.Field) -> Boolean {
+		return string.contains(namesIn(parameter.id), namesIn(id))
+	})
+	return array.len(found) > 0
+}
+
+private const unionsWith = fn(model: Model, id: String) -> [String] {
+	let unions = keep(model.allConcepts, fn(other: Concept) -> Boolean {
+		return array.len(other.fields) == 0 and contains(other.parts, id)
+	})
+	return unions |>> fn(other: Concept) -> String { return other.id }
+}
+
+# The types that a rule about a concept can be about: the concept, what is
+# inside of it, and the unions that it belongs to. Only structs have fields.
+private const typesOf = fn(model: Model, concept: Concept) -> [String] {
+	return joinAll([[concept.id], concept.parts, unionsWith(model, concept.id)])
+}
+
+# The rules for one concept alone, and those that need more.
+private const rulesFor = fn(model: Model, concept: Concept) -> [Rule] {
+	return keep(model.allRules, fn(rule: Rule) -> Boolean { return takesOnly(rule, concept) })
+}
+private const otherRulesFor = fn(model: Model, concept: Concept) -> [Rule] {
+	let types = typesOf(model, concept)
+	return keep(array.join(model.allRules, model.allLaws), fn(rule: Rule) -> Boolean {
+		let mentioned = keep(types, fn(id: String) -> Boolean { return mentions(rule, id) })
+		return array.len(mentioned) > 0 and !takesOnly(rule, concept)
+	})
+}
+
+# A rule that wasn't checked, with what it needs.
+private type Unchecked struct {
+	name String
+	domain String
+	description String?
+	needs String
+}
+private const uncheckedOf = fn(rule: Rule) -> Unchecked {
+	let label = rule.label
+	return Unchecked { name: label.name, domain: label.domain, description: label.description, needs: string.join(rule.parameters |>> parameterText, ", ") }
+}
+private const uncheckedLine = fn(item: Unchecked) -> String {
+	return "  " + withDescription("${item.name}(${item.needs})", item.description)
+}
+
+private type Verdict struct {
+	broken [Label]
+	problem String?
+}
+
+private const checkAll = fn(rules: [Rule], json: String, broken: [Label] = []) -> Verdict {
+	if (array.len(rules) == 0) { return Verdict { broken: broken, problem: nil } }
+	let next = rules[0]
+	let reading = next.holds(object([pair(next.parameters[0].name, json)]))
+	if (reading.problem != nil) { return Verdict { broken: broken, problem: reading.problem } }
+	return checkAll(array.tail(rules), json, if (reading.value == true) { broken } else { array.push(broken, next.label) })
+}
+
+private const verdict = fn(checked: [Label], broken: [Label], unchecked: [Unchecked], name: String) -> Answer {
+	let isValid = array.len(broken) == 0
+	let count = array.len(checked)
+	let first = if (!isValid) {
+		lines(array.join(["Not valid. It breaks ${counted(array.len(broken), "rule")}:"], broken |>> labelLine))
+	} else if (count == 0) {
+		"This fits ${name}, but no rule says when one is valid."
+	} else {
+		"Valid. It follows ${counted(count, "rule")}."
+	}
+	let needs = if (array.len(unchecked) == 1) { "it needs" } else { "they need" }
+	let what = if (isValid and count > 0) { "\n\nBut not checked" } else { "\n\nNot checked" }
+	let rest = if (array.len(unchecked) == 0) { "" } else {
+		lines(array.join(["${what}, because ${needs} something else:"], unchecked |>> uncheckedLine))
+	}
+	return Answer {
+		code: if (isValid) { 0 } else { 4 },
+		text: first + rest,
+		data: object([
+			# Without a rule, nobody can say.
+			pair("valid", if (isValid and count == 0) { "null" } else { http.toJSON(isValid) }),
+			pair("broken", http.toJSON(broken)),
+			pair("checked", http.toJSON(checked)),
+			pair("unchecked", http.toJSON(unchecked)),
+		]),
+		notes: nil,
+	}
+}
+
+private const verifyConcept = fn(model: Model, concept: Concept, data: String) -> Answer {
+	let problem = concept.refuse(data)
+	if (problem != nil) { return failure(2, "this doesn't fit ${concept.label.name}: ${problem}") }
+	let checked = rulesFor(model, concept)
+	let result = checkAll(checked, data)
+	if (result.problem != nil) { return failure(1, "a rule can't be checked: ${result.problem}") }
+	return verdict(checked |>> ruleLabel, result.broken, otherRulesFor(model, concept) |>> uncheckedOf, concept.label.name)
+}
+
+private const verifyRule = fn(rule: Rule, data: String) -> Answer {
+	let reading = rule.holds(data)
+	if (reading.problem != nil) { return failure(2, "this doesn't fit ${signature(rule.label, rule.parameters)}: ${reading.problem}") }
+	return verdict([rule.label], if (reading.value == true) { [] } else { [rule.label] }, [], rule.label.name)
+}
+
+private type Checkable struct {
+	label Label
+	concept Concept?
+	rule Rule?
+}
+private const checkableLabel = fn(item: Checkable) -> Label { return item.label }
+
+private const verify = fn(model: Model, name: String, data: String) -> Answer {
+	let some = model.concepts |>> fn(item: Concept) -> Checkable { return Checkable { label: item.label, concept: item, rule: nil } }
+	let others = array.join(model.rules, model.laws) |>> fn(item: Rule) -> Checkable { return Checkable { label: item.label, concept: nil, rule: item } }
+	let found = find(array.join(some, others), checkableLabel, name, "concept, rule or law")
+	let item = found.item
+	if (item == nil) { return failure(2, "${found.problem}") }
+	let wanted = item.concept
+	if (wanted != nil) { return verifyConcept(model, wanted, data) }
+	let single = item.rule
+	if (single != nil) { return verifyRule(single, data) }
+	return failure(1, "${name} is neither a concept, nor a rule or a law")
+}
+
+# --- run ---
+
+private const run = fn(model: Model, name: String, data: String) -> Answer {
+	let found = find(model.actions, actionLabel, name, "action")
+	let item = found.item
+	if (item == nil) { return failure(2, "${found.problem}") }
+	let result = item.run(data)
+	let json = result.json
+	if (json == nil) { return failure(2, "this doesn't fit ${signature(item.label, item.parameters)}: ${result.problem}") }
+	return Answer { code: 0, text: json, data: object([pair("result", json)]), notes: nil }
+}
+
+# --- generate ---
+
+private const mostTries = 1000
+
+private type Sample struct {
+	seed Number
+	json String
+	broken [Label]
+	problem String?
+}
+
+# Tries one seed after the other, until the rules say what is wanted.
+private const search = fn(from: Generator, rules: [Rule], isWanted: fn([Label]) -> Boolean, seed: Number, tries: Number) -> Sample? {
+	if (tries == 0) { return nil }
+	let made = from.make(object([pair(from.parameters[0].name, http.toJSON(seed))]))
+	let json = made.json
+	if (json == nil) { return Sample { seed: seed, json: "", broken: [], problem: made.problem } }
+	let result = checkAll(rules, json)
+	if (result.problem != nil or isWanted(result.broken)) {
+		return Sample { seed: seed, json: json, broken: result.broken, problem: result.problem }
+	}
+	return search(from, rules, isWanted, seed + 1, tries - 1)
+}
+
+private type Samples struct {
+	items [Sample]
+	problem String?
+}
+
+private const searchAll = fn(from: Generator, rules: [Rule], isWanted: fn([Label]) -> Boolean, seed: Number, count: Number, items: [Sample] = []) -> Samples {
+	if (count == 0) { return Samples { items: items, problem: nil } }
+	let found = search(from, rules, isWanted, seed, mostTries)
+	if (found == nil) {
+		let before = if (array.len(items) == 0) { "" } else { " There are only ${array.len(items)} before that." }
+		return Samples { items: items, problem: "no such ${from.result} among the ${mostTries} seeds from ${seed} on.${before}" }
+	}
+	if (found.problem != nil) { return Samples { items: items, problem: "seed ${found.seed} gives a sample that can't be used: ${found.problem}" } }
+	return searchAll(from, rules, isWanted, found.seed + 1, count - 1, array.push(items, found))
+}
+
+private const sampleText = fn(item: Sample) -> String { return item.json }
+private const sampleJSON = fn(item: Sample) -> String {
+	return object([pair("seed", http.toJSON(item.seed)), pair("value", item.json), pair("broken", http.toJSON(item.broken))])
+}
+
+private const samplesFor = fn(from: Generator, rules: [Rule], isWanted: fn([Label]) -> Boolean, question: Question) -> Answer {
+	let found = searchAll(from, rules, isWanted, question.seed, question.count)
+	if (found.problem != nil) { return failure(1, "${found.problem}") }
+	return Answer { code: 0, text: lines(found.items |>> sampleText), data: object([pair("samples", list(found.items |>> sampleJSON))]), notes: nil }
+}
+
+private const generate = fn(model: Model, name: String, question: Question) -> Answer {
+	let found = find(model.concepts, conceptLabel, name, "concept")
+	let wanted = found.item
+	if (wanted == nil) { return failure(2, "${found.problem}") }
+	let makers = keep(model.generators, fn(item: Generator) -> Boolean {
+		return item.resultId == wanted.id and item.label.domain == wanted.label.domain
+	})
+	if (array.len(makers) == 0) { return failure(2, "there is no generator for ${name}") }
+	let known = rulesFor(model, wanted)
+	let breaks = question.breaks
+	if (breaks != nil) {
+		let broken = find(known, ruleLabel, breaks, "rule about ${name} alone")
+		let label = broken.item?.label
+		if (label == nil) { return failure(2, "${broken.problem}") }
+		let isBroken = fn(labels: [Label]) -> Boolean { return contains(labels |>> fullName, fullName(label)) }
+		return samplesFor(makers[0], known, isBroken, question)
+	}
+	if (!question.isInvalid) {
+		return samplesFor(makers[0], known, fn(broken: [Label]) -> Boolean { return array.len(broken) == 0 }, question)
+	}
+	if (array.len(known) == 0) { return failure(2, "there is no rule about ${name} alone, so no sample can break one") }
+	return samplesFor(makers[0], known, fn(broken: [Label]) -> Boolean { return array.len(broken) > 0 }, question)
+}
+
+# --- universe ---
+
+# The types that a value counts as, with the rules about them.
+private type Rulebook struct {
+	own [Rule]
+	# About unions that it belongs to. The JSON alone can fit several of their
+	# types, and then such a rule can't be checked.
+	ofUnions [Rule]
+}
+
+# A concept with everything that its instances have to follow.
+private type Kind struct {
+	concept Concept
+	# By the type of the instance, or of something inside of it.
+	books map[String]Rulebook
+}
+
+private const rulebook = fn(model: Model, id: String) -> Rulebook {
+	return Rulebook {
+		own: keep(model.allRules, fn(rule: Rule) -> Boolean { return isAbout(rule, id) }),
+		ofUnions: joinAll(unionsWith(model, id) |>> fn(whole: String) -> [Rule] {
+			return keep(model.allRules, fn(rule: Rule) -> Boolean { return isAbout(rule, whole) })
+		}),
+	}
+}
+private const addBooks = fn(model: Model, types: [String], books: map[String]Rulebook) -> map[String]Rulebook {
+	if (array.len(types) == 0) { return books }
+	let next = books
+	let book = rulebook(model, types[0])
+	if (array.len(book.own) + array.len(book.ofUnions) > 0) { next[types[0]] = book }
+	return addBooks(model, array.tail(types), next)
+}
+private const kindOf = fn(concept: Concept, model: Model) -> Kind {
+	return Kind { concept: concept, books: addBooks(model, array.join([concept.id], concept.parts), {}) }
+}
+
+private type Placed struct {
+	# Such as Shop.Order[2]
+	where String
+	json String
+	parts [reflection.Part]
+	held reflection.Value
+}
+# All instances of a concept in a file.
+private type Group struct {
+	kind Kind
+	items [Placed]
+	problems [String]
+	# Where instances are that came before.
+	repeated [String]
+}
+
+private const readItems = fn(group: Group, given: [reflection.JSON], index: Number, seen: map[String]Boolean) -> Group {
+	if (array.len(given) == 0) { return group }
+	let concept = group.kind.concept
+	let where = "${fullName(concept.label)}[${index}]"
+	let instance = concept.read(given[0].text)
+	let next = group
+	let held = instance.held
+	# Each list is emptied first, since one that is in two places would be copied.
+	if (held == nil) {
+		let problems = next.problems
+		next.problems = []
+		next.problems = array.push(problems, "${where}: ${instance.problem}")
+		return readItems(next, array.tail(given), index + 1, seen)
+	}
+	# Equal instances have the same JSON.
+	if (map.containsKey(seen, instance.json)) {
+		let repeated = next.repeated
+		next.repeated = []
+		next.repeated = array.push(repeated, where)
+		return readItems(next, array.tail(given), index + 1, seen)
+	}
+	let known = seen
+	known[instance.json] = true
+	let items = next.items
+	next.items = []
+	next.items = array.push(items, Placed { where: where, json: instance.json, parts: instance.parts, held: held })
+	return readItems(next, array.tail(given), index + 1, known)
+}
+
+private const readGroup = fn(kind: Kind, lists: map[String][reflection.JSON]) -> Group {
+	let name = fullName(kind.concept.label)
+	let given: [reflection.JSON] = if (map.containsKey(lists, name)) { lists[name] } else { [] }
+	return readItems(Group { kind: kind, items: [], problems: [], repeated: [] }, given, 0, {})
+}
+
+# Something that isn't as it should be. A law is about no place.
+private type Break struct {
+	where String?
+	name String
+	domain String
+	description String?
+}
+private const breakOf = fn(rule: Rule, where: String?) -> Break {
+	let label = rule.label
+	return Break { where: where, name: label.name, domain: label.domain, description: label.description }
+}
+private const breakLine = fn(item: Break) -> String {
+	let what = if (item.where == nil) { "It breaks the law ${item.name}" } else { "${item.where} breaks ${item.name}" }
+	return withDescription(what, item.description)
+}
+
+private type Findings struct {
+	broken [Break]
+	# Rules that couldn't be checked for something.
+	skipped [Rule]
+	problem String?
+}
+
+# The rules that something breaks, which are at the end.
+private const namesAt = fn(broken: [Break], where: String, names: [String] = []) -> [String] {
+	let count = array.len(broken) - array.len(names)
+	if (count == 0) { return names }
+	let last = broken[count - 1]
+	return if (last.where == where) { namesAt(broken, where, array.push(names, "${last.domain}.${last.name}")) } else { names }
+}
+
+private const checkRules = fn(rules: [Rule], json: String, held: reflection.Value, where: String, isOfUnion: Boolean, findings: Findings) -> Findings {
+	if (array.len(rules) == 0 or findings.problem != nil) { return findings }
+	let rule = rules[0]
+	let next = findings
+	let parameter = rule.parameters[0]
+	# Reading the JSON again for every rule would take most of the time. Only a
+	# rule about another type needs it, such as a union.
+	let reading = if (parameter.id == held.id) { rule.holdsFor({ parameter.name: [held] }) } else { rule.holds(object([pair(parameter.name, json)])) }
+	if (reading.problem != nil and isOfUnion) {
+		if (!contains(next.skipped |>> ruleLabel |>> fullName, fullName(rule.label))) { next.skipped = array.push(next.skipped, rule) }
+	} else if (reading.problem != nil) {
+		next.problem = "${fullName(rule.label)} can't be checked for ${where}: ${reading.problem}"
+	} else if (reading.value != true) {
+		let found = breakOf(rule, where)
+		# A field with a union has the value as the union and as one of its types,
+		# one after the other.
+		if (!contains(namesAt(next.broken, where), fullName(rule.label))) {
+			let broken = next.broken
+			next.broken = []
+			next.broken = array.push(broken, found)
+		}
+	}
+	return checkRules(array.tail(rules), json, held, where, isOfUnion, next)
+}
+
+private const checkValue = fn(books: map[String]Rulebook, json: String, held: reflection.Value, where: String, findings: Findings) -> Findings {
+	if (!map.containsKey(books, held.id)) { return findings }
+	let book = books[held.id]
+	return checkRules(book.ofUnions, json, held, where, true, checkRules(book.own, json, held, where, false, findings))
+}
+
+private const checkParts = fn(books: map[String]Rulebook, parts: [reflection.Part], where: String, findings: Findings) -> Findings {
+	if (array.len(parts) == 0) { return findings }
+	let part = parts[0]
+	return checkParts(books, array.tail(parts), where, checkValue(books, part.json, part.value, where + part.path, findings))
+}
+
+private const checkItems = fn(kind: Kind, items: [Placed], findings: Findings) -> Findings {
+	if (array.len(items) == 0) { return findings }
+	let item = items[0]
+	let next = checkValue(kind.books, item.json, item.held, item.where, findings)
+	return checkItems(kind, array.tail(items), checkParts(kind.books, item.parts, item.where, next))
+}
+
+private const checkGroups = fn(groups: [Group], findings: Findings) -> Findings {
+	if (array.len(groups) == 0) { return findings }
+	return checkGroups(array.tail(groups), checkItems(groups[0].kind, groups[0].items, findings))
+}
+
+# All instances of a concept in a universe, in the order in which they came.
+type Collection struct {
+	texts [String]
+	# The same with their types.
+	values [reflection.Value]
+	known map[String]Boolean
+}
+
+type Universe struct {
+	# By the full name of the concept.
+	collections map[String]Collection
+	count Number
+	# All their JSON together.
+	characters Number
+}
+
+private const emptyUniverse = Universe { collections: {}, count: 0, characters: 0 }
+private const emptyCollection = Collection { texts: [], values: [], known: {} }
+
+private const collectionOf = fn(universe: Universe, name: String) -> Collection {
+	return if (map.containsKey(universe.collections, name)) { universe.collections[name] } else { emptyCollection }
+}
+
+# What came of adding something.
+type Outcome struct {
+	# How many new ones, by the full name of the concept.
+	added map[String]Number
+	repeated [String]
+	broken [Break]
+	problem String?
+	isTooLarge Boolean
+}
+private const noOutcome = Outcome { added: {}, repeated: [], broken: [], problem: nil, isTooLarge: false }
+
+private type Step struct {
+	universe Universe
+	outcome Outcome
+}
+
+private type Growing struct {
+	collection Collection
+	repeated [String]
+	characters Number
+}
+
+# The lists are parameters of their own, so that they can grow in place.
+private const addItems = fn(items: [Placed], texts: [String], values: [reflection.Value], known: map[String]Boolean, repeated: [String], characters: Number) -> Growing {
+	if (array.len(items) == 0) {
+		return Growing { collection: Collection { texts: texts, values: values, known: known }, repeated: repeated, characters: characters }
+	}
+	let item = items[0]
+	if (map.containsKey(known, item.json)) {
+		return addItems(array.tail(items), texts, values, known, array.push(repeated, item.where), characters)
+	}
+	let all = known
+	all[item.json] = true
+	return addItems(array.tail(items), array.push(texts, item.json), array.push(values, item.held), all, repeated, characters + string.len(item.json))
+}
+
+private const addGroups = fn(groups: [Group], step: Step) -> Step {
+	if (array.len(groups) == 0) { return step }
+	let group = groups[0]
+	if (array.len(group.items) == 0 and array.len(group.repeated) == 0) { return addGroups(array.tail(groups), step) }
+	let name = fullName(group.kind.concept.label)
+	let before = collectionOf(step.universe, name)
+	let grown = addItems(group.items, before.texts, before.values, before.known, group.repeated, step.universe.characters)
+	let count = array.len(grown.collection.texts) - array.len(before.texts)
+	let next = step
+	next.outcome.repeated = array.join(next.outcome.repeated, grown.repeated)
+	if (count > 0) {
+		next.universe.collections[name] = grown.collection
+		next.universe.count = next.universe.count + count
+		next.universe.characters = grown.characters
+		next.outcome.added[name] = count
+	}
+	return addGroups(array.tail(groups), next)
+}
+
+private const addValues = fn(texts: [String], values: [reflection.Value], to: Collection) -> Collection {
+	if (array.len(texts) == 0) { return to }
+	let next = to
+	if (!map.containsKey(to.known, texts[0])) {
+		next.known[texts[0]] = true
+		next.values = array.push(to.values, values[0])
+	}
+	return addValues(array.tail(texts), array.tail(values), next)
+}
+private const joinCollections = fn(collections: [Collection], joined: Collection) -> Collection {
+	if (array.len(collections) == 0) { return joined }
+	let next = collections[0]
+	return joinCollections(array.tail(collections), addValues(next.texts, next.values, joined))
+}
+
+# What a law gets for a parameter: the instances of its concept. Two domains can
+# have the same one.
+private const instancesFor = fn(model: Model, universe: Universe, parameter: reflection.Field) -> [reflection.Value] {
+	let concepts = keep(model.concepts, fn(item: Concept) -> Boolean { return parameter.id == "[${item.id}]" })
+	let collections = concepts |>> conceptLabel |>> fullName |>> fn(name: String) -> Collection { return collectionOf(universe, name) }
+	if (array.len(collections) == 1) { return collections[0].values }
+	return joinCollections(collections, emptyCollection).values
+}
+private const argumentsFor = fn(model: Model, universe: Universe, parameters: [reflection.Field], made: map[String][reflection.Value] = {}) -> map[String][reflection.Value] {
+	if (array.len(parameters) == 0) { return made }
+	let next = made
+	next[parameters[0].name] = instancesFor(model, universe, parameters[0])
+	return argumentsFor(model, universe, array.tail(parameters), next)
+}
+
+private const checkLaws = fn(model: Model, laws: [Rule], universe: Universe, outcome: Outcome) -> Outcome {
+	if (array.len(laws) == 0) { return outcome }
+	let law = laws[0]
+	let reading = law.holdsFor(argumentsFor(model, universe, law.parameters))
+	let next = outcome
+	if (reading.problem != nil) {
+		next.problem = "the law ${fullName(law.label)} can't be checked: ${reading.problem}"
+		return next
+	}
+	if (reading.value != true) { next.broken = array.push(next.broken, breakOf(law, nil)) }
+	return checkLaws(model, array.tail(laws), universe, next)
+}
+
+# The laws that some of these concepts can break.
+private const lawsAbout = fn(model: Model, laws: [Rule], names: [String]) -> [Rule] {
+	let changed = keep(model.concepts, fn(item: Concept) -> Boolean { return contains(names, fullName(item.label)) })
+	return keep(laws, fn(law: Rule) -> Boolean {
+		return array.len(keep(law.parameters, fn(parameter: reflection.Field) -> Boolean { return takesAll(parameter, changed) })) > 0
+	})
+}
+
+# Laws have to look at everything after each addition, and others can fill the
+# memory of a server.
+private const mostInstances = 100000
+private const mostCharacters = 100000000
+
+# Adds all of it if that breaks no law, and otherwise nothing.
+private const extend = fn(model: Model, laws: [Rule], universe: Universe, groups: [Group]) -> Step {
+	let step = addGroups(groups, Step { universe: universe, outcome: noOutcome })
+	let next = step.universe
+	let failed = Step { universe: universe, outcome: noOutcome }
+	if (next.count > mostInstances) {
+		failed.outcome.isTooLarge = true
+		failed.outcome.problem = "a universe can have ${mostInstances} instances, but with these it would have ${next.count}"
+		return failed
+	}
+	if (next.characters > mostCharacters) {
+		failed.outcome.isTooLarge = true
+		failed.outcome.problem = "a universe can have ${mostCharacters} characters of JSON, but with these it would have ${next.characters}"
+		return failed
+	}
+	let judged = checkLaws(model, lawsAbout(model, laws, map.keys(step.outcome.added)), next, step.outcome)
+	if (judged.problem != nil or array.len(judged.broken) > 0) {
+		failed.outcome = judged
+		return failed
+	}
+	return step
+}
+
+# So many problems tell enough.
+private const mostLines = 50
+private const someLines = fn(items: [String]) -> String {
+	let count = array.len(items)
+	if (count <= mostLines) { return lines(items |>> indented) }
+	return lines(array.slice(items, 0, mostLines) |>> indented) + "\n  and ${count - mostLines} more"
+}
+
+# What no instance was checked for. Rules of domains that aren't exposed only
+# count if they mention something that is.
+private const uncheckedRules = fn(model: Model, runnable: [Rule]) -> [Rule] {
+	let types = joinAll(model.concepts |>> fn(concept: Concept) -> [String] { return typesOf(model, concept) })
+	let exposed = array.join(model.rules, model.laws) |>> ruleLabel |>> fullName
+	let checked = runnable |>> ruleLabel |>> fullName
+	return keep(array.join(model.allRules, model.allLaws), fn(rule: Rule) -> Boolean {
+		let name = fullName(rule.label)
+		let isChecked = contains(checked, name) or array.len(keep(types, fn(id: String) -> Boolean { return isAbout(rule, id) })) > 0
+		let isMentioned = array.len(keep(types, fn(id: String) -> Boolean { return mentions(rule, id) })) > 0
+		return !isChecked and (contains(exposed, name) or isMentioned)
+	})
+}
+
+private const uncheckedText = fn(unchecked: [Unchecked]) -> [String] {
+	if (array.len(unchecked) == 0) { return [] }
+	let needs = if (array.len(unchecked) == 1) { "it needs" } else { "they need" }
+	return [lines(array.join(["Not checked, because ${needs} something else:"], unchecked |>> uncheckedLine))]
+}
+
+private const listText = fn(name: String, texts: [String]) -> String {
+	let items = texts |>> fn(json: String) -> String { return "\n    ${json}" }
+	let end = if (array.len(items) == 0) { "" } else { "\n  " }
+	return "\n  ${http.toJSON(name)}: [${string.join(items, ",")}${end}]"
+}
+
+private const invalid = fn(first: String, broken: [Break], unchecked: [Unchecked], laws: [Rule]) -> Answer {
+	let end = if (array.len(laws) == 0) { [] } else { ["The laws weren't checked, because they may rely on the rules."] }
+	let all = array.join(unchecked, laws |>> uncheckedOf)
+	return Answer {
+		code: 4,
+		text: string.join(joinAll([["${first}\n${someLines(broken |>> breakLine)}"], end, uncheckedText(unchecked)]), "\n\n"),
+		data: object([pair("valid", "false"), pair("broken", http.toJSON(broken)), pair("unchecked", http.toJSON(all))]),
+		notes: nil,
+	}
+}
+
+# What a file with a universe has.
+private const listsIn = fn(universe: map[String][reflection.JSON]) -> map[String][reflection.JSON] { return universe }
+
+# Instances that fit their concepts and follow the rules, or what is wrong.
+private type Checked struct {
+	groups [Group]
+	# The laws about concepts that are there.
+	laws [Rule]
+	unchecked [Unchecked]
+	refusal Answer?
+}
+private const refused = fn(answer: Answer) -> Checked { return Checked { groups: [], laws: [], unchecked: [], refusal: answer } }
+
+# The laws that only take concepts that are there.
+private const lawsWithin = fn(model: Model) -> [Rule] {
+	return keep(model.allLaws, fn(law: Rule) -> Boolean {
+		return array.len(keep(law.parameters, fn(parameter: reflection.Field) -> Boolean { return !takesAll(parameter, model.concepts) })) == 0
+	})
+}
+
+# Everything that has nothing to do with other instances: first whether each
+# fits, then the rules about it and about what is inside.
+private const checkInstances = fn(model: Model, text: String, first: String) -> Checked {
+	let isJSON = (::reflection.JSON).read(text)
+	if (isJSON.problem != nil) { return refused(failure(2, "this universe can't be read: ${isJSON.problem}")) }
+	let reading = (::listsIn).call(object([pair("universe", text)]))
+	let lists = reading.value
+	if (lists == nil) { return refused(failure(2, "this universe can't be read: ${reading.problem}")) }
+	let names = model.concepts |>> conceptLabel |>> fullName
+	let unknown = keep(map.keys(lists), fn(other: String) -> Boolean { return !contains(names, other) })
+	if (array.len(unknown) > 0) {
+		let known = if (array.len(names) == 0) { "There is none at all" } else { "There is: ${string.join(names, ", ")}" }
+		return refused(failure(2, "this universe has instances of '${unknown[0]}', but there is no concept with this full name. ${known}"))
+	}
+	let groups = model.concepts |>> kindOf(model) |>> readGroup(lists)
+	let problems = joinAll(groups |>> fn(group: Group) -> [String] { return group.problems })
+	if (array.len(problems) > 0) { return refused(failure(2, "this universe has data that doesn't fit:\n${someLines(problems)}")) }
+
+	let laws = lawsWithin(model)
+	let never = uncheckedRules(model, laws)
+	let findings = checkGroups(groups, Findings { broken: [], skipped: [], problem: nil })
+	if (findings.problem != nil) { return refused(failure(1, "${findings.problem}")) }
+	let unchecked = array.join(never, findings.skipped) |>> uncheckedOf
+	if (array.len(findings.broken) > 0) { return refused(invalid(first, findings.broken, unchecked, laws)) }
+	return Checked { groups: groups, laws: laws, unchecked: unchecked, refusal: nil }
+}
+
+# Why nothing was added, if so.
+private const refusalOf = fn(outcome: Outcome, first: String, unchecked: [Unchecked]) -> Answer? {
+	if (outcome.problem != nil) { return failure(if (outcome.isTooLarge) { 2 } else { 1 }, "${outcome.problem}") }
+	if (array.len(outcome.broken) > 0) { return invalid(first, outcome.broken, unchecked, []) }
+	return nil
+}
+
+# Checks a whole universe in a file, and gives it back.
+private const checkUniverse = fn(model: Model, data: String?, name: String?) -> Answer {
+	let shown = if (name == nil) { nil } else { find(model.concepts, conceptLabel, name, "concept") }
+	if (shown?.problem != nil) { return failure(2, "${shown?.problem}") }
+	let first = "This universe isn't valid:"
+	let checked = checkInstances(model, if (data == nil) { "{}" } else { data }, first)
+	let wrong = checked.refusal
+	if (wrong != nil) { return wrong }
+	let step = extend(model, checked.laws, emptyUniverse, checked.groups)
+	let refusal = refusalOf(step.outcome, first, checked.unchecked)
+	if (refusal != nil) { return refusal }
+
+	let wanted = shown?.item?.label
+	let names = if (wanted == nil) { model.concepts |>> conceptLabel |>> fullName } else { [fullName(wanted)] }
+	let duplicates = array.len(step.outcome.repeated)
+	let left = if (duplicates == 0) { [] } else { ["${counted(duplicates, "duplicate")} left out."] }
+	let notes = array.join(left, uncheckedText(checked.unchecked))
+	let texts = fn(name: String) -> [String] { return collectionOf(step.universe, name).texts }
+	return Answer {
+		code: 0,
+		text: "{${string.join(names |>> fn(name: String) -> String { return listText(name, texts(name)) }, ",")}\n}",
+		data: object([
+			pair("valid", "true"),
+			pair("universe", object(names |>> fn(name: String) -> String { return pair(name, list(texts(name))) })),
+			pair("duplicates", http.toJSON(duplicates)),
+			pair("unchecked", http.toJSON(checked.unchecked)),
+		]),
+		notes: if (array.len(notes) == 0) { nil } else { string.join(notes, "\n\n") },
+	}
+}
+
+# --- the universe of a program ---
+
+# An instance that isn't valid any more since the code changed.
+type Left struct {
+	concept String
+	json String
+	reason String
+}
+
+type Universes struct {
+	# By the domain that is exposed. Whoever asks about the same one shares it.
+	byDomain map[String]Universe
+	# What the changed code left out, and why the universe is empty, if it is
+	# because of that.
+	left map[String][Left]
+	emptied map[String]String
+	# What came of the last addition. Whoever made that one finds it here.
+	last Outcome
+}
+
+private const universes = shared.new(Universes { byDomain: {}, left: {}, emptied: {}, last: noOutcome })
+
+private const universeOf = fn(all: Universes, root: String) -> Universe {
+	return if (map.containsKey(all.byDomain, root)) { all.byDomain[root] } else { emptyUniverse }
+}
+
+# --- after a change of the code ---
+
+# With caja run --watch, each program notes every addition for the next one. A
+# note has instances in the format of the file. There are two kinds: what is in
+# the universe, and what a changed code left out. That may be valid again after
+# the next change.
+private type Note struct {
+	isLeft Boolean
+	lists map[String][reflection.JSON]
+}
+private const knownDomains = "domains"
+private const notesOf = fn(root: String) -> String { return "universe of ${root}" }
+private const noteText = fn(isLeft: Boolean, lists: map[String][String]) -> String {
+	let pairs = map.keys(lists) |>> fn(name: String) -> String { return pair(name, list(lists[name])) }
+	return object([pair("isLeft", http.toJSON(isLeft)), pair("lists", object(pairs))])
+}
+
+private const addedTexts = fn(universe: Universe, added: map[String]Number, names: [String], made: map[String][String] = {}) -> map[String][String] {
+	if (array.len(names) == 0) { return made }
+	let next = made
+	let texts = collectionOf(universe, names[0]).texts
+	next[names[0]] = array.slice(texts, array.len(texts) - added[names[0]], array.len(texts))
+	return addedTexts(universe, added, array.tail(names), next)
+}
+
+private const leftTexts = fn(left: [Left], made: map[String][String] = {}) -> map[String][String] {
+	if (array.len(left) == 0) { return made }
+	let item = left[0]
+	let next = made
+	let texts: [String] = if (map.containsKey(next, item.concept)) { next[item.concept] } else { [] }
+	# Emptied first, since a list that is in two places would be copied.
+	next[item.concept] = []
+	next[item.concept] = array.push(texts, item.json)
+	return leftTexts(array.tail(left), next)
+}
+
+private const addLists = fn(names: [String], lists: map[String][reflection.JSON], made: map[String][String]) -> map[String][String] {
+	if (array.len(names) == 0) { return made }
+	let name = names[0]
+	let next = made
+	let before: [String] = if (map.containsKey(next, name)) { next[name] } else { [] }
+	next[name] = []
+	next[name] = array.join(before, lists[name] |>> fn(item: reflection.JSON) -> String { return item.text })
+	return addLists(array.tail(names), lists, next)
+}
+private const gather = fn(notes: [Note], made: map[String][String] = {}) -> map[String][String] {
+	if (array.len(notes) == 0) { return made }
+	return gather(array.tail(notes), addLists(map.keys(notes[0].lists), notes[0].lists, made))
+}
+
+private const readNotes = fn(texts: [String]) -> [Note] {
+	return texts |>> fn(text: String) -> Note {
+		let note = (::Note).read(text).value
+		return if (note == nil) { Note { isLeft: false, lists: {} } } else { note }
+	}
+}
+
+# The instances of a concept that are still valid on their own, and the others.
+private type Sorted struct {
+	group Group
+	left [Left]
+}
+
+private const reasonText = fn(item: Break) -> String {
+	let what = if (item.where == nil or item.where == "") { "breaks ${item.name}" } else { "${string.substring("${item.where}", 1, string.len("${item.where}"))} breaks ${item.name}" }
+	return withDescription(what, item.description)
+}
+
+private const sortItems = fn(kind: Kind, texts: [String], items: [Placed], left: [Left]) -> Sorted {
+	if (array.len(texts) == 0) { return Sorted { group: Group { kind: kind, items: items, problems: [], repeated: [] }, left: left } }
+	let name = fullName(kind.concept.label)
+	let instance = kind.concept.read(texts[0])
+	let held = instance.held
+	if (held == nil) {
+		return sortItems(kind, array.tail(texts), items, array.push(left, Left { concept: name, json: texts[0], reason: "${instance.problem}" }))
+	}
+	let item = Placed { where: "", json: instance.json, parts: instance.parts, held: held }
+	let findings = checkItems(kind, [item], Findings { broken: [], skipped: [], problem: nil })
+	if (findings.problem != nil or array.len(findings.broken) > 0) {
+		let reason = if (findings.problem != nil) { "${findings.problem}" } else { string.join(findings.broken |>> reasonText, ", ") }
+		return sortItems(kind, array.tail(texts), items, array.push(left, Left { concept: name, json: texts[0], reason: reason }))
+	}
+	return sortItems(kind, array.tail(texts), array.push(items, item), left)
+}
+
+private const sortLists = fn(model: Model, lists: map[String][String]) -> [Sorted] {
+	return model.concepts |>> kindOf(model) |>> fn(kind: Kind) -> Sorted {
+		let name = fullName(kind.concept.label)
+		let texts: [String] = if (map.containsKey(lists, name)) { lists[name] } else { [] }
+		return sortItems(kind, texts, [], [])
+	}
+}
+
+# Instances of concepts that are gone.
+private const homeless = fn(model: Model, lists: map[String][String]) -> [Left] {
+	let names = model.concepts |>> conceptLabel |>> fullName
+	let gone = keep(map.keys(lists), fn(name: String) -> Boolean { return !contains(names, name) })
+	return joinAll(gone |>> fn(name: String) -> [Left] {
+		return lists[name] |>> fn(json: String) -> Left {
+			return Left { concept: name, json: json, reason: "there is no concept with this full name any more" }
+		}
+	})
+}
+
+private const groupOf = fn(sorted: Sorted) -> Group { return sorted.group }
+private const leftOf = fn(sorted: Sorted) -> [Left] { return sorted.left }
+private const leaveOut = fn(groups: [Group], reason: String) -> [Left] {
+	return joinAll(groups |>> fn(group: Group) -> [Left] {
+		return group.items |>> fn(item: Placed) -> Left { return Left { concept: fullName(group.kind.concept.label), json: item.json, reason: reason } }
+	})
+}
+private const lawText = fn(item: Break) -> String { return withDescription("the law ${item.name}", item.description) }
+private const outcomeText = fn(outcome: Outcome) -> String {
+	return if (outcome.problem != nil) { "${outcome.problem}" } else { string.join(outcome.broken |>> lawText, ", ") }
+}
+
+private const leftLine = fn(item: Left) -> String {
+	let json = if (string.len(item.json) > 200) { string.substring(item.json, 0, 200) + "..." } else { item.json }
+	return "${item.concept} ${json}: ${item.reason}"
+}
+
+private type Resumed struct {
+	universe Universe
+	left [Left]
+	emptied String?
+	messages [String]
+	# Whether the notes for the next program are different now.
+	hasChanged Boolean
+}
+
+private const withoutKnown = fn(left: [Left], universe: Universe) -> [Left] {
+	return keep(left, fn(item: Left) -> Boolean { return !map.containsKey(collectionOf(universe, item.concept).known, item.json) })
+}
+
+private const isAccepted = fn(outcome: Outcome) -> Boolean { return outcome.problem == nil and array.len(outcome.broken) == 0 }
+private const itemCount = fn(group: Group) -> Number { return array.len(group.items) }
+
+# Checks everything again with the code as it is now. What was left out before
+# comes back if it's valid again, and breaks no law together with the rest.
+private const resume = fn(model: Model, notes: [Note]) -> Resumed {
+	let current = gather(keep(notes, fn(note: Note) -> Boolean { return !note.isLeft }))
+	let before = gather(keep(notes, fn(note: Note) -> Boolean { return note.isLeft }))
+	let laws = lawsWithin(model)
+	let sorted = sortLists(model, current)
+	let again = sortLists(model, before)
+	let groups = sorted |>> groupOf
+	let returning = again |>> groupOf
+	let newlyLeft = array.join(joinAll(sorted |>> leftOf), homeless(model, current))
+	let stillLeft = array.join(joinAll(again |>> leftOf), homeless(model, before))
+	let leftMessage = if (array.len(newlyLeft) == 0) { [] } else {
+		["The changed code refuses ${counted(array.len(newlyLeft), "instance")} of the universe. Left out:\n${someLines(newlyLeft |>> leftLine)}"]
+	}
+	let all = extend(model, laws, emptyUniverse, array.join(groups, returning))
+	let hadLeft = array.len(map.keys(before)) > 0
+	if (isAccepted(all.outcome)) {
+		let alone = sum(groups |>> itemCount)
+		let returned = all.universe.count - alone
+		return Resumed {
+			universe: all.universe,
+			left: withoutKnown(array.join(newlyLeft, stillLeft), all.universe),
+			emptied: nil,
+			messages: array.join(leftMessage, if (returned > 0) { ["The changed code accepts ${counted(returned, "instance")} again. Back in the universe."] } else { [] }),
+			hasChanged: hadLeft or array.len(newlyLeft) > 0,
+		}
+	}
+	let own = extend(model, laws, emptyUniverse, groups)
+	if (isAccepted(own.outcome)) {
+		let reason = "together with the others, it breaks ${outcomeText(all.outcome)}"
+		return Resumed {
+			universe: own.universe,
+			left: withoutKnown(joinAll([newlyLeft, stillLeft, leaveOut(returning, reason)]), own.universe),
+			emptied: nil,
+			messages: leftMessage,
+			hasChanged: true,
+		}
+	}
+	let reason = "what is still valid breaks ${outcomeText(own.outcome)}"
+	let emptied = "The universe is empty since the code changed, because ${reason}"
+	return Resumed {
+		universe: emptyUniverse,
+		left: joinAll([newlyLeft, stillLeft, leaveOut(array.join(groups, returning), reason)]),
+		emptied: emptied,
+		messages: array.join(leftMessage, [emptied + "\nIt comes back if a change makes it valid again."]),
+		hasChanged: true,
+	}
+}
+
+private const tellAll = fn(messages: [String]) -> Nothing {
+	if (array.len(messages) == 0) { return }
+	restart.tell(messages[0])
+	tellAll(array.tail(messages))
+}
+
+private const countsIn = fn(universe: Universe, names: [String], made: map[String]Number = {}) -> map[String]Number {
+	if (array.len(names) == 0) { return made }
+	let next = made
+	next[names[0]] = array.len(universe.collections[names[0]].texts)
+	return countsIn(universe, array.tail(names), next)
+}
+private const textsIn = fn(universe: Universe) -> map[String][String] {
+	return addedTexts(universe, countsIn(universe, map.keys(universe.collections)), map.keys(universe.collections))
+}
+
+# What a changed code left out, for whoever asks for the universe.
+private const leftText = fn(all: Universes, root: String) -> [String] {
+	let why = if (map.containsKey(all.emptied, root)) { [all.emptied[root]] } else { [] }
+	let left: [Left] = if (map.containsKey(all.left, root)) { all.left[root] } else { [] }
+	if (array.len(left) == 0) { return why }
+	return array.push(why, "Left out since the code changed, and not in the universe any more:\n${someLines(left |>> leftLine)}")
+}
+
+private const addInstances = fn(model: Model, data: String) -> Answer {
+	let first = "Nothing was added, because this isn't valid:"
+	# Without others waiting, since it doesn't need the universe.
+	let checked = checkInstances(model, data, first)
+	let wrong = checked.refusal
+	if (wrong != nil) { return wrong }
+	let changed = shared.update(universes, fn(old: Universes) -> Universes {
+		let step = extend(model, checked.laws, universeOf(old, model.root), checked.groups)
+		let next = old
+		next.byDomain[model.root] = step.universe
+		next.last = step.outcome
+		let names = map.keys(step.outcome.added)
+		if (array.len(names) > 0) {
+			restart.keep(notesOf(model.root), noteText(false, addedTexts(step.universe, step.outcome.added, names)))
+			if (map.containsKey(old.left, model.root)) { next.left[model.root] = withoutKnown(old.left[model.root], step.universe) }
+		}
+		return next
+	})
+	let outcome = changed.last
+	let refusal = refusalOf(outcome, first, checked.unchecked)
+	if (refusal != nil) { return refusal }
+	let names = map.keys(outcome.added)
+	let added = if (array.len(names) == 0) { ["Nothing is new."] } else {
+		["Added:\n" + lines(names |>> fn(name: String) -> String { return "  ${outcome.added[name]} of ${name}" })]
+	}
+	let repeated = if (array.len(outcome.repeated) == 0) { [] } else { ["There already:\n${someLines(outcome.repeated)}"] }
+	return Answer {
+		code: 0,
+		text: string.join(joinAll([added, repeated, uncheckedText(checked.unchecked)]), "\n\n"),
+		data: object([
+			pair("valid", "true"),
+			pair("added", http.toJSON(outcome.added)),
+			pair("repeated", http.toJSON(outcome.repeated)),
+			pair("unchecked", http.toJSON(checked.unchecked)),
+		]),
+		notes: nil,
+	}
+}
+
+private const labelsFor = fn(model: Model, name: String?) -> Found<[String]> {
+	if (name == nil) { return Found::<[String]> { item: model.concepts |>> conceptLabel |>> fullName, problem: nil } }
+	let found = find(model.concepts, conceptLabel, name, "concept")
+	let label = found.item?.label
+	if (label == nil) { return Found::<[String]> { item: nil, problem: found.problem } }
+	return Found::<[String]> { item: [fullName(label)], problem: nil }
+}
+
+# The universe as a file, which can be saved and used to start.
+private const download = fn(model: Model, name: String?) -> Answer {
+	let found = labelsFor(model, name)
+	let names = found.item
+	if (names == nil) { return failure(2, "${found.problem}") }
+	let universe = universeOf(shared.read(universes), model.root)
+	let json = object(names |>> fn(name: String) -> String { return pair(name, list(collectionOf(universe, name).texts)) })
+	return Answer { code: 0, text: json, data: json, notes: nil }
+}
+
+private type Part struct {
+	name String
+	texts [String]
+	total Number
+}
+
+# Some instances of each concept, because agents can't keep everything in mind.
+private const showPart = fn(model: Model, name: String?, from: Number, count: Number) -> Answer {
+	let found = labelsFor(model, name)
+	let names = found.item
+	if (names == nil) { return failure(2, "${found.problem}") }
+	let universe = universeOf(shared.read(universes), model.root)
+	let parts = names |>> fn(name: String) -> Part {
+		let texts = collectionOf(universe, name).texts
+		let total = array.len(texts)
+		# A slice that ends after the last one would be empty.
+		let end = if (from + count > total) { total } else { from + count }
+		return Part { name: name, texts: array.slice(texts, from, end), total: total }
+	}
+	let cut = keep(parts, fn(part: Part) -> Boolean { return array.len(part.texts) < part.total })
+	let notes = cut |>> fn(part: Part) -> String {
+		let end = from + array.len(part.texts)
+		let more = if (end < part.total) { " For more, ask with name: \"${part.name}\" and from: ${end}." } else { "" }
+		let some = if (array.len(part.texts) == 0) { "none of them" } else { "${from} to ${end - 1}" }
+		return "${part.name} has ${part.total}, and this shows ${some}.${more}"
+	}
+	let left = leftText(shared.read(universes), model.root)
+	let text = "{${string.join(parts |>> fn(part: Part) -> String { return listText(part.name, part.texts) }, ",")}\n}"
+	return Answer {
+		code: 0,
+		text: string.join(array.join([string.join(array.join([text], notes), "\n")], left), "\n\n"),
+		data: object(array.join([
+			pair("universe", object(parts |>> fn(part: Part) -> String { return pair(part.name, list(part.texts)) })),
+			pair("from", http.toJSON(from)),
+			pair("total", object(parts |>> fn(part: Part) -> String { return pair(part.name, http.toJSON(part.total)) })),
+		], if (array.len(left) == 0) { [] } else { [pair("leftOut", http.toJSON(string.join(left, "\n\n")))] })),
+		notes: nil,
+	}
+}
+
+private const reply = fn(model: Model, asked: Question) -> Answer {
+	let mistakes = mistakesOf(model)
+	if (array.len(mistakes) > 0) {
+		return failure(1, lines(array.join(["the domains have mistakes:"], mistakes |>> fn(mistake: String) -> String { return "  " + mistake })))
+	}
+	if (asked.ask == "describe") { return describe(model) }
+	if (asked.ask == "universe") { return checkUniverse(model, asked.data, asked.name) }
+	let data = asked.data
+	if (asked.ask == "add" and data != nil) { return addInstances(model, data) }
+	let name = asked.name
+	if (name == nil) { return failure(2, "the question needs a name") }
+	if (asked.ask == "generate") { return generate(model, name, asked) }
+	if (data == nil) { return failure(2, "the question needs data") }
+	if (asked.ask == "verify") { return verify(model, name, data) }
+	if (asked.ask == "run") { return run(model, name, data) }
+	return failure(2, "'${asked.ask}' isn't a question. There is: describe, verify, run, generate and universe")
+}
+
+private const about = fn(ask: String, name: String? = nil, data: String? = nil) -> Question {
+	return Question { ask: ask, name: name, data: data, count: 1, seed: 1, isInvalid: false, breaks: nil }
+}
+
+# Answers a question about the domains of a program.
+const answer = fn(domains: [reflection.Constant<Domain>], question: String) -> Answer {
+	let reading = (::Question).read(question)
+	let asked = reading.value
+	if (asked == nil) { return failure(2, "this isn't a question: ${reading.problem}") }
+	let all = domains |>> exposedBy
+	return reply(modelOf(all, all), asked)
+}
+
+# ---------------------------------------------------------------------
+# Agents. The questions are the same, each as a tool.
+# ---------------------------------------------------------------------
+
+private define SampleCount constraints Number with: fn(count: Number) -> Boolean { return count >= 1 and count <= 1000 and count % 1 == 0 }
+private define Seed constraints Number with: fn(seed: Number) -> Boolean { return seed % 1 == 0 }
+
+# What the tools take. Their shapes read it.
+private const describeQuestion = fn() -> Question { return about("describe") }
+private const verifyQuestion = fn(name: String, data: reflection.JSON) -> Question { return about("verify", name, data.text) }
+private const generateQuestion = fn(name: String, count: SampleCount? = nil, seed: Seed? = nil, invalid: Boolean? = nil, breaks: String? = nil) -> Question {
+	return Question {
+		ask: "generate",
+		name: name,
+		data: nil,
+		count: if (count == nil) { 1 } else { count },
+		seed: if (seed == nil) { 1 } else { seed },
+		isInvalid: invalid == true,
+		breaks: breaks,
+	}
+}
+
+private define Position constraints Number with: fn(from: Number) -> Boolean { return from >= 0 and from % 1 == 0 }
+private const universePart = fn(name: String? = nil, from: Position? = nil, count: SampleCount? = nil) -> Question {
+	let first = if (from == nil) { 0 } else { from }
+	return Question { ask: "universe", name: name, data: nil, count: if (count == nil) { 100 } else { count }, seed: first, isInvalid: false, breaks: nil }
+}
+private const universeSchema = "{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\",\"description\":\"A concept. All of them if left out\"},\"from\":{\"type\":\"integer\",\"minimum\":0,\"description\":\"The position of the first one to show, 0 if left out\"},\"count\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":1000,\"description\":\"How many of each concept, 100 if left out\"}},\"additionalProperties\":false}"
+
+private const noArguments = "{\"type\":\"object\",\"additionalProperties\":false}"
+private const verifySchema = "{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\",\"description\":\"A concept or a rule\"},\"data\":{\"description\":\"The data itself, not a text with JSON in it\"}},\"required\":[\"name\",\"data\"],\"additionalProperties\":false}"
+private const generateSchema = "{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\",\"description\":\"A concept\"},\"count\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":1000,\"description\":\"How many samples, 1 if left out\"},\"seed\":{\"type\":\"integer\",\"description\":\"Where to start, 1 if left out\"},\"invalid\":{\"type\":\"boolean\",\"description\":\"Samples that break any rule\"},\"breaks\":{\"type\":\"string\",\"description\":\"Samples that break this rule\"}},\"required\":[\"name\"],\"additionalProperties\":false}"
+
+# A question that has no answer is an error, which the agent can correct. Data
+# that breaks a rule is none.
+private const toolAnswer = fn(answer: Answer) -> mcp.Answer {
+	let isError = answer.code == 1 or answer.code == 2
+	return mcp.Answer { text: if (isError) { "error: ${answer.text}" } else { answer.text }, data: answer.data, isError: isError }
+}
+
+private const addTool = fn(model: Model) -> mcp.Tool {
+	let schemas = model.concepts |>> fn(item: Concept) -> String {
+		let label = item.label
+		return pair(fullName(label), object(array.join([pair("type", "\"array\""), pair("items", "{}")], if (label.description == nil) { [] } else { [pair("description", http.toJSON(label.description))] })))
+	}
+	return mcp.Tool {
+		name: "add",
+		description: "Adds instances to the universe, which is a set of valid sample data and not a database. It takes a list for each concept, by its full name. They are checked by the rules, and then by the laws together with all that is there. If anything is wrong, none is added, and the answer says why. Put everything that belongs together into one call, since the laws run once for each. An instance is the data itself, such as the value of a sample from generate, and describe has its schema. The same instance is only there once.",
+		schema: object([pair("type", "\"object\""), pair("properties", object(schemas)), pair("additionalProperties", "false")]),
+		isReadOnly: false,
+		call: fn(json: String) -> mcp.Answer { return toolAnswer(reply(model, about("add", nil, json))) },
+	}
+}
+
+private const universeTool = fn(model: Model) -> mcp.Tool {
+	return mcp.Tool {
+		name: "universe",
+		description: "Shows the universe, a set of valid sample data: all instances that the program started with, or that somebody has added. Use it when you need an example that fits together with others. It has a list for each concept, which can be added elsewhere as it is. A long list comes in parts, and the answer says how to get the next one.",
+		schema: universeSchema,
+		isReadOnly: true,
+		call: fn(json: String) -> mcp.Answer {
+			let reading = (::universePart).call(json)
+			let wanted = reading.value
+			if (wanted == nil) { return toolAnswer(failure(2, "${reading.problem}")) }
+			return toolAnswer(showPart(model, wanted.name, wanted.seed, wanted.count))
+		},
+	}
+}
+
+private const questionTool = fn(model: Model, name: String, description: String, schema: String, read: fn(String) -> reflection.Reading<Question>) -> mcp.Tool {
+	return mcp.Tool { name: name, description: description, schema: schema, isReadOnly: true, call: fn(json: String) -> mcp.Answer {
+		let reading = read(json)
+		let asked = reading.value
+		if (asked == nil) { return toolAnswer(failure(2, "${reading.problem}")) }
+		return toolAnswer(reply(model, asked))
+	} }
+}
+
+# The name that means only this one of them.
+private const shortestName = fn(label: Label, all: [Label]) -> String {
+	let same = keep(all, fn(other: Label) -> Boolean { return other.name == label.name })
+	return if (array.len(same) == 1) { label.name } else { fullName(label) }
+}
+private const namesOf = fn(labels: [Label], all: [Label]) -> String {
+	return if (array.len(labels) == 0) { "none" } else { string.join(labels |>> shortestName(all), ", ") }
+}
+
+private const letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+private const longestName = 56
+
+# Some clients refuse other names, and longer ones.
+private const allowed = fn(name: String) -> String {
+	let marks = string.split(name, "") |>> fn(mark: String) -> String { return if (string.contains(letters, mark)) { mark } else { "_" } }
+	return string.join(if (array.len(marks) > longestName) { array.slice(marks, 0, longestName) } else { marks }, "")
+}
+private const freeName = fn(name: String, taken: [String], number: Number = 1) -> String {
+	let next = if (number == 1) { name } else { "${name}_${number}" }
+	if (!contains(taken, next)) { return next }
+	return freeName(name, taken, number + 1)
+}
+
+private const actionAbout = fn(item: Action) -> String {
+	let label = item.label
+	let own = if (label.description == nil) { "" } else { "${label.description}\n" }
+	let causes = if (array.len(item.effects) == 0) { "" } else { " It can be another one next time, because it uses: ${string.join(item.effects, ", ")}." }
+	return "${own}The action ${label.name} of ${label.domain}. Its result is a ${item.result}.${causes}"
+}
+
+private const actionTools = fn(model: Model, actions: [Action], names: [String] = [], tools: [mcp.Tool] = []) -> [mcp.Tool] {
+	if (array.len(actions) == 0) { return tools }
+	let item = actions[0]
+	let name = freeName("run_" + allowed(shortestName(item.label, model.actions |>> actionLabel)), names)
+	let tool = mcp.Tool { name: name, description: actionAbout(item), schema: item.schema, isReadOnly: true, call: fn(json: String) -> mcp.Answer {
+		return toolAnswer(reply(model, about("run", fullName(item.label), json)))
+	} }
+	return actionTools(model, array.tail(actions), array.push(names, name), array.push(tools, tool))
+}
+
+private const toolsOf = fn(model: Model) -> [mcp.Tool] {
+	let someConcepts = model.concepts |>> conceptLabel
+	let someRules = model.rules |>> ruleLabel
+	# All can be verified, so a name has to tell them apart too.
+	let someLaws = model.laws |>> ruleLabel
+	let checkable = joinAll([someConcepts, someRules, someLaws])
+	let made = keep(model.concepts, fn(item: Concept) -> Boolean {
+		return array.len(keep(model.generators, fn(other: Generator) -> Boolean { return other.resultId == item.id and other.label.domain == item.label.domain })) > 0
+	})
+	let aboutDescribe = "Lists what this program knows: its domains with their concepts, rules, laws and actions, what they mean, and the JSON Schema of their data. Ask this first."
+	let aboutVerify = "Checks data against the business rules, and says which it breaks. Give a concept with its data, to check every rule about that concept alone. Or give one rule or law, with an object that has its parameters. The answer also lists rules that weren't checked.\nConcepts: ${namesOf(someConcepts, checkable)}\nRules: ${namesOf(someRules, checkable)}\nLaws: ${namesOf(someLaws, checkable)}"
+	let aboutGenerate = "Makes sample data for a concept: valid by the rules, or with 'invalid' or 'breaks' data that breaks them. The same seed gives the same sample.\nConcepts with samples: ${namesOf(made |>> conceptLabel, someConcepts)}"
+	let questions = [
+		questionTool(model, "describe", aboutDescribe, noArguments, (::describeQuestion).call),
+		questionTool(model, "verify", aboutVerify, verifySchema, (::verifyQuestion).call),
+		questionTool(model, "generate", aboutGenerate, generateSchema, (::generateQuestion).call),
+	]
+	# With mistakes, nothing else can be answered than what they are.
+	if (array.len(mistakesOf(model)) > 0) { return questions }
+	return joinAll([questions, [addTool(model), universeTool(model)], actionTools(model, model.actions)])
+}
+
+private const instructionsOf = fn(model: Model) -> String {
+	let names = model.domains |>> fn(exposed: Exposed) -> String { return "- " + withDescription(exposed.domain.name, exposed.description) }
+	return lines(array.join(["This server answers questions about business rules, by running them. Use its tools instead of guessing, start with describe, and say so if the model doesn't cover a question.", statusText()], names))
+}
+
+# The domains of the program, with this one. It can be private, or in no
+# constant at all.
+private const domainsWith = fn(domain: Domain) -> [Exposed] {
+	let all = reflection.constants::<Domain>() |>> exposedBy
+	let same = keep(all, fn(other: Exposed) -> Boolean { return other.domain.name == domain.name })
+	return if (array.len(same) > 0) { all } else { array.join([Exposed { domain: domain, description: nil }], all) }
+}
+
+# Tells about the universes of domains that are gone, such as after a new name.
+private const tellGone = fn(model: Model, before: [String]) -> Nothing {
+	let names = reflection.constants::<Domain>() |>> exposedBy |>> fn(other: Exposed) -> String { return other.domain.name }
+	let gone = keep(before, fn(root: String) -> Boolean {
+		return root != model.root and !contains(names, root) and array.len(restart.kept(notesOf(root))) > 0
+	})
+	let messages = gone |>> fn(root: String) -> String {
+		return "The universe of ${root} isn't used, because there is no domain with this name any more. It comes back with the name."
+	}
+	if (array.len(messages) == 0) { return }
+	shared.update(universes, fn(old: Universes) -> Universes {
+		if (map.containsKey(old.emptied, model.root)) { return old }
+		let next = old
+		next.emptied[model.root] = string.join(messages, "\n")
+		tellAll(messages)
+		return next
+	})
+}
+
+# Begins with what the program before this one had, if the code has changed.
+# Otherwise with the file in --universe, or ends the program if that is wrong.
+private const startUniverse = fn(model: Model) -> Nothing {
+	let before = restart.kept(knownDomains)
+	if (!contains(before, model.root)) {
+		restart.keep(knownDomains, model.root)
+		tellGone(model, before)
+	}
+	let notes = readNotes(restart.kept(notesOf(model.root)))
+	if (array.len(notes) > 0) {
+		shared.update(universes, fn(old: Universes) -> Universes {
+			# Somebody else may expose the same domain, and was first.
+			if (map.containsKey(old.byDomain, model.root)) { return old }
+			let resumed = resume(model, notes)
+			let next = old
+			next.byDomain[model.root] = resumed.universe
+			next.left[model.root] = resumed.left
+			let emptied = resumed.emptied
+			if (emptied != nil) { next.emptied[model.root] = emptied }
+			if (resumed.hasChanged) {
+				restart.replace(notesOf(model.root), [noteText(false, textsIn(resumed.universe)), noteText(true, leftTexts(resumed.left))])
+			}
+			tellAll(resumed.messages)
+			return next
+		})
+		return
+	}
+	let file = startOptions.file("universe")
+	if (file == nil) { return }
+	let answer = reply(model, about("add", nil, file))
+	if (answer.code != 0) { startOptions.refuse("universe", string.replace(answer.text, "Nothing was added, because this isn't valid:", "this universe isn't valid:")) }
+}
+
+# What a program offers of a domain: that one with its subdomains.
+private const familyOf = fn(domain: Domain) -> Model {
+	let all = domainsWith(domain)
+	let family = keep(all, fn(other: Exposed) -> Boolean {
+		return other.domain.name == domain.name or string.startsWith(other.domain.name, "${domain.name}.")
+	})
+	return modelOf(family, all, domain.name)
+}
+
+# Lets agents ask about a domain and its subdomains, on standard input and
+# output, until the input ends. It goes below all of them.
+const exposeMCP = fn(domain: Domain, timeoutSeconds: Number = 10) -> Nothing {
+	let model = familyOf(domain)
+	startUniverse(model)
+	mcp.listen(toolsOf(model), instructionsOf(model), timeoutSeconds)
+}
+
+# ---------------------------------------------------------------------
+# HTTP. Again the same questions, each with an address.
+# ---------------------------------------------------------------------
+
+private const response = fn(answer: Answer) -> http.Response {
+	# Data that breaks a rule is an answer like any other.
+	let status = if (answer.code == 1) { 500 } else if (answer.code == 2) { 400 } else { 200 }
+	return http.json(status, reflection.JSON { text: answer.data })
+}
+
+private const isEmpty = fn(text: String) -> Boolean { return string.trim(text) == "" }
+
+# What the body of a request for samples can have.
+private const options = fn(count: SampleCount? = nil, seed: Seed? = nil, invalid: Boolean? = nil, breaks: String? = nil) -> Question {
+	return generateQuestion("", count, seed, invalid, breaks)
+}
+
+private const generateFor = fn(model: Model, name: String, body: String) -> Answer {
+	let reading = (::options).call(if (isEmpty(body)) { "{}" } else { body })
+	let asked = reading.value
+	if (asked == nil) { return failure(2, "${reading.problem}") }
+	return reply(model, Question { ask: "generate", name: name, data: nil, count: asked.count, seed: asked.seed, isInvalid: asked.isInvalid, breaks: asked.breaks })
+}
+
+# Lets programs and agents ask about a domain and its subdomains over HTTP,
+# until the program is stopped. It goes below all of them. Others can only reach
+# it with another host, and then need the token in CAJA_ORACLE_TOKEN.
+const exposeHTTP = fn(domain: Domain, port: Number = 8080, host: String = "127.0.0.1", isPublic: Boolean = false, timeoutSeconds: Number = 10) -> Nothing {
+	let model = familyOf(domain)
+	startUniverse(model)
+	let safely = http.reportErrors(timeoutSeconds)
+	let router = http.newRouter()
+	router.get("/describe", safely(fn(request: http.Request) -> http.Response {
+		return response(reply(model, about("describe")))
+	}))
+	router.post("/verify/:name", safely(fn(request: http.Request) -> http.Response {
+		if (isEmpty(request.body)) { return response(failure(2, "verify needs data")) }
+		return response(reply(model, about("verify", request.pathParams["name"], request.body)))
+	}))
+	router.post("/run/:name", safely(fn(request: http.Request) -> http.Response {
+		return response(reply(model, about("run", request.pathParams["name"], if (isEmpty(request.body)) { "{}" } else { request.body })))
+	}))
+	router.post("/generate/:name", safely(fn(request: http.Request) -> http.Response {
+		return response(generateFor(model, request.pathParams["name"], request.body))
+	}))
+	router.post("/add", safely(fn(request: http.Request) -> http.Response {
+		if (isEmpty(request.body)) { return response(failure(2, "add needs instances")) }
+		return response(reply(model, about("add", nil, request.body)))
+	}))
+	router.get("/universe", safely(fn(request: http.Request) -> http.Response { return response(download(model, nil)) }))
+	router.get("/universe/:name", safely(fn(request: http.Request) -> http.Response {
+		return response(download(model, request.pathParams["name"]))
+	}))
+	router.post("/mcp", mcp.handler(toolsOf(model), instructionsOf(model), timeoutSeconds))
+	http.listen(router, port, host, "CAJA_ORACLE_TOKEN", isPublic, onlyOwnSite: true)
+}

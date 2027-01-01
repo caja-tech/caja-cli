@@ -1,6 +1,7 @@
 package symbol
 
 import (
+	"caja-cli/internal/pipeline/ast"
 	"caja-cli/internal/pipeline/environment"
 
 	"caja-cli/internal/pipeline/lexer"
@@ -17,6 +18,9 @@ type ModuleSymbol struct {
 	constants   map[string]bool
 	Definitions map[string]lexer.Token
 	FilePath    string
+	// Functions has the literals of the functions it declares, as in a
+	// ScopeEntry of the analyzer.
+	Functions map[string]*ast.FunctionLiteral
 }
 
 // NewModuleSymbol creates and returns a new ModuleSymbol with the specified name and exported scope.

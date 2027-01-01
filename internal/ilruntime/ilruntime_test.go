@@ -58,7 +58,7 @@ func TestRun(t *testing.T) {
 			t.Fatal(err)
 		}
 		var stdout, stderr bytes.Buffer
-		err := Run("a.cajail", Options{
+		err := Run(t.Context(), "a.cajail", Options{
 			Args: []string{"--flag", "two words"}, Dir: dir, ExportPath: "data.csv",
 			Trace:  Trace{Format: "json", Explain: "text", File: "a trace", Only: "f", Limit: "5"},
 			Record: "a record", Replay: "a replay",

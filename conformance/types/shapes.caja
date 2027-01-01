@@ -1,0 +1,69 @@
+import "log"
+import "reflection"
+import "date"
+import "math"
+type Line struct {
+	item String
+	price Number?
+}
+type Order struct {
+	lines [Line]
+	notes map[String]String
+	paid Boolean
+}
+# The names keep the order of the source, not of the alphabet.
+let order = ::Order
+log.info("name", order.name)
+log.info("fields", order.fields)
+let nameOf = fn<T>(shape: reflection.Shape<T>) -> String { return shape.name }
+log.info("generic", [nameOf(::Line), nameOf(::Order)])
+let names = fn(shapes: [reflection.Shape<Line>]) -> [String] {
+	return [shapes[0].name, shapes[1].name]
+}
+# Each line of a block can start with '::'.
+log.info("block", names {
+	::Line
+	::Line
+})
+let isPaid = fn(order: Order) -> Boolean { return order.paid }
+let isBig = fn(order: Order, limit: Number = 10, day: Date = '2026-01-01') -> Boolean { return true }
+let rule = fn(check: reflection.FunctionShape<Boolean>) -> String {
+	return "${check.name} ${check.parameters}"
+}
+let rules = fn(checks: [String]) -> [String] { return checks }
+log.info("rules", rules {
+	rule(::isPaid)
+	rule(::isBig)
+})
+let same = fn<T>(value: T) -> T { return value }
+log.info("with types", (::same::<[Line]>).result)
+let silent = fn() { log.info("never", "called") }
+log.info("without a result", (::silent).result)
+let outer = fn() -> String {
+	let inner = fn(n: Number) -> Number { return n }
+	return (::inner).name
+}
+log.info("inside", outer())
+# A program can have a type called Shape too.
+type Shape struct { sides Number }
+log.info("own", [Shape { sides: 3 }])
+log.info("own shape", (::Shape).name)
+# Two types with the same name are told apart by their identity.
+define Small constraints Number with: fn(n: Number) -> Boolean { return n < 10 }
+type Pair<A, B> struct {
+	first A
+	second B
+}
+log.info("identity", [(::Line).id, (::Number).id, (::Small).id, (::Pair::<Line, [Small]>).id])
+let pack = fn(orders: map[String][Order], one: Line?) -> Pair<Order, Date> {
+	return Pair::<Order, Date> { first: orders["a"][0], second: '2026-01-01' }
+}
+log.info("identities", [(::pack).parameters[0].id, (::pack).parameters[1].id, (::pack).resultId])
+# What a function does outside of the program, also through others.
+let day = fn() -> Date { return date.today() }
+let draw = fn(from: Number = math.rand()) -> Number { return from }
+let both = fn() -> String {
+	silent()
+	return "${day()}"
+}
+log.info("effects", [(::isPaid).effects, (::day).effects, (::draw).effects, (::both).effects])

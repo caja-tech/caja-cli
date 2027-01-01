@@ -12,7 +12,7 @@ func NewRootCmd() (*cobra.Command, error) {
 	cmd := &cobra.Command{
 		Use:           "caja",
 		Short:         "A cli for the caja language.",
-		Long:          fmt.Sprintf("caja can be used to run '%s' script files, also encode/decode them into a token.", file.EXTENSION),
+		Long:          fmt.Sprintf("caja can be used to run '%s' script files.", file.EXTENSION),
 		Version:       Version,
 		SilenceUsage:  true,
 		SilenceErrors: true,

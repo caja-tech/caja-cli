@@ -160,6 +160,30 @@ func GetStandardModule(moduleName string) (map[string]Symbol, map[string]Symbol,
 
 	case "http":
 		return getHTTPStandardModule(moduleName)
+	case MCPModule:
+		return mcpModule()
+	case OptionsModule:
+		return optionsModule()
+	case ProgramModule:
+		return programModule()
+	case RestartModule:
+		return restartModule()
+	case SharedModule:
+		return sharedModule()
+	case ReflectionModule:
+		return map[string]Symbol{
+				"annotation": NewBuiltinSymbol(moduleName, 1, "annotation::<T>(of: Shape | FunctionShape | Field | Constant) -> T?", "of: Shape | FunctionShape | Field | Constant"),
+				"constants":  NewBuiltinSymbol(moduleName, 0, "constants::<T>() -> [Constant<T>]"),
+			}, map[string]Symbol{
+				"Shape":         shapeSymbol,
+				"FunctionShape": functionShapeSymbol,
+				"Field":         fieldSymbol,
+				"Reading":       readingSymbol,
+				"Part":          partSymbol,
+				"Constant":      constantSymbol,
+				"Value":         valueSymbol,
+				"JSON":          jsonSymbol,
+			}, true
 	case "doc":
 		return map[string]Symbol{
 			// write is the whole of the doc module for now: writes content
@@ -214,6 +238,7 @@ func GetStandardModule(moduleName string) (map[string]Symbol, map[string]Symbol,
 func getHTTPStandardModule(moduleName string) (map[string]Symbol, map[string]Symbol, bool) {
 	numSym := NewBasicSymbol(environment.NUMBER_OBJ)
 	strSym := NewBasicSymbol(environment.STRING_OBJ)
+	boolSym := NewBasicSymbol(environment.BOOLEAN_OBJ)
 	strMapSym := NewMapSymbol(strSym, strSym)
 	strArrMapSym := NewMapSymbol(strSym, NewArraySymbol(strSym))
 	// A function returning nothing must resolve here as NULL_OBJ specifically
@@ -283,7 +308,8 @@ func getHTTPStandardModule(moduleName string) (map[string]Symbol, map[string]Sym
 
 	return map[string]Symbol{
 			"newRouter":              NewFunctionSymbol(moduleName, "newRouter", nil, nil, 0, nil, routerSym),
-			"listen":                 NewFunctionSymbol(moduleName, "listen", []string{"router", "port"}, nil, 2, []Symbol{routerSym, numSym}, nothingSym),
+			"listen":                 NewFunctionSymbol(moduleName, "listen", []string{"router", "port", "host", "tokenVariable", "isPublic", "onlyOwnSite"}, nil, 6, []Symbol{routerSym, numSym, strSym, strSym, boolSym, boolSym}, nothingSym),
+			"reportErrors":           NewFunctionSymbol(moduleName, "reportErrors", []string{"timeoutSeconds"}, nil, 1, []Symbol{numSym}, middlewareSym),
 			"ok":                     NewFunctionSymbol(moduleName, "ok", []string{"body"}, nil, 1, []Symbol{strSym}, responseSym),
 			"text":                   NewFunctionSymbol(moduleName, "text", []string{"status", "body"}, nil, 2, []Symbol{numSym, strSym}, responseSym),
 			"json":                   NewFunctionSymbol(moduleName, "json", []string{"status", "value"}, []string{"T"}, 2, []Symbol{numSym, NewGenericSymbol("T")}, responseSym),

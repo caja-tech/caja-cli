@@ -1,0 +1,41 @@
+import "array"
+import "log"
+type P struct { n Number }
+type Q struct { m Number }
+union U = P | Q
+enum C { A = "a" }
+type S struct {
+	a [P]
+	b map[String]P
+	c [[P]]
+	d [P]?
+	e [U]
+	f [C]
+	g map[Number][P]
+}
+let v: [P] = [P { n: 1 }]
+v = []
+let w: map[String][P] = { "x": [P { n: 1 }] }
+w["x"] = []
+w = {}
+let vs = [[P { n: 1 }]]
+vs[0] = []
+vs = [[]]
+let maybe: [P]? = [P { n: 1 }]
+maybe = []
+let s = S { a: [], b: {}, c: [], d: [], e: [], f: [], g: {} }
+s.a = []
+s.b = {}
+s.c = [[]]
+s.d = []
+s.e = []
+s.f = []
+s.g = {}
+s.g[1] = []
+# They still take what they are for.
+s.a = array.push(s.a, P { n: 2 })
+s.b["y"] = P { n: 3 }
+maybe = array.push(maybe, P { n: 4 })
+log.info("variables", [v, vs[0], maybe])
+log.info("maps", w)
+log.info("fields", s)

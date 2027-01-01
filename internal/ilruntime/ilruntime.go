@@ -2,6 +2,7 @@
 package ilruntime
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"runtime"
 	"slices"
 	"syscall"
+	"time"
 )
 
 // PathVariable overrides where the runtime is, for development.
@@ -75,6 +77,9 @@ const PortVariable = "CAJA_HTTP_PORT"
 // arguments, in the current folder.
 type Options struct {
 	Args []string
+	// ProgramOptions come before Args, such as --universe data.json. The
+	// runtime checks them.
+	ProgramOptions []string
 	// Dir is the folder that the program starts in.
 	Dir string
 	// ExportPath is a CSV file for the values of log.export, if any. It is
@@ -87,6 +92,13 @@ type Options struct {
 	// Record is a file for what the program learns from outside, and Replay one
 	// to take that from instead. They are relative to Dir. Set at most one.
 	Record, Replay string
+	// IsWatched makes a program tell agents that its tools can change. If
+	// IsProblem is set, the file says why there is no program, and agents get
+	// that as the answer to every call.
+	IsWatched, IsProblem bool
+	// KeepPath is a file with what the program before this one kept, and for
+	// what this one keeps for the next, if any.
+	KeepPath       string
 	Stdin          io.Reader
 	Stdout, Stderr io.Writer
 }
@@ -128,12 +140,27 @@ func (o Options) arguments() []string {
 	if o.Replay != "" {
 		arguments = append(arguments, "--replay="+o.Replay)
 	}
+	if o.KeepPath != "" {
+		arguments = append(arguments, "--keep="+o.KeepPath)
+	}
+	for _, option := range []struct {
+		name  string
+		isSet bool
+	}{{"--watched", o.IsWatched}, {"--problem", o.IsProblem}} {
+		if option.isSet {
+			arguments = append(arguments, option.name)
+		}
+	}
 	return arguments
 }
 
+// stopTime is how long a program may take to end after its context is canceled.
+// A server uses it to finish the requests it has.
+const stopTime = 3 * time.Second
+
 // Run runs an IL file and waits for it to end. It returns an *ExitError if the
-// program ran but failed.
-func Run(file string, options Options) error {
+// program ran but failed. Canceling the context ends the program.
+func Run(ctx context.Context, file string, options Options) error {
 	path, err := Locate()
 	if err != nil {
 		return err
@@ -145,7 +172,15 @@ func Run(file string, options Options) error {
 	if path, err = filepath.Abs(path); err != nil {
 		return err
 	}
-	cmd := exec.Command(path, slices.Concat(options.arguments(), []string{file}, options.Args)...)
+	cmd := exec.CommandContext(ctx, path, slices.Concat(options.arguments(), []string{file}, options.ProgramOptions, options.Args)...)
+	cmd.Cancel = func() error {
+		if cmd.Process.Signal(syscall.SIGTERM) != nil {
+			// Windows can't send it.
+			return cmd.Process.Kill()
+		}
+		return nil
+	}
+	cmd.WaitDelay = stopTime
 	cmd.Dir = options.Dir
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = options.Stdin, options.Stdout, options.Stderr
 	cmd.Env = cmd.Environ()

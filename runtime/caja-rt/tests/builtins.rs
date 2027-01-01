@@ -1,7 +1,7 @@
 //! Built-ins, called directly. What programs see is covered by the
 //! conformance suite; these check many values against slower code.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use std::collections::HashMap;
 
@@ -316,11 +316,11 @@ fn changing_an_array_leaves_other_uses_alone() {
     let Value::Array(storage) = &array else {
         unreachable!()
     };
-    let before = Rc::as_ptr(storage);
+    let before = Arc::as_ptr(storage);
     let Value::Array(result) = call("array.push", vec![array, number(3)]).unwrap() else {
         unreachable!()
     };
-    assert_eq!(Rc::as_ptr(&result), before);
+    assert_eq!(Arc::as_ptr(&result), before);
 }
 
 /// Calls every built-in with many unusual arguments. They may fail, but not
@@ -426,4 +426,45 @@ fn strange_arguments_never_panic() {
             }
         }
     }
+}
+
+#[test]
+fn strict_json_refuses_what_would_get_lost() {
+    for (source, problem) in [
+        (
+            "{\"a\":1,\"a\":1}",
+            "'a' appears a second time at line 1, column 8",
+        ),
+        (
+            "[{\"a\":{\"b\":1, \"b\" : 2}}]",
+            "'b' appears a second time at line 1, column 15",
+        ),
+        (
+            "-12345678901234567890123456789012345e-3",
+            "a number with more than 34 digits at line 1, column 1",
+        ),
+        ("01", "invalid number at line 1, column 1"),
+        ("1,", "expected the end of the text at line 1, column 2"),
+    ] {
+        assert_eq!(
+            json::parse_strictly(source),
+            Err(format!("invalid JSON: {problem}")),
+            "{source}"
+        );
+    }
+    // The same key in two objects, and zeros at the ends of a number.
+    for source in [
+        "[{\"a\":1},{\"a\":1}]",
+        "{\"a\":{\"a\":1}}",
+        "0.00000000000000000000000000000000000000100",
+        "1234567890123456789012345678901234000e-3",
+    ] {
+        assert!(json::parse_strictly(source).is_ok(), "{source}");
+    }
+}
+
+#[test]
+fn json_as_deep_as_the_text_is_long() {
+    let source = "[".repeat(200_000) + &"]".repeat(200_000);
+    assert!(json::parse_strictly(&source).is_ok());
 }

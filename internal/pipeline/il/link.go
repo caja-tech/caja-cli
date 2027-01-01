@@ -2,6 +2,7 @@ package il
 
 import (
 	"path/filepath"
+	"strings"
 
 	"caja-cli/internal/pipeline/analyzer"
 	"caja-cli/internal/pipeline/analyzer/symbol"
@@ -107,16 +108,27 @@ func (g *generator) importAll(program *ast.Program) {
 		for _, name := range s.NamedImports {
 			// Types have no binding.
 			if found, ok := imported.scope[name.Value]; ok {
-				g.bind(name.Value, found)
+				g.bindImported(imported, name.Value, found)
 			}
 		}
 		if s.IsWildcard {
 			for name, entry := range g.analyzer.GlobalScope() {
 				found, ok := imported.scope[name]
 				if ok && len(entry.WildcardModules) > 0 && entry.FilePath == id {
-					g.bind(name, found)
+					g.bindImported(imported, name, found)
 				}
 			}
+		}
+	}
+}
+
+// bindImported binds a name of another file, and the functions that compute
+// the default values for it.
+func (g *generator) bindImported(file *unit, name string, value binding) {
+	g.bind(name, value)
+	for other, found := range file.scope {
+		if strings.HasPrefix(other, ast.DefaultName(name, "")) {
+			g.bind(other, found)
 		}
 	}
 }

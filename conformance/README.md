@@ -24,7 +24,12 @@ go test ./conformance -run 'TestPrograms/numbers'
 | `samples_test.go` | Runs every sample, except that it only compiles the ones that need a server |
 | `fixes_test.go` | One test for each bug in [fixes](../fixes), with the program inside the test |
 | `samples_http_test.go`, `http_test.go`, `webapp_test.go` | Servers, clients, web apps and the `@caja/js` package |
+| `collections_test.go` | The programs of [@caja/collections](../collections), and how long it takes with many values |
 | `threads_test.go` | Servers that answer on several threads |
+| `shared_test.go` | Shared memory that all threads of a server change at the same time |
+| `test_library_test.go` | [@caja/test](../test), and `program.fail` in tasks and streams |
+| `options_test.go` | Files that a program is started with, as in `--data prices.json` |
+| `universe_test.go`, `living_universe_test.go` | Checking a file with a universe, and adding to one over MCP and HTTP, by many at once |
 | `tasks_test.go` | Random programs with tasks, which must give the same with any number of threads. `CAJA_TASK_PROGRAMS=1000` tries more of them |
 | `replay_test.go` | Recordings of servers, and of programs that changed since |
 

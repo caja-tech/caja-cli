@@ -1,0 +1,10 @@
+import { note } from "./notes"
+@note("A place to sleep")
+type Room struct {
+	@note("How many people")
+	beds Number
+}
+@note("Small or big")
+enum Kind { Single = "single", Double = "double" }
+@note("The price for a night")
+const price = fn(room: Room) -> Number { return room.beds * 40 }

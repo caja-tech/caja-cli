@@ -14,6 +14,8 @@ func NewRunCmd() (*cobra.Command, error) {
 		Use:   "run",
 		Short: "run a caja language script file.",
 		Long:  "parse and evaluate a caja script file in order to run it.",
+		Example: `  caja run -f shop.caja
+  caja run -f shop.caja -- --universe data.json`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			filePath, err := cmd.Flags().GetString("file")
 			if err != nil {
@@ -36,7 +38,7 @@ func NewRunCmd() (*cobra.Command, error) {
 			}
 			options := debugOptions(cmd)
 			options.ExportPath = exportPath
-			return runIL(filePath, options)
+			return runScript(cmd, filePath, options)
 		},
 	}
 
@@ -44,6 +46,7 @@ func NewRunCmd() (*cobra.Command, error) {
 	cmd.Flags().StringP("export", "e", "", "File name to export log values to (e.g. data.csv)")
 	addTraceFlags(cmd)
 	addRecordFlags(cmd)
+	addWatchFlag(cmd)
 	// A replay writes no files.
 	cmd.MarkFlagsMutuallyExclusive("replay", "export")
 

@@ -1,0 +1,13 @@
+[INFO] through [11, 11]
+[INFO] apply [11, 11]
+[INFO] list [1, 2]
+[INFO] twice [2, 3]
+[INFO] compose [3, 3]
+[INFO] same names 2
+[INFO] constrained 4
+[INFO] places [0, 0, 0, 0, 4]
+[INFO] field Basket { items: [] }
+[INFO] nullable true
+[INFO] returned [1]
+[INFO] written [true, true]
+[INFO] JSON [[2, 3], [1, 2, 3]]

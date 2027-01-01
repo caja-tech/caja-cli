@@ -14,6 +14,8 @@ import (
 // to other instructions, or to functions around other built-ins.
 var notInTable = map[string]string{
 	"js.raw":                      "a constant",
+	"program.testFiles":           "a constant",
+	"mcp.tool":                    "a function that makes an mcp.Tool",
 	"http.ok":                     "a struct",
 	"http.text":                   "a struct",
 	"http.json":                   "a struct",
@@ -24,12 +26,18 @@ var notInTable = map[string]string{
 	"http.rateLimiter":            "a function around http.limitRate",
 	"http.concurrencyLimiter":     "a function around http.limitConcurrency",
 	"http.distributedRateLimiter": "a function around http.limitSharedRate",
+	"http.reportErrors":           "a function around http.attempt",
+	"shared.update":               "a call between shared.startUpdate and shared.endUpdate",
+	"mcp.handler":                 "a function around mcp.prepare and mcp.respond",
 }
 
 // notInAnalyzer holds what programs can only use through other functions.
 var notInAnalyzer = []string{
+	"json.choice", "json.expected", "json.fields", "json.parse", "json.problem", "json.show", "json.tidy",
+	"json.toDate", "json.toDuration", "json.toInstant", "json.toNumber",
 	"http.route", "http.folder", "http.use", "http.handlers", "http.middleware", "http.serve", "http.send",
 	"http.limitRate", "http.limitConcurrency", "http.limitSharedRate", "http.admit", "http.refusal", "http.finish",
+	"http.attempt", "mcp.prepare", "mcp.respond", "shared.startUpdate", "shared.endUpdate",
 }
 
 // TestTableMatchesAnalyzer compares the types in builtins.txt with those the
@@ -39,7 +47,7 @@ func TestTableMatchesAnalyzer(t *testing.T) {
 	for name := range signatures() {
 		missing[name] = !slices.Contains(notInAnalyzer, name)
 	}
-	for _, module := range []string{"array", "cast", "date", "doc", "http", "js", "log", "map", "math", "string", "time"} {
+	for _, module := range []string{"array", "cast", "date", "doc", "http", "js", "log", "map", "math", "mcp", "options", "program", "restart", "shared", "string", "time"} {
 		members, _, ok := symbol.GetStandardModule(module)
 		if !ok {
 			t.Fatalf("there is no module %s", module)
@@ -106,14 +114,20 @@ func describe(t *testing.T, s symbol.Symbol) string {
 	case *symbol.ArraySymbol:
 		return "[" + describe(t, s.ElementSymbol()) + "]"
 	case *symbol.NullableSymbol:
+		if _, isBasic := s.Underlying.(*symbol.BasicSymbol); isBasic {
+			return describe(t, s.Underlying) + "?"
+		}
 		return "(" + describe(t, s.Underlying) + ")?"
 	case *symbol.MapSymbol:
 		return "map[" + describe(t, s.Key) + "]" + describe(t, s.Value)
 	case *symbol.StructDefSymbol:
-		return s.Name
+		return s.String()
 	case *symbol.BasicSymbol:
-		if s.Type() == environment.ANY_OBJ {
+		switch s.Type() {
+		case environment.ANY_OBJ:
 			return "Any"
+		case environment.NULL_OBJ:
+			return "Nothing"
 		}
 		return string(s.Type())
 	case *symbol.FunctionSymbol:

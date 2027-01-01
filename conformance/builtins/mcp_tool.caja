@@ -1,0 +1,40 @@
+import "log"
+import "mcp"
+
+type Point struct {
+	x Number
+	y Number
+}
+
+const mirror = fn(point: Point, times: Number = 1) -> Point {
+	return Point { x: point.x * times, y: 0 - point.y }
+}
+const greet = fn(name: String) -> String { return "Hello,\n${name}" }
+const print = fn(text: String) -> Nothing { log.info("print", text) }
+const invert = fn(n: Number) -> Number { return 1 / n }
+
+const show = fn(tool: mcp.Tool, json: String) -> Nothing {
+	const answer = tool.call(json)
+	log.info(tool.name, answer.text)
+	log.info("  data", answer.data)
+	log.info("  isError", answer.isError)
+}
+
+const tools = [
+	mcp.tool(::mirror, "Mirrors a point"),
+	mcp.tool(::greet, "Greets somebody"),
+	mcp.tool(::print, "Prints a text"),
+]
+log.info(tools[0].description, tools[0].schema)
+log.info("isReadOnly", [tools[0].isReadOnly, tools[1].isReadOnly, tools[2].isReadOnly])
+show(tools[0], "{\"point\": {\"x\": 2, \"y\": 3}, \"times\": 4}")
+show(tools[0], "{\"point\": {\"x\": 2, \"y\": 3}}")
+show(tools[0], "{\"point\": {\"x\": 2}}")
+show(tools[1], "{\"name\": \"Ana\"}")
+show(tools[1], "[]")
+show(tools[2], "{\"text\": \"a\"}")
+
+# The value of mcp.tool is a function too.
+const make = mcp.tool
+show(make(::invert, ""), "{\"n\": 8}")
+show(make(::invert, ""), "{\"n\": 0}")

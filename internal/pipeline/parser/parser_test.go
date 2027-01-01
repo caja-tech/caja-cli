@@ -4,6 +4,7 @@ import (
 	"caja-cli/internal/pipeline/ast"
 	"caja-cli/internal/pipeline/lexer"
 	"caja-cli/internal/text"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -73,7 +74,7 @@ func TestOperatorPrecedenceParsing(t *testing.T) {
 		},
 		{
 			name:     "Logical operators left-to-right",
-			input:    "true and false or true xor false",
+			input:    "((true and false) or true) xor false",
 			expected: "(((true and false) or true) xor false)",
 		},
 	}
@@ -1521,6 +1522,36 @@ func TestTrailingBlockCallParsing(t *testing.T) {
 			input:    "workflow(\"Purchase Approval\") {\nstate(\"Pending\") {\ntransition(\"Approved\")\n}\n}",
 			expected: "workflow(\"Purchase Approval\", [state(\"Pending\", [transition(\"Approved\")])])",
 		},
+		{
+			name:     "Block without parentheses",
+			input:    "rules {\nrule(a)\nrule(b)\n}",
+			expected: "rules([rule(a), rule(b)])",
+		},
+		{
+			name:     "Nested blocks without parentheses",
+			input:    "column {\nrow { text }\nrow() { text }\n}",
+			expected: "column([row([text]), row([text])])",
+		},
+		{
+			name:     "Empty block without parentheses",
+			input:    "foo {}",
+			expected: "foo([])",
+		},
+		{
+			name:     "Block without parentheses on a property",
+			input:    "ui.column {\nbar()\n}",
+			expected: "(ui.column)([bar()])",
+		},
+		{
+			name:     "Block without parentheses after type arguments",
+			input:    "f::<Number> {\n1\n}",
+			expected: "f::<Number>([1])",
+		},
+		{
+			name:     "A name with a capital is still a struct",
+			input:    "foo { Config { retries: 3 } }",
+			expected: "foo([Config {retries: 3}])",
+		},
 	}
 
 	runTestScenarios(t, tests)
@@ -1529,11 +1560,118 @@ func TestTrailingBlockCallParsing(t *testing.T) {
 // TestTrailingBlockCallErrors verifies that non-expression statements inside
 // a trailing block are rejected, and that the pre-existing struct-literal
 // error path for invalid left-hand sides is unaffected.
+func TestShapes(t *testing.T) {
+	for source, want := range map[string][]string{
+		"::Order":                      {"::Order"},
+		"::shop.Order":                 {"::shop.Order"},
+		"::Box::<Number>":              {"::Box::<Number>"},
+		"::shop.Box::<[Number], Date>": {"::shop.Box::<[Number], Date>"},
+		"(::Order).name":               {"(::Order.name)"},
+		"x\n::Order":                   {"x", "::Order"},
+		"f(1)\n::Order\n::pay":         {"f(1)", "::Order", "::pay"},
+		"f::<Number>(1)":               {"f::<Number>(1)"},
+	} {
+		p := New(lexer.New(source))
+		program := p.Parse()
+		if p.HasErrors() {
+			t.Errorf("%q: %v", source, p.Errors())
+			continue
+		}
+		var got []string
+		for _, statement := range program.Statements {
+			got = append(got, statement.(*ast.ExpressionStatement).Expression.String())
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%q is %q, want %q", source, got, want)
+		}
+	}
+}
+
+func TestAnnotations(t *testing.T) {
+	p := New(lexer.New(`@a("x", n: -1)
+@shop.b()
+private type T struct {
+	@a("y")
+	const x Number
+	@a("z") y [Number]
+	z Number
+}
+@a("f") const f = fn() { }
+@a("g")
+
+# A comment can be between them.
+let g = fn() { }
+@a("u")
+union U = T | T
+@a("e")
+enum E { X = "x" }
+@a("d")
+define D constraints Number with: fn(n: Number) -> Boolean { return true }
+f()`))
+	program := p.Parse()
+	if p.HasErrors() {
+		t.Fatal(p.Errors())
+	}
+	texts := func(annotations []*ast.Annotation) string {
+		var texts []string
+		for _, annotation := range annotations {
+			texts = append(texts, annotation.String())
+		}
+		return strings.Join(texts, " ")
+	}
+	typ := program.Statements[0].(*ast.TypeAliasStatement)
+	fields := typ.StructDefinition.Fields
+	if !typ.IsPrivate || !fields[0].IsConstant {
+		t.Error("the annotations hide 'private' or 'const'")
+	}
+	for i, test := range []struct{ got, want string }{
+		{texts(typ.Annotations), `@a("x", n: (-1)) @(shop.b)()`},
+		{texts(fields[0].Annotations), `@a("y")`},
+		{texts(fields[1].Annotations), `@a("z")`},
+		{texts(fields[2].Annotations), ""},
+		{texts(program.Statements[1].(*ast.ConstStatement).Annotations), `@a("f")`},
+		{texts(program.Statements[2].(*ast.LetStatement).Annotations), `@a("g")`},
+		{texts(program.Statements[3].(*ast.UnionStatement).Annotations), `@a("u")`},
+		{texts(program.Statements[4].(*ast.EnumStatement).Annotations), `@a("e")`},
+		{texts(program.Statements[5].(*ast.TypeConstraintStatement).Annotations), `@a("d")`},
+	} {
+		if test.got != test.want {
+			t.Errorf("%d: got %s, want %s", i, test.got, test.want)
+		}
+	}
+}
+
+func TestDefaultValues(t *testing.T) {
+	p := New(lexer.New(`let f = fn<T>(a: T, b: Number = 1 + 2, c: [T] = [a]) -> T { return a }`))
+	program := p.Parse()
+	if p.HasErrors() {
+		t.Fatal(p.Errors())
+	}
+	function := program.Statements[0].(*ast.LetStatement).Value.(*ast.FunctionLiteral)
+	for i, want := range []string{"a: T", "b: Number = (1 + 2)", "c: [T] = [a]"} {
+		if got := function.Parameters[i].String(); got != want {
+			t.Errorf("parameter %d is %q, want %q", i, got, want)
+		}
+	}
+	defaults := ast.Defaults(function)
+	if len(defaults) != 2 {
+		t.Fatalf("got %d defaults, want 2", len(defaults))
+	}
+	for i, want := range []string{"f.b", "f.c"} {
+		computed := defaults[i].Value.(*ast.FunctionLiteral)
+		if defaults[i].Name.Value != want || len(computed.Parameters) != i+1 || len(computed.TypeParameters) != 1 {
+			t.Errorf("default %d is %s with %d parameters", i, defaults[i].Name.Value, len(computed.Parameters))
+		}
+	}
+}
+
 func TestTrailingBlockCallErrors(t *testing.T) {
 	tests := []string{
 		"foo() {\nlet x = 1\n}", // let statement inside block
 		"foo() {\nreturn 1\n}",  // return statement inside block
 		"foo() {\nx = 1\n}",     // assignment inside block
+		"foo {\nlet x = 1\n}",   // the same without parentheses
+		"foo\n{ 1 }",            // a block starts on the line of its name
 		"(1 + 2) { x: 1 }",      // regression: non-identifier left is still invalid
 	}
 

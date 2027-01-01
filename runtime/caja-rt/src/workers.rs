@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::mpsc::Sender;
 use std::thread::{Builder, JoinHandle};
 
-use crate::host::{Host, Shared};
+use crate::host::{Host, Shared, standard_output};
 use crate::http::{Event, Network};
 use crate::interpreter::{self, Limits};
 use crate::parcel::{Packer, Parcel, Place};
@@ -24,6 +24,29 @@ pub struct Threads {
     pub text: Arc<str>,
 }
 
+/// How many threads a server may use for its requests. Without it, as many as
+/// the machine can run at the same time.
+const THREADS_VARIABLE: &str = "CAJA_THREADS";
+const MOST_THREADS: usize = 256;
+
+/// How many threads a server gets.
+pub fn thread_count() -> Result<usize, String> {
+    match std::env::var(THREADS_VARIABLE) {
+        Ok(chosen) if !chosen.is_empty() => {
+            let count = chosen.parse().ok();
+            count
+                .filter(|count| (1..=MOST_THREADS).contains(count))
+                .ok_or_else(|| {
+                    format!("{THREADS_VARIABLE} has to be from 1 to {MOST_THREADS}: '{chosen}'")
+                })
+        }
+        _ => {
+            let count = std::thread::available_parallelism();
+            Ok(count.map_or(1, |count| count.get().min(MOST_THREADS)))
+        }
+    }
+}
+
 /// What a thread needs to answer requests.
 pub struct Order {
     parcel: Parcel,
@@ -35,7 +58,15 @@ pub struct Order {
 impl Order {
     /// Finds everything that these handlers can reach. `None` if they can't
     /// run at the same time, because they could change it or see it change.
-    pub fn new(program: &Program, globals: &[Value], handlers: &[Value]) -> Option<Order> {
+    ///
+    /// If another task than the first one starts the server, the first one goes
+    /// on. Then a variable has to be one that gets its value only once.
+    pub fn new(
+        program: &Program,
+        globals: &[Value],
+        handlers: &[Value],
+        is_main: bool,
+    ) -> Option<Order> {
         if stores_later(program) {
             return None;
         }
@@ -49,9 +80,15 @@ impl Order {
             for op in &program.functions[function].code {
                 match op {
                     Op::LoadGlobal(_, global) if places[*global].is_none() => {
+                        if !is_main && !is_final(program, globals, *global) {
+                            return None;
+                        }
                         places[*global] = Some(packer.add(&globals[*global])?);
                     }
-                    Op::StoreGlobal(..) | Op::System(_, SystemCall::Serve, _) => return None,
+                    Op::StoreGlobal(..)
+                    | Op::System(_, SystemCall::Serve | SystemCall::Offer, _) => {
+                        return None;
+                    }
                     op => op
                         .function()
                         .into_iter()
@@ -77,6 +114,13 @@ impl Order {
         let handlers = self.handlers.iter().map(|place| values[*place].clone());
         (globals, handlers.collect())
     }
+}
+
+/// Whether a variable has its value, and nothing gives it another one.
+fn is_final(program: &Program, globals: &[Value], global: usize) -> bool {
+    let code = program.functions.iter().flat_map(|f| &f.code);
+    let stores = code.filter(|op| matches!(op, Op::StoreGlobal(g, _) if *g == global));
+    !matches!(globals[global], Value::Unset) && stores.count() == 1
 }
 
 /// Whether anything could give a variable of the program a value while its
@@ -133,7 +177,7 @@ impl Workers {
             let work = move || {
                 let _exit = ExitOnPanic;
                 let program = verify::load(&text).expect("it was loaded before");
-                let mut output = std::io::stdout();
+                let mut output = standard_output(&program);
                 let host = Host::with_shared(&mut output, shared);
                 interpreter::answer_requests(&program, host, limits, &order, network)
             };

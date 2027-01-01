@@ -72,7 +72,11 @@ func (a *Analyzer) setPresent(name string, isPresent bool) {
 // doesn't meet it becomes nil.
 func (a *Analyzer) noteAssigned(name string, variable, value symbol.Symbol) {
 	a.assignments++
-	isPresent := value.Type() != environment.ANY_OBJ && value.Type() != environment.NULL_OBJ
+	isPresent := true
+	switch value.Type() {
+	case environment.ANY_OBJ, environment.GENERIC_OBJ, environment.NULL_OBJ:
+		isPresent = false // a type parameter can stand for Number?, too
+	}
 	if _, isNullable := value.(*symbol.NullableSymbol); isNullable {
 		isPresent = false
 	}

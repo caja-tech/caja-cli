@@ -1,0 +1,17 @@
+import "log"
+import "restart"
+import "shared"
+
+# Without caja run --watch, there is no program that takes over, so nothing is
+# kept or said.
+const count = shared.new(0)
+log.info("before", restart.kept("counts"))
+restart.keep("counts", "1")
+restart.replace("counts", ["2", "3"])
+restart.tell("nobody reads this")
+log.info("after", restart.kept("counts"))
+let counted = shared.update(count, fn(old: Number) -> Number {
+	restart.keep("counts", "${old + 1}")
+	return old + 1
+})
+log.info("counted", counted)

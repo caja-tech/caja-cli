@@ -1,0 +1,18 @@
+import "log"
+import { annotation } from "reflection"
+import "./lib/notes"
+import "./lib/rooms"
+import { Room, price } from "./lib/rooms"
+# It has the name of a type in the other module.
+@notes.note("Here")
+type Kind struct { n Number }
+type Note struct { n Number }
+const text = fn(found: notes.Note?) -> String {
+	if (found == nil) { return "none" }
+	return found.text
+}
+log.info("by name", [text(annotation::<notes.Note>(::Room)), text(annotation::<notes.Note>(::price))])
+log.info("by module", [text(annotation::<notes.Note>(::rooms.Room)), text(annotation::<notes.Note>(::rooms.Kind)), text(annotation::<notes.Note>(::rooms.price))])
+log.info("field", text(annotation::<notes.Note>((::Room).fields[0])))
+log.info("the same name", text(annotation::<notes.Note>(::Kind)))
+log.info("another Note", annotation::<Note>(::Room))

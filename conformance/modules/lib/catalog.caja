@@ -1,0 +1,6 @@
+type Product struct {
+	name String
+	price Number
+}
+enum Color { Red = "red", Blue = "blue" }
+const total = fn(product: Product, count: Number = 1) -> Number { return product.price * count }

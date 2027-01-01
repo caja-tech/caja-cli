@@ -1,0 +1,10 @@
+import "options"
+import "log"
+
+# Nobody gave this program a file. options_test.go has the other cases.
+const read = fn(text: String?) -> String {
+	if (text == nil) { return "nothing" }
+	return text
+}
+log.info("data", read(options.file("data")))
+log.info("start with", read(options.file("start-with")))

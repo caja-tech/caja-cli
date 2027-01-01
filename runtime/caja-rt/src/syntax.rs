@@ -2,7 +2,7 @@
 //! but not what it means; `verify` checks that.
 
 use std::fmt;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::number::Number;
 use crate::time::Date;
@@ -48,32 +48,38 @@ pub enum Type {
     Any,
     /// No value. Only valid as a return type.
     Nothing,
-    Array(Rc<Type>),
+    Array(Arc<Type>),
     /// Keys and values.
-    Map(Rc<Type>, Rc<Type>),
+    Map(Arc<Type>, Arc<Type>),
     /// Never holds another `Nullable`, or `Any`.
-    Nullable(Rc<Type>),
+    Nullable(Arc<Type>),
     /// A struct or a union.
-    Named(Rc<str>),
+    Named(Arc<str>),
     /// Parameters and result.
-    Function(Rc<[Type]>, Rc<Type>),
+    Function(Arc<[Type]>, Arc<Type>),
     /// A variable shared with closures. Only a register can have this type or
     /// the next, never a part of another type.
-    Cell(Rc<Type>),
+    Cell(Arc<Type>),
     /// A reactive variable.
-    Active(Rc<Type>),
+    Active(Arc<Type>),
     /// Something that finishes later. It can hold `Nothing`.
-    Task(Rc<Type>),
+    Task(Arc<Type>),
+    /// Shared memory. As with a variable, no other type can have it.
+    Shared(Arc<Type>),
     Router,
     Client,
     Limiter,
+    Tools,
     Pass,
 }
 
 impl Type {
     /// Whether this is the type of a Caja value, and not of a variable.
     pub fn is_value(&self) -> bool {
-        !matches!(self, Type::Nothing | Type::Cell(_) | Type::Active(_))
+        !matches!(
+            self,
+            Type::Nothing | Type::Cell(_) | Type::Active(_) | Type::Shared(_)
+        )
     }
 }
 
@@ -106,9 +112,11 @@ impl fmt::Display for Type {
             Type::Cell(inner) => write!(f, "Cell<{inner}>"),
             Type::Active(inner) => write!(f, "Active<{inner}>"),
             Type::Task(inner) => write!(f, "Task<{inner}>"),
+            Type::Shared(inner) => write!(f, "Shared<{inner}>"),
             Type::Router => f.write_str("Router"),
             Type::Client => f.write_str("Client"),
             Type::Limiter => f.write_str("Limiter"),
+            Type::Tools => f.write_str("Tools"),
             Type::Pass => f.write_str("Pass"),
         }
     }
@@ -120,9 +128,23 @@ pub struct Module {
     pub needs: Vec<String>,
     /// The entry function's name and the line that names it.
     pub entry: Option<(usize, String)>,
+    /// The function that answers questions, with its line.
+    pub oracle: Option<(usize, String)>,
+    /// Why the program can't be asked: what it does, and where.
+    pub refusals: Vec<Refusal>,
+    /// The files that whoever starts the program can name.
+    pub options: Vec<String>,
     pub types: Vec<TypeDeclaration>,
     pub globals: Vec<Variable>,
     pub functions: Vec<Function>,
+}
+
+/// An effect that a program can't have while it answers questions.
+#[derive(Debug)]
+pub struct Refusal {
+    pub effect: String,
+    pub file: usize,
+    pub line: u32,
 }
 
 #[derive(Debug)]
@@ -134,7 +156,8 @@ pub struct TypeDeclaration {
 
 #[derive(Debug)]
 pub enum Definition {
-    Struct(Vec<Variable>),
+    /// Only the first ones are shown: the others are hidden.
+    Struct(Vec<Variable>, usize),
     /// The names of its structs.
     Union(Vec<String>),
 }
@@ -241,7 +264,7 @@ enum Token {
     Word(String),
     Register(String),
     Global(String),
-    Text(Rc<str>),
+    Text(Arc<str>),
     Number(Number),
     Symbol(char),
     Arrow,
@@ -450,10 +473,10 @@ impl Cursor {
         }
         let inner = |cursor: &mut Cursor| match cursor.nested_type(depth + 1)? {
             Type::Nothing => error(cursor.line, "Nothing is only valid as a return type"),
-            ty @ (Type::Cell(_) | Type::Active(_)) => {
+            ty @ (Type::Cell(_) | Type::Active(_) | Type::Shared(_)) => {
                 error(cursor.line, format!("{ty} can't be part of another type"))
             }
-            ty => Ok(Rc::new(ty)),
+            ty => Ok(Arc::new(ty)),
         };
         let mut ty = match self.tokens.next() {
             Some(Token::Word(word)) => match word.as_str() {
@@ -467,6 +490,7 @@ impl Cursor {
                 "Router" => Type::Router,
                 "Client" => Type::Client,
                 "Limiter" => Type::Limiter,
+                "Tools" => Type::Tools,
                 "Pass" => Type::Pass,
                 "Nothing" => Type::Nothing,
                 "fn" => {
@@ -480,19 +504,20 @@ impl Cursor {
                         ty => return error(self.line, format!("a function can't return {ty}")),
                     };
                     let parameters = parameters.iter().map(|ty| (**ty).clone()).collect();
-                    Type::Function(parameters, Rc::new(result))
+                    Type::Function(parameters, Arc::new(result))
                 }
-                "Cell" | "Active" if self.eat(&Token::Symbol('<')) => {
+                "Cell" | "Active" | "Shared" if self.eat(&Token::Symbol('<')) => {
                     let value = inner(self)?;
                     self.symbol('>')?;
                     match word.as_str() {
                         "Cell" => Type::Cell(value),
+                        "Shared" => Type::Shared(value),
                         _ => Type::Active(value),
                     }
                 }
                 "Task" if self.eat(&Token::Symbol('<')) => {
                     let result = if self.eat(&Token::Word("Nothing".to_string())) {
-                        Rc::new(Type::Nothing)
+                        Arc::new(Type::Nothing)
                     } else {
                         inner(self)?
                     };
@@ -523,10 +548,10 @@ impl Cursor {
             ty = match ty {
                 Type::Nothing => return error(self.line, "Nothing is only valid as a return type"),
                 Type::Any | Type::Nullable(_) => ty,
-                Type::Cell(_) | Type::Active(_) => {
+                Type::Cell(_) | Type::Active(_) | Type::Shared(_) => {
                     return error(self.line, format!("{ty} can't be nullable"));
                 }
-                ty => Type::Nullable(Rc::new(ty)),
+                ty => Type::Nullable(Arc::new(ty)),
             };
         }
         Ok(ty)
@@ -832,17 +857,51 @@ fn read_directive(
                 return error(line, "the entry function is already set");
             }
         }
+        ".oracle" => {
+            let name = cursor.global()?;
+            if module.oracle.replace((line, name)).is_some() {
+                return error(line, "the oracle is already set");
+            }
+        }
+        ".refuse" => {
+            let effect = cursor.word("an effect")?;
+            let (file, at) = (cursor.index()? as usize, cursor.index()?);
+            if file >= module.files.len() {
+                return error(line, format!("unknown file {file}"));
+            }
+            module.refusals.push(Refusal {
+                effect,
+                file,
+                line: at,
+            });
+        }
+        ".option" => match cursor.tokens.next() {
+            Some(Token::Text(name)) => module.options.push(name.to_string()),
+            found => return cursor.unexpected(found, "the name of an option"),
+        },
         ".type" => {
             let kind = cursor.word("'struct' or 'union'")?;
             let name = cursor.word("a type name")?;
             let definition = match kind.as_str() {
-                "struct" => Definition::Struct(cursor.list(['{', '}'], |cursor| {
-                    let name = cursor.word("a field name")?;
-                    if name.contains('.') {
-                        return error(line, format!("invalid field name '{name}'"));
-                    }
-                    cursor.typed(name)
-                })?),
+                "struct" => {
+                    let (mut shown, mut has_hidden) = (0, false);
+                    let fields = cursor.list(['{', '}'], |cursor| {
+                        let mut name = cursor.word("a field name")?;
+                        if name == "hidden" && !cursor.at(&Token::Symbol(':')) {
+                            has_hidden = true;
+                            name = cursor.word("a field name")?;
+                        } else if has_hidden {
+                            return error(line, "a hidden field must come after the others");
+                        } else {
+                            shown += 1;
+                        }
+                        if name.contains('.') {
+                            return error(line, format!("invalid field name '{name}'"));
+                        }
+                        cursor.typed(name)
+                    })?;
+                    Definition::Struct(fields, shown)
+                }
                 "union" => {
                     cursor.symbol('=')?;
                     let mut variants = vec![cursor.word("a struct")?];

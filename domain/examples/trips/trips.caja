@@ -1,0 +1,185 @@
+import "array"
+import "date"
+import "map"
+import { description, domain, concepts, concept, rules, rule, laws, law, actions, action, generators, generator, exposeMCP } from "@caja/domain"
+
+@description("Somebody who goes on a trip")
+type Traveler struct {
+	name String
+	birthday Date
+}
+
+@description("A trip that a customer has booked")
+type Trip struct {
+	destination String
+	bookedOn Date
+	departure Date
+	@description("The day of the way back")
+	homecoming Date
+	travelers [Traveler]
+	@description("In euros, for one adult and the whole trip")
+	adultPrice Number
+}
+
+# ---------------------------------------------------------------------
+# Ages
+# ---------------------------------------------------------------------
+
+@description("How old a traveler is on some day, in whole years")
+const ageOn = fn(traveler: Traveler, day: Date) -> Number {
+	let years = date.year(day) - date.year(traveler.birthday)
+	let hadBirthday = date.month(day) > date.month(traveler.birthday) or (date.month(day) == date.month(traveler.birthday) and date.day(day) >= date.day(traveler.birthday))
+	return if (hadBirthday) { years } else { years - 1 }
+}
+
+const adultAge = 18
+
+private const countAdult = fn(traveler: Traveler, day: Date) -> Number {
+	return if (ageOn(traveler, day) >= adultAge) { 1 } else { 0 }
+}
+
+private const sum = fn(numbers: [Number], total: Number = 0) -> Number {
+	if (array.len(numbers) == 0) { return total }
+	return sum(array.tail(numbers), total + numbers[0])
+}
+
+# ---------------------------------------------------------------------
+# Rules
+# ---------------------------------------------------------------------
+
+@description("The way back is after the departure, at least one night later")
+const lastsANight = fn(trip: Trip) -> Boolean { return trip.homecoming > trip.departure }
+
+@description("A trip is booked before the day it starts")
+const isBookedBefore = fn(trip: Trip) -> Boolean { return trip.bookedOn < trip.departure }
+
+@description("1 to 9 people go on a trip")
+const hasTravelers = fn(trip: Trip) -> Boolean {
+	return array.len(trip.travelers) >= 1 and array.len(trip.travelers) <= 9
+}
+
+@description("Children don't travel alone: somebody is at least 18 on the day of departure")
+const hasAdult = fn(trip: Trip) -> Boolean {
+	return sum(trip.travelers |>> countAdult(trip.departure)) > 0
+}
+
+@description("The price isn't negative")
+const hasPrice = fn(trip: Trip) -> Boolean { return trip.adultPrice >= 0 }
+
+private const areBorn = fn(travelers: [Traveler], day: Date) -> Boolean {
+	if (array.len(travelers) == 0) { return true }
+	return travelers[0].birthday <= day and areBorn(array.tail(travelers), day)
+}
+
+@description("Everybody is born before the trip starts, or on that day")
+const everybodyIsBorn = fn(trip: Trip) -> Boolean { return areBorn(trip.travelers, trip.departure) }
+
+# ---------------------------------------------------------------------
+# The law
+# ---------------------------------------------------------------------
+
+private type Stay struct {
+	from Date
+	to Date
+}
+
+private const isFree = fn(stays: [Stay], trip: Trip) -> Boolean {
+	if (array.len(stays) == 0) { return true }
+	if (stays[0].from < trip.homecoming and trip.departure < stays[0].to) { return false }
+	return isFree(array.tail(stays), trip)
+}
+
+private const keyOf = fn(traveler: Traveler) -> String { return "${traveler.birthday} ${traveler.name}" }
+
+# Compares a trip only with others of the same person, not with all trips.
+private const areFree = fn(trips: [Trip], place: Number, stays: map[String][Stay]) -> Boolean {
+	if (array.len(trips) == 0) { return true }
+	let trip = trips[0]
+	if (place == array.len(trip.travelers)) { return areFree(array.tail(trips), 0, stays) }
+	let key = keyOf(trip.travelers[place])
+	let next = stays
+	if (!map.containsKey(next, key)) { next[key] = [] }
+	if (!isFree(next[key], trip)) { return false }
+	next[key] = array.push(next[key], Stay { from: trip.departure, to: trip.homecoming })
+	return areFree(trips, place + 1, next)
+}
+
+@description("Nobody is on two trips at the same time, or twice on one. Coming home and leaving again on the same day is fine")
+const nobodyIsInTwoPlaces = fn(trips: [Trip]) -> Boolean { return areFree(trips, 0, {}) }
+
+# ---------------------------------------------------------------------
+# Actions
+# ---------------------------------------------------------------------
+
+@description("What a traveler pays: nothing under 2 years, half under 12, otherwise all. The age on the day of departure counts")
+const priceFor = fn(traveler: Traveler, trip: Trip) -> Number {
+	let age = ageOn(traveler, trip.departure)
+	return if (age < 2) { 0 } else if (age < 12) { trip.adultPrice / 2 } else { trip.adultPrice }
+}
+
+@description("What the whole trip costs, in euros")
+const totalPrice = fn(trip: Trip) -> Number { return sum(trip.travelers |>> priceFor(trip)) }
+
+const nights = fn(trip: Trip) -> Number { return date.diffDays(trip.departure, trip.homecoming) }
+
+@description("What a customer gets back, in euros: everything until 30 days before the departure, half until 14 days, a quarter until 7 days, then nothing")
+const refund = fn(trip: Trip, cancelledOn: Date) -> Number {
+	let days = date.diffDays(cancelledOn, trip.departure)
+	let part = if (days >= 30) { 1 } else if (days >= 14) { 0.5 } else if (days >= 7) { 0.25 } else { 0 }
+	return totalPrice(trip) * part
+}
+
+# ---------------------------------------------------------------------
+# Samples
+# ---------------------------------------------------------------------
+
+private const makeTraveler = fn(seed: Number) -> Traveler {
+	return Traveler { name: "Traveler ${seed}", birthday: date.new(1950 + seed * 37 % 75, 1 + seed % 12, 1 + seed % 28) }
+}
+
+private const makeChild = fn(seed: Number) -> Traveler {
+	return Traveler { name: "Child ${seed}", birthday: date.new(2015 + seed % 8, 6, 15) }
+}
+
+const makeTrip = fn(seed: Number) -> Trip {
+	let departure = date.addDays('2026-01-01', seed * 13 % 365)
+	return Trip {
+		destination: ["Lisbon", "Oslo", "Rome"][seed % 3],
+		bookedOn: date.addDays(departure, -(seed * 7 % 200)),
+		departure: departure,
+		homecoming: date.addDays(departure, seed * 5 % 15),
+		travelers: if (seed % 5 == 0) { [makeChild(seed)] } else { [makeTraveler(seed), makeTraveler(seed + 1)] },
+		adultPrice: 100 + seed * 31 % 900,
+	}
+}
+
+@description("Trips that customers book: what they cost, and what they get back")
+const trips = domain("Trips") {
+	concepts {
+		concept(::Trip)
+		concept(::Traveler)
+	}
+	rules {
+		rule(::lastsANight)
+		rule(::isBookedBefore)
+		rule(::hasTravelers)
+		rule(::hasAdult)
+		rule(::hasPrice)
+		rule(::everybodyIsBorn)
+	}
+	laws { law(::nobodyIsInTwoPlaces) }
+	actions {
+		action(::ageOn)
+		action(::priceFor)
+		action(::totalPrice)
+		action(::nights)
+		action(::refund)
+	}
+	generators {
+		generator(::makeTrip)
+		generator(::makeTraveler)
+	}
+}
+
+# Each agent starts this program for itself.
+exposeMCP(trips)

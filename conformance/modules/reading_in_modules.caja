@@ -1,0 +1,10 @@
+import "log"
+import "./lib/pricing"
+import { cost, Item } from "./lib/pricing"
+let good = "{\"item\":{\"name\":\"tea\",\"price\":3},\"count\":2}"
+log.info("by module", (::pricing.cost).call(good))
+log.info("by name", (::cost).call(good))
+log.info("constraint", (::cost).call("{\"item\":{\"name\":\"tea\",\"price\":0},\"count\":2}"))
+# Its own Item, with other fields.
+type Local struct { item Item }
+log.info("inside", (::Local).read("{\"item\":{\"name\":\"tea\",\"price\":3}}"))

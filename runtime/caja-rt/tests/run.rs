@@ -175,6 +175,21 @@ fn verifier_rejects_invalid_programs() {
             "unknown instruction 'add' or wrong operands",
         ),
         (
+            in_main("  lt %b, %n, %s\n  ret"),
+            10,
+            "expected Number, found String",
+        ),
+        (
+            in_main("  lt %b, %s, %n\n  ret"),
+            10,
+            "expected String, found Number",
+        ),
+        (
+            in_main("  ge %b, %b, %b\n  ret"),
+            10,
+            "expected Number, found Boolean",
+        ),
+        (
             in_main("  neg %n, %n\n  ret"),
             10,
             "%n may be read before it is assigned",

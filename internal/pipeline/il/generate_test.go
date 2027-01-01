@@ -283,8 +283,8 @@ func TestGenerateRejectsWhatItCannotCompile(t *testing.T) {
 		}
 	}
 	for source, want := range map[string]string{
-		"import \"string\"\nlet a = string.format(\"%x\", 1)\n": "invalid format '%x': it needs exactly one of %s, %v, %d, %f and %t (pricing.caja:2)",
-		"let add = fn<T>(a: T, b: T) -> T { return a + b }\n":   "can't add these values: whether they are numbers or text isn't known here (pricing.caja:1)",
+		"import \"string\"\nlet a = string.format(\"%x\", 1)\n":                                                                                   "invalid format '%x': it needs exactly one of %s, %v, %d, %f and %t (pricing.caja:2)",
+		"import \"http\"\nlet j = http.parseJSON(\"{}\")\nlet a = j[\"x\"] + j[\"y\"]\n":                                                          "can't add these values: whether they are numbers or text isn't known here (pricing.caja:3)",
 		"import \"map\"\ntype K struct {\n\tkey fn() -> String\n}\nlet k = K { key: fn() -> String { return \"\" } }\nlet a = map.keys({k: 1})\n": "map.keys can't return the keys of this map: it only keeps the text that each pricing.K gives as its key (pricing.caja:6)",
 	} {
 		_, err := generate(t, source)

@@ -5,11 +5,12 @@
 
 pub mod client;
 mod files;
+pub mod guard;
 pub mod limits;
 mod redis;
 pub mod routes;
 pub mod server;
-mod stop;
+pub mod stop;
 mod wire;
 
 use std::collections::VecDeque;
@@ -17,6 +18,9 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
 use limits::Decision;
+
+use crate::mcp;
+use crate::memory::Update;
 
 /// Names and values, in the order they were sent.
 pub type Headers = Vec<(String, String)>;
@@ -48,6 +52,14 @@ pub enum Event {
         request: Request,
         reply: Sender<Response>,
     },
+    /// The call of a tool, as `Request` for a server that agents use.
+    Call {
+        server: usize,
+        tool: usize,
+        call: mcp::Call,
+        limit: Duration,
+        pending: server::Pending,
+    },
     /// The answer to the client's request with this number, or `None` if there
     /// was a problem on the way.
     Answer {
@@ -56,6 +68,8 @@ pub enum Event {
     },
     /// What a limiter that asked Redis says about the request with this number.
     Decision { number: u64, decision: Decision },
+    /// The task with this number may change a shared value now.
+    Turn { number: u64, update: Update },
     /// The program was asked to stop, so this server takes no more requests.
     /// It gave up waiting for the answers to the unfinished ones.
     Stopped { server: usize, unfinished: usize },

@@ -80,6 +80,10 @@ func GuaranteesRecursiveCall(node Node, targetName string) bool {
 		return GuaranteesRecursiveCall(n.Expression, targetName)
 
 	case *InfixExpression:
+		if n.Operator == "and" || n.Operator == "or" {
+			// The right side only runs if the left one doesn't decide.
+			return GuaranteesRecursiveCall(n.Left, targetName)
+		}
 		return GuaranteesRecursiveCall(n.Left, targetName) || GuaranteesRecursiveCall(n.Right, targetName)
 
 	case *FunctionLiteral:

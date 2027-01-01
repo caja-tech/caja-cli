@@ -1,0 +1,87 @@
+import "log"
+import "reflection"
+enum Level { Low = "low", High = "high" }
+type Description struct { text String }
+type Review struct {
+	level Level
+	owners [String]
+	limit Number
+	since Date?
+}
+type Mark struct { }
+const description = fn(text: String) -> Description { return Description { text: text } }
+# An annotation is an ordinary call, with default values and named arguments.
+const review = fn(level: Level, owners: [String] = ["nobody"], limit: Number = 10, since: Date? = nil) -> Review {
+	return Review { level: level, owners: owners, limit: limit, since: since }
+}
+const prefix = "about "
+const about = fn(name: String) -> Description { return description(prefix + name) }
+const mark = fn() -> Mark { return Mark { } }
+@description("Something for sale")
+@review(Level.High, since: '2026-01-02')
+@mark()
+private type Product struct {
+	@description("In euros")
+	@review(Level.Low, ["Ana", "Bo"], limit: -1)
+	price Number
+	name String
+	@about("stock")
+	const stock Number
+}
+@description("Under 1")
+define Discount constraints Number with: fn(n: Number) -> Boolean { return n < 1 }
+@about("sizes")
+enum Size { Small = "s", Big = "b" }
+type Cat struct { @description("How it's called") name String }
+type Dog struct { name String }
+@description("An animal")
+union Pet = Cat | Dog
+@description("Another name")
+type Item Product
+@description("A list")
+type Box<T> struct {
+	@description("What is in it")
+	items [T]
+}
+@description("Never read, but allowed")
+const limit = 5
+@description("Adds")
+let add = fn(a: Number, b: Number = limit) -> Number { return a + b }
+@mark()
+const plain = fn() -> Number {
+	# This one is another function than the one above.
+	const add = fn(a: Number) -> Number { return a }
+	return if (reflection.annotation::<Description>(::add) == nil) { 0 } else { 1 }
+}
+const show = fn(found: Description?) -> String {
+	if (found == nil) { return "none" }
+	return found.text
+}
+log.info("type", show(reflection.annotation::<Description>(::Product)))
+log.info("defaults", reflection.annotation::<Review>(::Product))
+log.info("without fields", reflection.annotation::<Mark>(::Product))
+log.info("constraint", show(reflection.annotation::<Description>(::Discount)))
+log.info("enum", show(reflection.annotation::<Description>(::Size)))
+log.info("union", show(reflection.annotation::<Description>(::Pet)))
+log.info("alias", show(reflection.annotation::<Description>(::Item)))
+log.info("generic", show(reflection.annotation::<Description>(::Box::<Number>)))
+log.info("function", show(reflection.annotation::<Description>(::add)))
+log.info("none", show(reflection.annotation::<Description>(::Dog)))
+log.info("another type", show(reflection.annotation::<Description>(::plain)))
+log.info("inside a function", plain())
+const fields = (::Product).fields
+log.info("fields", [show(reflection.annotation::<Description>(fields[0])), show(reflection.annotation::<Description>(fields[1])), show(reflection.annotation::<Description>(fields[2]))])
+log.info("field", reflection.annotation::<Review>(fields[0]))
+log.info("on one line", show(reflection.annotation::<Description>((::Cat).fields[0])))
+log.info("generic field", show(reflection.annotation::<Description>((::Box::<Date>).fields[0])))
+log.info("parameter", show(reflection.annotation::<Description>((::add).parameters[0])))
+# A library doesn't know which type it gets.
+const describe = fn<T>(shape: reflection.Shape<T>) -> String {
+	return "${shape.name}: ${show(reflection.annotation::<Description>(shape))}"
+}
+log.info("library", [describe(::Product), describe(::Pet)])
+# Annotations are never in what a program shows.
+log.info("shown", fields)
+log.info("schema", (::Cat).schema)
+log.info("built in", show(reflection.annotation::<Description>(reflection.Field { name: "a", kind: "b", id: "c" })))
+log.info("read", (::reflection.Field).read("{\"name\":\"a\",\"kind\":\"b\",\"id\":\"c\"}"))

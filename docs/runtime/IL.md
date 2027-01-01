@@ -33,6 +33,8 @@ Not in version 1: a binary encoding, a JIT, multi-threaded execution, separately
 .file 0 "pricing.caja"         ; source file table
 .needs log                     ; effects the program uses (section 9)
 .entry @main                   ; function to run
+.oracle @main.oracle           ; answers questions, if there are domains
+.refuse log 0 12               ; line 12 of file 0 uses log, so it can't
 
 .type struct pricing.Customer { name: String, age: Number }
 .type union pricing.Payer = pricing.Customer | pricing.Company
@@ -45,11 +47,35 @@ A runtime must refuse a file whose `.il` version it doesn't support.
 
 `caja build` copies the runtime for the target and puts the IL in it, as text. The runtime has a slot in its data: the marker `caja program at` with a zero byte, then where the IL starts in the file, and how many bytes it has, as 64-bit numbers that start with the lowest byte. While the first is 0, the file is only the runtime.
 
-On Linux and Windows, the IL goes after the end of the runtime. On macOS it goes at the end of the last segment, and the file gets a new ad-hoc signature, since Apple silicon only runs signed files. All arguments of such a program are its own.
+On Linux and Windows, the IL goes after the end of the runtime. On macOS it goes at the end of the last segment, and the file gets a new ad-hoc signature, since Apple silicon only runs signed files. All arguments of such a program are its own: they ask a question (see below).
+
+### Questions
+
+A program that uses the package `@caja/domain` can have an oracle: a function that takes a question and returns an answer.
+
+```
+.oracle @main.oracle
+.refuse log 0 12
+.func @main.oracle(%question: String) -> index.Answer
+```
+
+With arguments after the file, as in `caja-rt shop.cajail verify Order '{...}'`, the runtime runs the entry, which makes the domains, and then the oracle. Its result must be a struct with exactly the fields `code: Number, text: String, data: String, notes: String?`: the exit code, the answer for people, the same as JSON, and more for people. The notes go to standard error, because the text can be the content of a file. The question is JSON too:
+
+```
+{"ask":"verify","name":"Order","data":"{...}","count":1,"seed":1,"isInvalid":false,"breaks":null}
+```
+
+`ask` is `describe`, `verify`, `run`, `generate` or `universe`. For the last one, `data` is the text of the file, and the name can be missing. A first argument that begins with `--` is no question, but an option of the program (section 9). The runtime only reads the command line. Everything about domains is in the package, and the compiler writes the oracle, which calls the function `answer` of the package with `@reflection.constants.Domain`.
+
+A question must change nothing. `.refuse` has an effect (section 9), a file and a line: one for each line that the entry or the oracle can reach and that does more than use the clock or random numbers, or prepare something for others, such as a router or tools. If there is any, the runtime names them and doesn't start. While it answers, `mcp.listen` and `http.serve` return at once, and every other `sys` call traps as well.
+
+A rule, an action or a generator is held to that in any program: the compiler refuses one that can reach another `sys` call.
 
 ### Names
 
 Symbols are qualified by module: `@pricing.discount`. The compiler gives each module a unique name, because two files may share a base name. Functions with no name of their own are numbered under their parent: `@pricing.discount.fn1`.
+
+A struct can end with hidden fields, as in `.type struct t.A { name: String, hidden notes: [Any] }`. They are fields like any other, but the text form and JSON leave them out. Two values are still only equal if their hidden fields are too.
 
 A register keeps its Caja variable name (`%total`). Temporaries are numbered (`%1`). When an inner block redeclares a name, the compiler adds a numeric suffix (`%total.2`). A field name never starts with a digit, so `%total.2.price` is the field `price` of `%total.2`.
 
@@ -103,6 +129,7 @@ Only `log` prints. A `return` at the top level ends the script; its value, like 
 | `Task<T>` | Result of `async`. `T` can be `Nothing` |
 | `Cell<T>` | Shared variable, section 8. Never visible in Caja source |
 | `Active<T>` | Reactive variable, section 11 |
+| `Shared<T>` | Shared memory, section 9. Like the two before it, it's never a part of another type |
 | `Any` | Any value; carries its real type at runtime |
 | `Nothing` | No value; only valid as a return type |
 | `pricing.Customer` | Named struct or union |
@@ -146,6 +173,7 @@ Caja has value semantics: after `let b = a`, changing `b` never changes `a`. The
 - `copy`, and every instruction that stores a value or passes it on, shares it and increments its count.
 - If that is the register's **last read**, the value is moved out of it instead. The verifier works this out, so nothing in the file says so.
 - A write to a value with a count above 1 clones that level first.
+- All threads count in the same way, so they can share values without copying them.
 - A value is freed as soon as its count reaches zero. Freeing must not recurse on the native stack, or a long linked structure would crash the runtime.
 
 Moving affects speed only: it lets a value with one owner be changed in place. Caja's `move x` therefore needs no instruction. The analyzer makes sure that it is the last use of `x`, and `move a.b` is an ordinary read, which leaves `a` as it was.
@@ -175,7 +203,7 @@ String literals support `\"`, `\\`, `\n`, `\r`, `\t` and `\u{HEX}`.
 |---|---|
 | `add` `sub` `mul` `div` `mod` `pow` `%d, %a, %b` | Number |
 | `neg %d, %a` | Number |
-| `lt` `le` `gt` `ge` `%d, %a, %b` | Number |
+| `lt` `le` `gt` `ge` `%d, %a, %b` | Two Numbers or two Strings. Strings are ordered by their Unicode code points, so `"Z"` comes before `"a"`, and an empty one before all others |
 | `eq` `ne` `%d, %a, %b` | Any two values, compared by content |
 | `not %d, %a`, `xor %d, %a, %b` | Boolean |
 | `text %d, %a` | Text form of any value (section 12) |
@@ -277,14 +305,19 @@ A built-in is `native` or `sys`, and never both. The split is what makes a progr
 | `rand` | `math.rand` |
 | `fs.read` | `http.folder` |
 | `fs.write` | `doc.write` |
-| `http` | Everything a router, a client or a limiter does |
+| `http` | Everything a router, a client or a limiter does, and `mcp.prepare` and `mcp.respond` |
 | `redis` | `http.limitSharedRate` |
+| `mcp` | `mcp.listen` |
+| `shared` | `shared.new`, `shared.read`, `shared.startUpdate`, `shared.endUpdate` |
+| `options` | `options.file`, `options.refuse` |
+| `program` | `program.fail` |
+| `restart` | `restart.kept`, `restart.keep`, `restart.replace`, `restart.tell` |
 
 The verifier rejects a `sys` call whose effect isn't listed in `.needs`. `.needs` can list more than the program uses.
 
-`caja check` shows the effects of a program, and the source lines that have them, without running it. A line counts if the entry function can lead to it through calls and closures, so an unused function of a module doesn't count. What a function of the compiler does, such as the one for `http.listen`, belongs to the line that uses it. A program whose only effects are `log` and `fs.write` learns nothing from outside, so its result is the same each time.
+`caja check` shows the effects of a program, and the source lines that have them, without running it. A line counts if the entry function can lead to it through calls and closures, so an unused function of a module doesn't count. What a function of the compiler does, such as the one for `http.listen`, belongs to the line that uses it. A program whose only effects are `log`, `fs.write` and `shared` learns nothing from outside, so its result is the same each time.
 
-`Router`, `Client`, `Limiter` and `Pass` are types of their own, with no fields: only the calls in the section on HTTP below use them. Any other value that has a router shares it. `http.Request` and `http.Response` are ordinary structs, which the compiler declares when a program uses them. A program with `.needs http` must declare both, with exactly the fields in the `http` module, since the runtime makes and reads them. The response helpers (`http.ok`, `http.text`, `http.json`, `http.notFound`, `http.badRequest`, `http.serverError`) compile to a `struct` instruction.
+`Router`, `Client`, `Limiter`, `Pass` and `Tools` are types of their own, with no fields: only the calls in the sections on HTTP and on tools below use them. Any other value that has a router shares it. `http.Request` and `http.Response` are ordinary structs, which the compiler declares when a program uses them. A program with `.needs http` must declare both, with exactly the fields in the `http` module, since the runtime makes and reads them. The response helpers (`http.ok`, `http.text`, `http.json`, `http.notFound`, `http.badRequest`, `http.serverError`) compile to a `struct` instruction.
 
 A built-in used as a value, as in `let up = string.toUpper`, becomes a function that calls it. That works for the modules whose functions have a type in the compiler: `string`, `array`, `map`, `math` and `http`, but not `date`, `time` or `log`.
 
@@ -296,6 +329,61 @@ A built-in used as a value, as in `let up = string.toUpper`, becomes a function 
 - `log.export(value)` prints a value as JSON, like `http.toJSON`. With `caja run --export data.csv`, or the variable `CAJA_EXPORT_PATH`, it also adds a row to that CSV file: one cell for each element of an array, otherwise a single cell. Cells hold the text form (section 12). The first value replaces an older file. If the program fails later, the rows before that stay.
 - A file that can't be written traps.
 
+### Shared memory
+
+`Shared<T>` holds one value that all threads of a server have together. They have the same one and not copies, so reading it takes the same time however large it is.
+
+| Call | Effect |
+|---|---|
+| `shared.new(%a)` | Give memory with this value |
+| `shared.read(%s)` | Give the value as it is now. It never waits for an update |
+| `shared.startUpdate(%s)` | Wait until it is this task's turn to change the value, and give the value |
+| `shared.endUpdate(%s, %a)` | Put the new value there, and end the turn |
+
+- `shared.update(s, change)` in Caja is a `shared.startUpdate`, a call of `change`, and a `shared.endUpdate`. Its result is the new value.
+- **Turns** go to the tasks in the order in which they asked, whatever their thread. So no change gets lost, and no function has to run again because another was faster.
+- **Between the two, a task can only compute.** It can ask for the time and random numbers, note something for the next program, and start tasks to help it, but any other `sys` traps. The tasks are held to the same, and so are those that they start. It can only wait for these tasks, and not for one that began before. So nobody waits for a task that waits itself, and two updates can't wait for each other. The compiler already refuses a `change` that names such a function. Only for one that it can't know, such as a parameter, does the program find out while it runs.
+- **If the task ends before** `shared.endUpdate`, by a trap, a time limit or because it was cancelled, the value stays as it was, and it is the next one's turn.
+- An update makes a new value, and whoever has read the old one keeps that. For a list, only the list itself is copied, and not what is in it: about 1 ms for 100,000 elements.
+- In Caja, only a constant at the top level can have this type, and only `shared.read` and `shared.update` can use it. Its value has to be data of a known type: no functions, tasks, routers or `Any`.
+- A trace shows it like other built-ins. A recording doesn't mention it, because a replay does the same.
+
+### The end of a program
+
+`program.fail(%reason)` ends the program with exit code 1 and `error: reason`, without a list of calls. That counts for the whole program, also from a task, a stream or a request to a server.
+
+`program.testFiles()` isn't in IL: the compiler puts its value there. That is the number of files with tests that passed before `caja release` built the program, and `nil` otherwise.
+
+### Options of a program
+
+Whoever starts a program can give it files by name, as in `./shop --universe data.json` or `--universe=data.json`.
+
+| Call | Effect |
+|---|---|
+| `options.file(%name)` | Give the text of the file for `--name`, or `nil` if there is none |
+| `options.refuse(%name, %reason)` | End the program with exit code 1 and `error: --universe data.json: reason`, without a list of calls |
+
+- `.option "universe"` declares one. The compiler writes a line for each that the entry can lead to, so in Caja the name has to be a literal text: small letters, digits, and single `-` between them.
+- The runtime reads the files before the program runs. An unknown option, a missing file and one that can't be read end it with exit code 2, and the message lists the options that there are.
+- A recording has the text of the files, so a replay needs none.
+- With `caja run` and `caja listen`, options of the program come after `--`. `caja start` takes them right after the file.
+
+### The next program
+
+With `caja run --watch`, another program takes over when the source changes. This one can leave texts for it:
+
+| Call | Effect |
+|---|---|
+| `restart.keep(%name, %text)` | Leave a text, after those with the same name |
+| `restart.replace(%name, %texts)` | Leave these, instead of all with this name |
+| `restart.kept(%name)` | Give the texts that the programs before this one left. What this one leaves isn't among them |
+| `restart.tell(%text)` | Write `[watch] text` to standard error |
+
+- They are in the file of `--keep`, an option of the runtime. Without it, `kept` gives an empty array, and the others do nothing.
+- A text is there as soon as the call is done, so it doesn't matter how the program ends.
+- **Between `shared.startUpdate` and `shared.endUpdate`,** they only count once the shared value changes. If the task ends before that, nothing is left. Only the task with the update can do this, and not those that help it.
+- `--keep` doesn't work with `--record` or `--replay`.
+
 ### HTTP
 
 | In Caja | In IL |
@@ -304,12 +392,22 @@ A built-in used as a value, as in `let up = string.toUpper`, becomes a function 
 | `router.static(prefix, folder)` | `http.folder` |
 | `router.use(middleware)` | `http.use` |
 | `client.get(path)`, `client.post(path, body)` and the others | `http.send(%client, "GET", %path, %body)`, with an empty body where there is none |
-| `http.listen(router, port)` | A call to `@http.listen`, which the compiler adds. It puts the middleware around each handler, the first one outermost, and passes the result to `http.serve` |
+| `http.listen(router, port, host, tokenVariable, isPublic, onlyOwnSite)` | A call to `@http.listen`, which the compiler adds. It puts the middleware around each handler, the first one outermost, and passes the result to `http.serve` |
 | `http.rateLimiter(perSecond, burst, key)` | A call to `@http.rateLimiter`, which the compiler adds. It makes a limiter with `http.limitRate`, and returns middleware around it |
 | `http.concurrencyLimiter(most, key)` | The same with `http.limitConcurrency` |
 | `http.distributedRateLimiter(most, seconds, key)` | The same with `http.limitSharedRate` |
+| `http.reportErrors(seconds)` | A call to `@http.reportErrors`, which the compiler adds. It returns middleware that calls the handler with `http.attempt` |
+| `mcp.handler(tools, instructions, seconds)` | A call to `@mcp.handler`, which the compiler adds. It calls `mcp.prepare` once, and returns a handler that calls `mcp.respond` |
 
 **Serving.** `http.serve` starts the server and parks its task until the server stops. Each request is a task of its own (section 10), so one that waits doesn't hold up the others. The threads that read and write sockets never run Caja code. The variable `CAJA_HTTP_PORT` replaces the port.
+
+**Who can ask.** `http.serve` also gets the address to listen on, the name of a variable, and two switches. In Caja they have default values: `"0.0.0.0"`, `""`, `false` and `false`, which let everybody ask.
+
+- **Address:** an IP address of this machine, or `localhost`. `0.0.0.0` and `::` stand for all addresses, of both kinds.
+- **Token:** if the variable holds one, a request needs `Authorization: Bearer` with it, and gets status 401 otherwise. It has at least 16 visible ASCII characters. The program never sees it: only the name of the variable is a value, and the header is removed from the request. If there is a name, but no token, `http.serve` traps for an address that others can reach, unless `isPublic` is `true`.
+- **`onlyOwnSite`:** a request whose `Origin` isn't the server itself gets status 403. So does one whose `Host` isn't this machine, if the server is local and has no token, because a website can have a name that leads to this machine.
+
+These checks only need the headers, so they come before the body is read, and before any route or middleware. The body of a refusal is `{"error": "..."}`.
 
 **Threads.** A server answers requests on several threads: as many as the machine runs at the same time, or as `CAJA_THREADS` says, from 1 to 256. A request stays on the thread that began it, which has the fewest open requests at that moment.
 
@@ -317,9 +415,10 @@ A built-in used as a value, as in `let up = string.toUpper`, becomes a function 
 - Section 10 holds for the tasks of one thread. Between threads there is no order, as there is none between requests.
 - `memo` functions keep their results per thread.
 - The task that called `http.serve` stays on the first thread, with all others that the program started. A task that a request left behind goes on until the program ends, and its failure counts like any other.
-- The first thread answers the requests itself if they could see a difference: when a handler can reach a variable, a task or a router that may change, or starts a server; when a task other than the first one called `http.serve`; and in a trace, a recording or a replay, which need one order.
+- The first thread answers the requests itself if they could see a difference: when a handler can reach a variable, a task or a router that may change, or starts a server; when a task other than the first one called `http.serve`, and they reach a variable that has no value yet or can get another one; and in a trace, a recording or a replay, which need one order.
 
 - A trap in a handler goes to stderr, and the client gets status 500. The same happens for a status outside 200 to 599, or a header with a line break. The server goes on.
+- **`http.attempt(%handler, %request, %seconds)`** calls the handler as a task of its own. If that fails, or takes longer, the result is a response with status 500 and `{"error": "..."}`, with the message that also goes to stderr. A replay has no limit, as it takes another time.
 - **Paths:** `:name` stands for one part, `:name*` at the end for all the rest. A path that ends with `/` also matches everything below it, so `/` matches every path. The most specific route wins, whatever the order. Two routes that match the same paths, or overlap without one being more specific, trap in `http.listen`.
 - A `GET` route also answers `HEAD`. If a path only has other methods, the answer is 405 with `Allow`; if it has nothing, 404. A path with `//`, `.` or `..`, or that only exists with a `/` at the end, is redirected.
 - **Request:** the names of headers are written like `X-Request-Id`, and `Host` is left out. `query` and `headers` have the first value of each name, `queryAll` and `headersAll` have all. Bytes that aren't UTF-8 become `U+FFFD`. `ip` is the address of the connection, or, only if `CAJA_TRUST_PROXY` is set, the first one in `X-Forwarded-For`, or `X-Real-Ip`.
@@ -378,6 +477,86 @@ In every other case, and for `nil`, the result is the fallback. The same goes fo
 
 The last row compiles to `is` and `check`, and the others to `cast.to`.
 
+### Reflection
+
+`::Name` gives the shape of a type, and `::name` that of a function. Both are ordinary structs, which the compiler declares when a program uses them:
+
+```
+.type struct reflection.Field { name: String, kind: String, id: String, hidden annotations: (fn() -> [Any])? }
+.type struct reflection.Shape { name: String, id: String, parts: [String], fields: [reflection.Field], schema: String, read: fn(String) -> reflection.Reading, inside: fn(Any) -> [reflection.Part], hold: fn(Any) -> reflection.Reading, hidden annotations: (fn() -> [Any])? }
+.type struct reflection.FunctionShape { name: String, parameters: [reflection.Field], result: String, resultId: String, effects: [String], schema: String, call: fn(String) -> reflection.Reading, callHeld: fn({String: [reflection.Value]}) -> reflection.Reading, hidden annotations: (fn() -> [Any])? }
+.type struct reflection.Reading { value: Any, problem: String? }
+.type struct reflection.Part { path: String, id: String, json: String, value: reflection.Value }
+.type struct reflection.Constant { name: String, kind: String, value: Any, hidden annotations: (fn() -> [Any])? }
+.type struct reflection.JSON { text: String }
+.type struct reflection.Value { id: String, hidden held: Any }
+```
+
+The compiler knows everything in them, so a shape compiles to `const`, `array`, `struct` and `closure` instructions. `schema` is a JSON Schema (2020-12) of the JSON that `http.toJSON` writes for a value of the type, or of an object with the arguments of the function. A parameter with a default value isn't required.
+
+`id` and `resultId` tell types with the same name apart. They are like `kind` and `result`, but with the module in front of each declared name: `[shop.Order]`. `(shop.Order)?` is one that can be `nil`. `parts` has the same for every declared type that a value can have inside, at any depth.
+
+`hold` gives a `reflection.Value`: data together with the `id` of its type, or a problem for something that isn't data, such as a function. `callHeld` calls the function with such values. A parameter that is a list gets all values under its name, and any other needs exactly one. Their `id` has to be that of the parameter, or of its elements.
+
+`inside` gives those values: each value of a declared type inside of one, in the order of the fields. `path` is where it is, such as `.items[1].price`, so that it can go behind a name. `value` can be given to `callHeld`. One value can be there with several types, such as a union and its variant, or a constrained type and the one below it. Keys of a map count, except for structs, of which a map only has the text.
+
+`effects` has the effects of the function (section 9), also through others that it calls. They are known only when all of the code is, so the shape calls a function such as `@shop.total.effects`, which returns them. For a function without effects there is just an empty array.
+
+If a program uses `@caja/domain`, the text of its `@description` is in the schema too, as `description`. The one above a field counts before that of its type.
+
+| Type | Schema |
+|---|---|
+| Number, String, Boolean | `{"type":"number"}`, and likewise |
+| Date | `{"type":"string","format":"date"}` |
+| Instant | `{"type":"string","format":"date-time"}` |
+| Duration | `{"type":"integer","description":"nanoseconds"}` |
+| `T?` | `{"anyOf":[...,{"type":"null"}]}` |
+| Array | `{"type":"array","items":...}` |
+| Map | `{"type":"object","additionalProperties":...}`, with `propertyNames` for the values of an enum |
+| Struct | An object with its name as `title`, all fields in `required`, and no others allowed |
+| Enum | A string with its values |
+| Union | `anyOf` with its variants |
+| Constrained type | Its base type, with its own name as `title`. What the constraint checks is left out |
+| `Any`, `reflection.JSON` | `{}` |
+| Function, router, client | `{"not":{}}`, which no JSON fits |
+
+Structs are written in place, except for one that can hold another of its own type. That is in `$defs`, and every use refers to it.
+
+`read` turns JSON into a value of the type, and `call` reads the arguments of the function from an object and calls it. A `Reading` has the value, or the problem: what is wrong and where, such as `lines[2].price: expected a Number, got a String`. A function can also return `nil` without a problem.
+
+The compiler writes a function for each type that has to be read, such as `@reflection.reader.shop_Order`. It takes a value of type `Any` and returns a `Reading`. Nothing in it is special: a constraint is a `call` of its predicate, and a type that contains itself is a function that calls itself.
+
+Reading is strict:
+
+- An object has exactly the fields of the struct. One with the type `T?` must be there too, and can be `null`. Only a parameter with a default value can be missing.
+- A repeated key is a problem, and so is a number with more than 34 digits.
+- A date or an instant must exist, and be written as `http.toJSON` does. A map with numbers as keys must have those as Caja writes them, so `1.0` isn't a key.
+- A constraint is checked after everything inside of the value, so its predicate only gets values that fit the base type.
+- Exactly one struct of a union must fit.
+- `Any` takes everything, as `http.parseJSON` reads it. So does `reflection.JSON`, whose `text` is that value as `http.toJSON` writes it.
+- A function, a `Script`, a router and a client can't be read.
+
+These functions use the built-ins of `json`, which a Caja program can't call:
+
+| Built-in | Result |
+|---|---|
+| `json.problem(text)` | What is wrong with the text, or `nil` |
+| `json.parse(text)` | The value in it. Traps if there is a problem |
+| `json.fields(value, owner, required, optional)` | Why the value isn't an object with these fields, or `nil` |
+| `json.choice(value, name, choices)` | Why the value isn't one of these strings, or `nil` |
+| `json.expected(wanted, value)` | `expected a Number, got a String` |
+| `json.show(value)` | The value for a message; `an object` or `an array` for those |
+| `json.tidy(problem)` | The problem without a `.` or `: ` in front, which is there while it isn't known what contains the value |
+| `json.toDate`, `json.toInstant`, `json.toDuration`, `json.toNumber` | The value, or `nil`. The last one is for keys |
+
+`annotations` makes what the `@name(...)` above the item give, in that order. The compiler writes one function for each item, such as `@shop.Order.annotations` or `@shop.Order.total.annotations`, and it is `nil` for an item without any. `reflection.annotation::<Description>(shape)` compiles to a call of `@reflection.annotation.Description`, which runs that function and returns the first value of the wanted type. So an annotation runs each time that a program looks for one, and never otherwise.
+
+The compiler refuses an annotation if its function can reach a `sys` instruction, also when no shape has it. In that case, the function isn't in the IL.
+
+`reflection.constants::<Order>()` compiles to a call of `@reflection.constants.Order`, which returns a `reflection.Constant` for each constant of that type. It reads their globals, so it traps if one of them has no value yet. They are those of the main file and of the files of the project that it imports, module by module. A constant in a package isn't there, nor a `private` one, nor one that only names another.
+
+`http.toJSON` writes a `reflection.JSON` as its text, without quotes. It traps if that isn't JSON, which can only be one that the program made by itself.
+
 ### Dates and times
 
 - `date.new` accepts any whole month and day, and counts on from there: month 13 is January of the next year, and day 0 is the last day of the previous month.
@@ -425,6 +604,32 @@ The last row compiles to `is` and `check`, and the others to `cast.to`.
 - Any other letter, any digit outside brackets, an unclosed bracket, or a pattern with no part is an **invalid pattern** and traps. The message shows the letter style, so an old `2006-01-02` pattern fails clearly instead of printing the same text for every date.
 - `time.parse` still gives `nil` when the pattern is valid but the text doesn't match it, or isn't a real date. Parts the pattern doesn't have are those of year 0, January 1, midnight. A part that appears twice must have the same value both times.
 - Month names, weekday names, 12-hour clocks and time zones are not in version 1.
+
+### Tools for agents
+
+`mcp.listen(tools, instructions, timeoutSeconds)` answers agents over [MCP](https://modelcontextprotocol.io), on standard input and output. It parks its task until the input ends and every call has its answer, and then returns.
+
+```
+.type struct mcp.Answer { text: String, data: String?, isError: Boolean }
+.type struct mcp.Tool { name: String, description: String, schema: String, isReadOnly: Boolean, call: fn(String) -> mcp.Answer }
+```
+
+They are ordinary structs. A program with `.needs mcp` must declare both, with exactly these fields, since the runtime reads them. `mcp.tool(shape, description)` is a call to `@mcp.tool`, which the compiler adds. It makes the tool for a `reflection.FunctionShape`: a problem with the arguments becomes an answer with `isError`, a `String` is the text itself, and any other result is JSON. `data` is `{"result": ...}`, and `isReadOnly` says that the function has no effects.
+
+- **Tools:** a name has 1 to 64 ASCII letters, digits, `_` or `-`, and belongs to one tool. `schema` is a JSON Schema with `"type": "object"`. `mcp.listen` traps for anything else. The runtime doesn't check arguments against it: `call` gets them as they came, if they're an object.
+- **Calls:** each one is a task, on the threads and by the rules of **Threads** in the section on HTTP. It ends with everything it started when it takes longer than `timeoutSeconds`, from 0.001 to 86400, or when the agent cancels it.
+- A trap in a call goes to stderr, and is the answer of that call too. The same happens if `data` isn't a JSON object.
+- **Printing:** a program with `.needs mcp` writes everything from `log` to stderr, from its start on. A line on standard output that isn't a message would confuse the agent.
+- **Stopping:** the end of the input, Ctrl+C or `SIGTERM`. A signal doesn't wait for calls that still run.
+- Only one `mcp.listen` can run at a time. It traps in a recording and a replay, which don't have when a call was cancelled or took too long.
+
+**Over HTTP,** a route answers the same messages. `mcp.prepare(tools, instructions, timeoutSeconds)` checks the tools and gives `Tools`. `mcp.respond(%tools, %list, %request)` answers one `http.Request` with those tools and the same list, and parks its task until every call in it has its answer. It differs in this:
+
+- Each request stands alone, also in the older versions. There are no sessions, and nobody is told about changed tools.
+- In the current version, the headers `MCP-Protocol-Version`, `Mcp-Method` and, for a call, `Mcp-Name` must say the same as the body. Otherwise the error is -32020.
+- The status is 200 for an answer, also if a tool failed. It is 202 without a body if there is nothing to answer, 400 for a message that can't be read or has the wrong version or headers, and 404 for an unknown method. Older versions get 200 for the last one.
+- `log` keeps writing to standard output, since the program doesn't need `mcp`.
+- `mcp.prepare` traps in a recording and a replay too.
 
 ## 10. Tasks
 

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"caja-cli/internal/pipeline/analyzer"
@@ -44,23 +45,36 @@ func (e *SourceError) Error() string {
 }
 
 // Generate compiles an analyzed program.
-func Generate(program *ast.Program, a *analyzer.Analyzer) (module *Module, err error) {
+func Generate(program *ast.Program, a *analyzer.Analyzer) (*Module, error) {
+	return generate(program, a, "nil")
+}
+
+// GenerateRelease is Generate for a program that knows how many files with
+// tests have passed, by program.testFiles.
+func GenerateRelease(program *ast.Program, a *analyzer.Analyzer, testFiles int) (*Module, error) {
+	return generate(program, a, Operand(strconv.Itoa(testFiles)))
+}
+
+func generate(program *ast.Program, a *analyzer.Analyzer, testFiles Operand) (module *Module, err error) {
 	g := &generator{
-		module: &Module{Entry: entryName},
-		units:  map[string]*unit{},
+		testFiles: testFiles,
+		module:    &Module{Entry: entryName},
+		units:     map[string]*unit{},
 		// The runtime knows the structs of this module by their names.
-		moduleNames: map[string]int{"http": 1},
-		needs:       map[string]bool{},
-		names:       map[string]int{},
-		globals:     map[string]*global{},
-		structs:     map[Named]map[string]Type{},
-		unions:      map[Named][]Named{},
-		predicates:  map[string]*Function{},
-		replaced:    map[ast.Expression]string{},
-		elements:    map[ast.Expression]symbol.Symbol{},
-		wrappers:    map[string]*Function{},
-		helpers:     map[string]*Function{},
-		httpStructs: map[string]Named{},
+		moduleNames:    map[string]int{"http": 1, symbol.ReflectionModule: 1, symbol.MCPModule: 1},
+		needs:          map[string]bool{},
+		names:          map[string]int{},
+		globals:        map[string]*global{},
+		structs:        map[Named]map[string]Type{},
+		unions:         map[Named][]Named{},
+		predicates:     map[string]*Function{},
+		replaced:       map[ast.Expression]string{},
+		elements:       map[ast.Expression]symbol.Symbol{},
+		wrappers:       map[string]*Function{},
+		helpers:        map[string]*Function{},
+		annotated:      map[*ast.Annotation]*itemAnnotations{},
+		builtinStructs: map[Named]bool{},
+		domainParts:    map[ast.Expression]bool{},
 	}
 	// Generation is deeply recursive and stops at the first problem, so fail
 	// unwinds with a panic. Anything else keeps panicking.
@@ -99,9 +113,13 @@ type generator struct {
 	module *Module
 	// units holds every source file by the ID that the analyzer gives it.
 	units map[string]*unit
+	// files has them in the order in which they run.
+	files []*unit
 	// moduleNames counts the files that asked for each name.
 	moduleNames map[string]int
 	needs       map[string]bool
+	// testFiles is the value of program.testFiles.
+	testFiles Operand
 	// names counts the functions that asked for each name.
 	names map[string]int
 	// globals holds the top-level variables by register name.
@@ -121,10 +139,27 @@ type generator struct {
 	// wrappers holds the functions that call a built-in, for its use as a
 	// value.
 	wrappers map[string]*Function
-	// httpStructs holds the structs of the http module that the program uses.
-	httpStructs map[string]Named
+	// builtinStructs holds the structs of built-in modules that the program
+	// uses.
+	builtinStructs map[Named]bool
 	// helpers are the functions that httpHelper has made, by name.
 	helpers map[string]*Function
+	// annotated holds the function for the annotations of each item, by the
+	// first of them.
+	annotated map[*ast.Annotation]*itemAnnotations
+	// unwritten writes the functions that read JSON or have annotations, which
+	// come last.
+	unwritten []func()
+	// effects holds the functions that tell the effects of others.
+	effects []effectsOf
+	// domainParts holds the shapes that a domain is made of, and answering the
+	// functions behind them.
+	domainParts map[ast.Expression]bool
+	answering   []answering
+	// options are the names that the source gives to options.file.
+	options []option
+	// updates holds the functions given to shared.update.
+	updates []update
 	current *body
 }
 
@@ -188,15 +223,25 @@ func (g *generator) program(program *ast.Program, a *analyzer.Analyzer) {
 	g.module.Functions = append(g.module.Functions, entry)
 	g.enter(entry, nil)
 	files := g.load(program, a)
+	g.files = files
 	g.declareTypes(files)
 	g.unit = files[len(files)-1]
 	g.current.scopes[0] = g.scope
 	g.importAll(program)
 
 	g.statements(program.Statements)
+	annotations := g.annotationsOf(files)
+	g.oracle()
+	g.writeUnwritten()
 	g.leave()
 
 	g.dropUnusedGlobals(entry)
+	g.checkAnnotations(annotations)
+	g.checkDomains()
+	g.checkUpdates()
+	g.fillEffects()
+	g.findRefusals()
+	g.findOptions()
 	for need := range g.needs {
 		g.module.Needs = append(g.module.Needs, need)
 	}
@@ -309,11 +354,17 @@ func (g *generator) newRegister(name string, typ Type) string {
 		b.temporaries++
 		name = fmt.Sprint(b.temporaries)
 	} else {
-		name = unique(b.registerNames, name)
+		name = uniqueRegister(b.registerNames, name)
 	}
 	b.function.Registers = append(b.function.Registers, Variable{Name: name, Type: typ})
 	b.types[name] = typ
 	return name
+}
+
+// uniqueRegister is unique for a register, where only the number has a dot. The
+// functions for default values have one in their names.
+func uniqueRegister(taken map[string]int, name string) string {
+	return unique(taken, strings.ReplaceAll(name, ".", "_"))
 }
 
 func unique(taken map[string]int, name string) string {
@@ -386,7 +437,7 @@ func (g *generator) findFrom(b *body, name string) (binding, bool) {
 
 // capture adds a capture to the function and returns its register.
 func (b *body) capture(name string, typ Type, value Operand) string {
-	register := unique(b.registerNames, name)
+	register := uniqueRegister(b.registerNames, name)
 	b.function.Captures = append(b.function.Captures, Variable{Name: register, Type: typ})
 	b.types[register] = typ
 	b.captured = append(b.captured, value)
@@ -528,6 +579,8 @@ func (g *generator) typeFor(s symbol.Symbol) Type {
 		return NewCallable(parameters, g.typeFor(s.ReturnType()))
 	case *symbol.AsyncSymbol:
 		return Task{g.typeFor(s.Underlying)}
+	case *symbol.SharedSymbol:
+		return Shared{g.typeFor(s.Value)}
 	}
 	// Other kinds of symbol can report the type they wrap, so what Type says
 	// doesn't help.
@@ -572,9 +625,12 @@ func (g *generator) named(name, path string, s symbol.Symbol) Type {
 			return typ
 		}
 	}
+	if symbol.HasOwnTypes(path) {
+		return g.builtinStruct(Named(path + "." + name))
+	}
 	if path == "" {
-		if _, isHTTP := httpFields[name]; isHTTP {
-			return g.httpStruct(name)
+		if typ := Named("http." + name); builtinFields[typ] != nil {
+			return g.builtinStruct(typ)
 		}
 		if name == string(Router) || name == string(Client) {
 			return Basic(name)
@@ -825,9 +881,11 @@ func (g *generator) statement(statement ast.Statement) {
 			g.declareActive(s.Name, s.Value)
 			return
 		}
+		g.declareDefaults(s.Value)
 		g.declare(s.Name, s.Value)
 	case *ast.ConstStatement:
 		g.at(s.Token.Line)
+		g.declareDefaults(s.Value)
 		g.declare(s.Name, s.Value)
 	case *ast.AssignStatement:
 		g.at(s.Token.Line)
@@ -861,6 +919,14 @@ func (g *generator) statement(statement ast.Statement) {
 		g.await(s)
 	default:
 		g.unsupported(fmt.Sprintf("the statement '%s'", statement.TokenLiteral()))
+	}
+}
+
+// declareDefaults declares the functions that compute the default values of
+// another one.
+func (g *generator) declareDefaults(value ast.Expression) {
+	for _, declaration := range ast.Defaults(value) {
+		g.declare(declaration.Name, declaration.Value)
 	}
 }
 
@@ -1020,7 +1086,7 @@ func (g *generator) functionName(name string) string {
 
 // parameter adds a parameter to the current function.
 func (g *generator) parameter(name string, typ Type) string {
-	register := unique(g.current.registerNames, name)
+	register := uniqueRegister(g.current.registerNames, name)
 	g.current.function.Parameters = append(g.current.function.Parameters, Variable{Name: register, Type: typ})
 	g.current.types[register] = typ
 	return register
@@ -1494,16 +1560,20 @@ func (g *generator) unchecked(given, wanted symbol.Symbol) *symbol.ConstraintSym
 	return nil
 }
 
+// predicateOf returns the function that checks a constrained type.
+func (g *generator) predicateOf(constraint *symbol.ConstraintSymbol) *Function {
+	if file, ok := g.units[constraint.FilePath]; ok {
+		if predicate, ok := g.predicates[g.constraintKey(file, constraint.Predicate)]; ok {
+			return predicate
+		}
+	}
+	g.unsupported(fmt.Sprintf("the constraint '%s'", constraint.Name))
+	return nil
+}
+
 // constrained gives the value if it passes the constraint, otherwise nil.
 func (g *generator) constrained(n ast.Expression, constraint *symbol.ConstraintSymbol, destination string) string {
-	var predicate *Function
-	file, ok := g.units[constraint.FilePath]
-	if ok {
-		predicate, ok = g.predicates[g.constraintKey(file, constraint.Predicate)]
-	}
-	if !ok {
-		g.unsupported(fmt.Sprintf("the constraint '%s'", constraint.Name))
-	}
+	predicate := g.predicateOf(constraint)
 	base := g.typeFor(constraint.BaseType)
 	value := g.value(n)
 	if destination == "" {
@@ -1626,6 +1696,8 @@ func (g *generator) produce(expression ast.Expression, destination string) strin
 		return g.safePipe(n, target)
 	case *ast.DateLiteral:
 		return constant(Date, "date"+Text(n.Value))
+	case *ast.ShapeExpression:
+		return g.shape(n, target)
 	case *ast.FunctionLiteral:
 		function, captured := g.function("", n, false)
 		return g.closure(function, captured, target)
@@ -1693,6 +1765,7 @@ func (g *generator) structure(n *ast.StructLiteral, target func(Type) string) st
 		register := g.ensure(g.evaluateAs(n.Fields[field], wanted, ""), g.structs[typ][field])
 		registers = append(registers, field, register)
 	}
+	registers = g.emptyHidden(typ, registers)
 	register := target(typ)
 	g.emit("struct", Register(register), Operand(typ)+" "+Pairs(registers))
 	return register
@@ -1877,6 +1950,10 @@ func (g *generator) infix(n *ast.InfixExpression, target func(Type) string) stri
 		operands = Any
 	case "xor":
 		operands = Boolean
+	case "<", "<=", ">", ">=":
+		if NotNil(g.typeIn(left)) == String || NotNil(g.typeIn(right)) == String {
+			operands = String
+		}
 	case "+":
 		// The analyzer lets one side be of any type.
 		if NotNil(g.typeIn(left)) == String || NotNil(g.typeIn(right)) == String {
@@ -1892,24 +1969,51 @@ func (g *generator) infix(n *ast.InfixExpression, target func(Type) string) stri
 	return register
 }
 
-// arguments evaluates a call's arguments for a function of the given type.
+// arguments evaluates a call's arguments for a function of the given type. The
+// default values come last, because they can use the others.
 func (g *generator) arguments(arguments []ast.Expression, signature *symbol.FunctionSymbol, typ Callable) []string {
 	registers := make([]string, len(arguments))
 	for i, argument := range arguments {
-		registers[i] = g.ensure(g.evaluateAs(argument, signature.ParamTypes()[i], ""), typ.Parameters()[i])
+		if _, isMissing := argument.(*ast.DefaultArgument); !isMissing {
+			registers[i] = g.ensure(g.evaluateAs(argument, signature.ParamTypes()[i], ""), typ.Parameters()[i])
+		}
+	}
+	for i, argument := range arguments {
+		if missing, ok := argument.(*ast.DefaultArgument); ok {
+			registers[i] = g.ensure(g.defaultValue(missing, registers[:i]), typ.Parameters()[i])
+		}
 	}
 	return registers
+}
+
+// defaultValue computes a missing argument from the ones before it.
+func (g *generator) defaultValue(missing *ast.DefaultArgument, before []string) string {
+	name, module, isLocal := defaultOf(missing, g.analyzer)
+	var function *Function
+	if isLocal {
+		function = g.direct(name)
+	} else {
+		function = g.exported(module, name).function
+	}
+	if function != nil {
+		return g.emitCall("call", Call("@"+function.Name, before), function.Result, g.temporary)
+	}
+	if !isLocal {
+		g.unsupported("the default value of '" + missing.Parameter + "'")
+	}
+	// It uses variables around it, so it is a value.
+	callee := g.variable(name, g.temporary)
+	return g.emitCall("callv", Call("%"+callee, before), g.typeIn(callee).(Callable).Result, g.temporary)
 }
 
 // resolve returns a call's arguments in the order of the parameters, and the
 // function it names, if that is known here.
 func (g *generator) resolve(n *ast.CallExpression) (*Function, []ast.Expression) {
 	arguments := n.Arguments
-	if len(n.NamedArguments) > 0 {
-		var ok bool
-		if arguments, ok = g.analyzer.GetResolvedCallArguments(n); !ok {
-			g.unsupported("these named arguments")
-		}
+	if resolved, ok := g.analyzer.GetResolvedCallArguments(n); ok {
+		arguments = resolved
+	} else if len(n.NamedArguments) > 0 {
+		g.unsupported("these named arguments")
 	}
 	if i := slices.Index(arguments, nil); i >= 0 {
 		// This call takes the results of a join.
@@ -1966,10 +2070,20 @@ func (g *generator) call(n *ast.CallExpression, target func(Type) string) string
 	}
 	if module, name, ok := g.builtinName(n.Function); ok {
 		_, arguments := g.resolve(n)
+		if module == symbol.ReflectionModule && name == "constants" {
+			return g.findConstants(n, target)
+		}
+		if module == symbol.ReflectionModule {
+			return g.findAnnotation(n, arguments[0], target)
+		}
+		if module == symbol.SharedModule {
+			return g.shared(name, n, arguments, target)
+		}
 		return g.builtin(module, name, arguments, target)
 	}
 	function, arguments := g.resolve(n)
 	if function != nil {
+		g.noteDomainParts(function, arguments)
 		registers := g.arguments(arguments, function.source, function.Type())
 		return g.emitCall("call", Call("@"+function.Name, registers), function.Result, target)
 	}

@@ -479,7 +479,7 @@ func TestServerProblems(t *testing.T) {
 		path := compile(t, t.TempDir(), "import \"http\"\nlet router = http.newRouter()\n"+source+"\n")
 		t.Setenv(ilruntime.PathVariable, runtimetest.Build(t))
 		var stderr bytes.Buffer
-		err := ilruntime.Run(path, ilruntime.Options{Stderr: &stderr})
+		err := ilruntime.Run(t.Context(), path, ilruntime.Options{Stderr: &stderr})
 		if err == nil || !strings.Contains(stderr.String(), want) || !strings.Contains(stderr.String(), "main.caja:") {
 			t.Errorf("%s:\ngot %v, %s\nwant %s", source, err, &stderr, want)
 		}
@@ -501,7 +501,7 @@ let response = client.get("/a")
 log.info("body", response?.body)
 `)
 	var stdout, stderr bytes.Buffer
-	err := ilruntime.Run(path, ilruntime.Options{
+	err := ilruntime.Run(t.Context(), path, ilruntime.Options{
 		Stdout: &stdout, Stderr: &stderr, Trace: ilruntime.Trace{Format: "text"},
 	})
 	if err != nil || stdout.String() != "[INFO] body hi\n" {
@@ -648,7 +648,7 @@ log.info("together", time.toMilliseconds(time.since(start)) < 1200)
 `
 	run := func() (string, string) {
 		var stdout, stderr bytes.Buffer
-		if err := ilruntime.Run(path, ilruntime.Options{Stdout: &stdout, Stderr: &stderr}); err != nil {
+		if err := ilruntime.Run(t.Context(), path, ilruntime.Options{Stdout: &stdout, Stderr: &stderr}); err != nil {
 			t.Fatalf("%v\n%s", err, &stderr)
 		}
 		return stdout.String(), stderr.String()

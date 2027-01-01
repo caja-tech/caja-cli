@@ -1,0 +1,7 @@
+import "log"
+let add = fn(a: Number, b: Number = a * 10) -> Number { return a + b }
+let active n = 1
+let active total = add(react n)
+log.info("before", total)
+n = 2
+log.info("after", total)

@@ -1,0 +1,55 @@
+import "shared"
+import "log"
+import "array"
+import "math"
+import "time"
+
+# The function of an update can start tasks for its own work.
+const numbers = shared.new::<[Number]>([])
+const count = fn(n: Number) -> Number {
+	if (n == 0) { return 0 }
+	return count(n - 1)
+}
+const double = fn(n: Number) -> Number { return n * 2 + count(3000) }
+const big = fn(n: Number) -> Number? { return if (n > 4) { n } else { nil } }
+const sum = fn(all: [Number], total: Number = 0) -> Number {
+	if (array.len(all) == 0) { return total }
+	return sum(array.tail(all), total + all[0])
+}
+const grow = fn(from: Number) -> Number {
+	const all = shared.update(numbers, fn(old: [Number]) -> [Number] {
+		const doubled = [from, from + 1, from + 2] |>> double |>> big
+		const adding = async sum([from, 1])
+		const extra = unwrap adding
+		return array.push(array.join(old, [array.len(doubled)]), extra)
+	})
+	return array.len(all)
+}
+const growTwice = fn() -> [Number] {
+	const a = async grow(1)
+	const b = async grow(2)
+	await a & b
+	const first = unwrap a
+	const second = unwrap b
+	return [first, second]
+}
+log.info("lengths", growTwice())
+log.info("numbers", shared.read(numbers))
+
+# It runs only once, so it can use the clock and random numbers.
+const fresh = shared.new(0)
+log.info("fresh", shared.update(fresh, fn(old: Number) -> Number {
+	const start = time.now()
+	const isLater = time.after(start, time.now())
+	return if (isLater or math.rand() >= 1) { 1 } else { 2 }
+}))
+
+# This one waits for a task that waits for it.
+const wait = fn() -> Nothing {
+	const other = async grow(3)
+	shared.update(fresh, fn(old: Number) -> Number {
+		const length = unwrap other
+		return length
+	})
+}
+wait()

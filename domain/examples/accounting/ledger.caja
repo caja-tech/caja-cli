@@ -1,0 +1,88 @@
+import "array"
+import { finance } from "./company"
+import { description, subdomain, concepts, concept, rules, rule, actions, action, generators, generator } from "@caja/domain"
+
+@description("Where money is, comes from or goes to")
+enum Account {
+	Bank = "bank",
+	Receivables = "receivables",
+	Sales = "sales",
+	Tax = "tax",
+	Expenses = "expenses"
+}
+
+@description("One side of an entry")
+type Line struct {
+	account Account
+	debit Number
+	credit Number
+}
+
+@description("Something that happened, booked with two or more lines")
+type Entry struct {
+	day Date
+	text String
+	lines [Line]
+}
+
+private const debitOf = fn(line: Line) -> Number { return line.debit }
+private const creditOf = fn(line: Line) -> Number { return line.credit }
+
+const sum = fn(numbers: [Number], total: Number = 0) -> Number {
+	if (array.len(numbers) == 0) { return total }
+	return sum(array.tail(numbers), total + numbers[0])
+}
+
+@description("The debits of an entry are as much as its credits")
+const isBalanced = fn(entry: Entry) -> Boolean {
+	return sum(entry.lines |>> debitOf) == sum(entry.lines |>> creditOf)
+}
+
+@description("An entry has at least two lines")
+const hasLines = fn(entry: Entry) -> Boolean { return array.len(entry.lines) >= 2 }
+
+@description("A line has either a debit or a credit, and it's more than 0")
+const hasOneSide = fn(line: Line) -> Boolean {
+	return (line.debit > 0 and line.credit == 0) or (line.credit > 0 and line.debit == 0)
+}
+
+private const changeOf = fn(line: Line, account: Account) -> Number {
+	return if (line.account == account) { line.debit - line.credit } else { 0 }
+}
+private const changeIn = fn(entry: Entry, account: Account) -> Number {
+	return sum(entry.lines |>> changeOf(account))
+}
+
+@description("What is on an account after these entries: debits minus credits")
+const balanceOf = fn(account: Account, entries: [Entry]) -> Number {
+	return sum(entries |>> changeIn(account))
+}
+
+const makeEntry = fn(seed: Number) -> Entry {
+	let amount = 10 + seed * 17 % 500
+	let mistake = if (seed % 4 == 0) { 1 } else { 0 }
+	return Entry {
+		day: '2026-03-01',
+		text: "Sample ${seed}",
+		lines: [
+			Line { account: Account.Bank, debit: amount, credit: 0 },
+			Line { account: Account.Sales, debit: 0, credit: amount + mistake },
+		],
+	}
+}
+
+@description("Double-entry bookkeeping")
+const ledger = subdomain("Ledger", finance) {
+	concepts {
+		concept(::Account)
+		concept(::Line)
+		concept(::Entry)
+	}
+	rules {
+		rule(::isBalanced)
+		rule(::hasLines)
+		rule(::hasOneSide)
+	}
+	actions { action(::balanceOf) }
+	generators { generator(::makeEntry) }
+}

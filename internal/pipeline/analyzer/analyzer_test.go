@@ -990,6 +990,25 @@ let alwaysLoops = fn(n: Number) -> Number {
 			},
 		},
 		{
+			name: "Recursion on the right of 'and' and 'or'",
+			input: `
+let isDone = fn(n: Number) -> Boolean {
+	return n == 0 or (n > 5 and isDone(n - 1))
+}
+`,
+		},
+		{
+			name: "Unconditional recursion on the left of 'or'",
+			input: `
+let isDone = fn(n: Number) -> Boolean {
+	return isDone(n - 1) or n == 0
+}
+`,
+			expectedErrors: []string{
+				"semantic error: function 'isDone' contains unconditional recursion and will infinitely loop",
+			},
+		},
+		{
 			name: "Unconditional recursion in infix expression",
 			input: `
 let count = fn(n: Number) -> Number {
@@ -3781,7 +3800,7 @@ let compute = fn() -> Number { return 5 }
 let p = async compute()
 let x = p > 0
 `,
-			expectedErrors: []string{"type error: operator '>' requires two Numbers, got Async and Number"},
+			expectedErrors: []string{"type error: operator '>' requires two Numbers, two Strings or two Dates, got Async and Number"},
 		},
 		{
 			name: "assigning an async value to an explicitly non-async let type is a semantic error",
@@ -3926,6 +3945,12 @@ import { max } from "math"
 import { max } from "math"
 `,
 			expectedError: "import conflict: variable 'max' is already declared. Suggestion: create an alias for the module",
+		},
+		{
+			name: "The name of a module is taken if the import asks for it",
+			input: `import { greet } from "../../../conformance/modules/lib/greet" as greet
+`,
+			expectedError: "import conflict: variable 'greet' is already declared. Suggestion: create an alias for the module",
 		},
 		{
 			name: "Named import missing from module",

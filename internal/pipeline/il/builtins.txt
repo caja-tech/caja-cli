@@ -41,7 +41,11 @@ http.folder(Router, String, String) -> Nothing needs http, fs.read
 http.use(Router, fn(fn(http.Request) -> http.Response) -> fn(http.Request) -> http.Response) -> Nothing needs http
 http.handlers(Router) -> [fn(http.Request) -> http.Response] needs http
 http.middleware(Router) -> [fn(fn(http.Request) -> http.Response) -> fn(http.Request) -> http.Response] needs http
-http.serve(Router, Number, [fn(http.Request) -> http.Response]) -> Nothing needs http
+; The address, the variable with a token, whether everybody may come without one,
+; and whether other websites are kept out.
+http.serve(Router, Number, [fn(http.Request) -> http.Response], String, String, Boolean, Boolean) -> Nothing needs http
+; Calls a handler, for some seconds at most, and answers a failure too.
+http.attempt(fn(http.Request) -> http.Response, http.Request, Number) -> http.Response needs http
 http.newClient(String, map[String]String) -> Client needs http
 http.send(Client, String, String, String) -> http.Response? needs http
 
@@ -57,6 +61,20 @@ http.parseJSON(String) -> map[String]Any
 http.toJSON(T) -> String
 http.tryParseJSON(String) -> (map[String]Any)?
 
+; Only the functions that the compiler writes for reading JSON call these. Those
+; that say what is wrong with a value give nil if nothing is.
+json.choice(Any, String, [String]) -> String?
+json.expected(String, Any) -> String
+json.fields(Any, String, [String], [String]) -> String?
+json.parse(String) -> Any
+json.problem(String) -> String?
+json.show(Any) -> String
+json.tidy(String) -> String
+json.toDate(String) -> Date?
+json.toDuration(Number) -> Duration?
+json.toInstant(String) -> Instant?
+json.toNumber(String) -> Number?
+
 log.error(String, Any) -> Nothing needs log
 log.export(Any) -> Nothing needs log
 log.info(String, Any) -> Nothing needs log
@@ -66,6 +84,12 @@ map.containsKey(map[K]V, K) -> Boolean
 map.delete(map[K]V, K) -> map[K]V
 map.keys(map[K]V) -> [K]
 map.values(map[K]V) -> [V]
+
+; Offers functions to agents, on standard input and output.
+mcp.listen([mcp.Tool], String, Number) -> Nothing needs mcp
+; The same over HTTP, for one request at a time.
+mcp.prepare([mcp.Tool], String, Number) -> Tools needs http
+mcp.respond(Tools, [mcp.Tool], http.Request) -> http.Response needs http
 
 math.abs(Number) -> Number
 math.ceil(Number) -> Number
@@ -77,6 +101,28 @@ math.pow(Number, Number) -> Number
 math.rand() -> Number needs rand
 math.round(Number) -> Number
 math.sqrt(Number) -> Number
+
+; The text of a file that whoever starts the program names, and the end of the
+; program because of it.
+options.file(String) -> String? needs options
+options.refuse(String, String) -> Nothing needs options
+
+; Ends the program with an error that it found itself.
+program.fail(String) -> Nothing needs program
+
+; Texts for the program that takes over when the source changes. In the function
+; of shared.update, they count once the shared value has changed.
+restart.keep(String, String) -> Nothing needs restart
+restart.kept(String) -> [String] needs restart
+restart.replace(String, [String]) -> Nothing needs restart
+restart.tell(String) -> Nothing needs restart
+
+; startUpdate waits until no other task computes the value. Then nobody else can
+; before endUpdate, so the two always come together.
+shared.new(T) -> Shared<T> needs shared
+shared.read(Shared<T>) -> T needs shared
+shared.startUpdate(Shared<T>) -> T needs shared
+shared.endUpdate(Shared<T>, T) -> Nothing needs shared
 
 string.charAt(String, Number) -> String
 string.concat(String, String) -> String

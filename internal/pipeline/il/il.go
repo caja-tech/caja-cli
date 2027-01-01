@@ -30,8 +30,13 @@ const (
 	Router   Basic = "Router"
 	Client   Basic = "Client"
 	Limiter  Basic = "Limiter"
+	Tools    Basic = "Tools"
 	Pass     Basic = "Pass"
 )
+
+// Shared is shared memory with a value. Like the type of a variable, it is
+// never a part of another type.
+type Shared struct{ Value Type }
 
 type Array struct{ Item Type }
 
@@ -89,6 +94,7 @@ func (t Map) String() string   { return "map[" + t.Key.String() + "]" + t.Value.
 func (t Task) String() string   { return "Task<" + t.Result.String() + ">" }
 func (t Cell) String() string   { return "Cell<" + t.Value.String() + ">" }
 func (t Active) String() string { return "Active<" + t.Value.String() + ">" }
+func (t Shared) String() string { return "Shared<" + t.Value.String() + ">" }
 
 func (t Callable) String() string {
 	var parameters []string
@@ -125,9 +131,16 @@ func NotNil(t Type) Type {
 
 // Module is a whole program.
 type Module struct {
-	Files     []string
-	Needs     []string
-	Entry     string
+	Files []string
+	Needs []string
+	Entry string
+	// Oracle is the function that answers questions about the program's
+	// domains, or empty if it has none. Refusals are the lines because of which
+	// nobody can ask it.
+	Oracle   string
+	Refusals []Use
+	// Options are the files that whoever starts the program can name.
+	Options   []string
 	Types     []TypeDeclaration
 	Globals   []Variable
 	Functions []*Function
@@ -141,8 +154,10 @@ type Variable struct {
 
 // TypeDeclaration is a struct, or a union if it has variants.
 type TypeDeclaration struct {
-	Name     Named
-	Fields   []Variable
+	Name   Named
+	Fields []Variable
+	// Hidden is a field that the text form and JSON leave out, if any.
+	Hidden   *Variable
 	Variants []Named
 }
 
@@ -301,6 +316,15 @@ func (m *Module) String() string {
 		fmt.Fprintf(&b, ".needs %s\n", strings.Join(m.Needs, ", "))
 	}
 	fmt.Fprintf(&b, ".entry @%s\n", m.Entry)
+	if m.Oracle != "" {
+		fmt.Fprintf(&b, ".oracle @%s\n", m.Oracle)
+	}
+	for _, use := range m.Refusals {
+		fmt.Fprintf(&b, ".refuse %s %d %d\n", use.Effect, use.File, use.Line)
+	}
+	for _, name := range m.Options {
+		fmt.Fprintf(&b, ".option %s\n", Text(name))
+	}
 	if len(m.Types) > 0 {
 		b.WriteByte('\n')
 	}
@@ -332,6 +356,9 @@ func (d TypeDeclaration) write(b *strings.Builder) {
 	fields := make([]string, len(d.Fields))
 	for i, field := range d.Fields {
 		fields[i] = fmt.Sprintf("%s: %s", field.Name, field.Type)
+	}
+	if d.Hidden != nil {
+		fields = append(fields, fmt.Sprintf("hidden %s: %s", d.Hidden.Name, d.Hidden.Type))
 	}
 	fmt.Fprintf(b, ".type struct %s { %s }\n", d.Name, strings.Join(fields, ", "))
 }

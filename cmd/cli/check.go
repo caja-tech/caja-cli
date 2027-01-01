@@ -47,6 +47,8 @@ something outside of the script, without running it:
   fs.write  writes files
   http      answers or sends requests
   redis     connects to Redis
+  mcp       offers tools to agents
+  program   ends the script with a failure
 
 It only reports. To run a script that you don't trust, use a container or
 another sandbox.`,
@@ -110,7 +112,7 @@ func (r *report) write(w io.Writer) error {
 	var others []string
 	for _, e := range r.Effects {
 		_, _ = fmt.Fprintf(table, "%s\t%s:%d\t%s\n", e.Name, e.File, e.Line, e.Source)
-		if e.Name != "log" && e.Name != "fs.write" && !slices.Contains(others, e.Name) {
+		if il.LearnsFromOutside(e.Name) && !slices.Contains(others, e.Name) {
 			others = append(others, e.Name)
 		}
 	}

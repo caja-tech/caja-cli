@@ -1,0 +1,24 @@
+[INFO] by place [Hello Ana, Hi Ana, Hi Ana!]
+[INFO] by name [Hello Ana, Hello Ana!, Hello Ana?]
+[INFO] method [Hello Ana, Hey Ana]
+[INFO] pipe [Hello Ana, Yo Ana, Hello Ana!]
+[INFO] block [a 1 2, b 5 1, c 1 0, d 5 0]
+[INFO] only a block [1, 0]
+[INFO] generic [7, 8, 6]
+[INFO] generic text x
+[INFO] function [8, 5]
+[INFO] lambda after [2, 3, 10, 15]
+[INFO] given 1
+[INFO] default 2
+[INFO] sum 6
+[INFO] sum 6
+[INFO] last 5
+[INFO] default 2
+[INFO] sum 8
+[INFO] captured [31, 15, 31]
+[INFO] recursion 1250025000
+[INFO] times 2
+[INFO] times 5
+[INFO] memo [6, 6, 6, 15]
+[INFO] typed [6, 4]
+[INFO] as a value Hi Ana.

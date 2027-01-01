@@ -44,6 +44,7 @@ const (
 	QUESTIONDOT  TokenType = "QUESTIONDOT"
 	COLON        TokenType = "COLON"
 	DOUBLE_COLON TokenType = "DOUBLE_COLON"
+	AT           TokenType = "AT"
 
 	// Keywords
 	RETURN  TokenType = "RETURN"

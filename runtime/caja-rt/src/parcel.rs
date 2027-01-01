@@ -1,17 +1,20 @@
-//! Copies of values for another thread. A value's counters are only for the
-//! thread that made it, so another one gets the content, and builds its own.
+//! Copies of values for another thread. Two threads could use the same ones, but
+//! then each would have to wait whenever the other counts who uses them. So
+//! another thread gets the content, and builds its own. Only shared memory stays
+//! the same.
 
 use std::marker::PhantomData;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::hash::FastMap;
 use crate::http::client::Client;
 use crate::http::limits::Limiter;
+use crate::mcp::Tools;
+use crate::memory::Memory;
 use crate::number::Number;
 use crate::program::Program;
 use crate::time::{Date, Duration, Instant};
-use crate::value::{Key, StructType, Value};
+use crate::value::{Key, Value};
 
 /// Values in an order where each comes after those it holds. What is shared
 /// between them is there once, so it is shared again afterwards.
@@ -40,6 +43,8 @@ enum Node {
     // These are the same ones on all threads.
     Client(Arc<Client>),
     Limiter(Arc<Limiter>),
+    Tools(Arc<Tools>),
+    Shared(Arc<Memory>),
 }
 
 pub struct Packer<'p> {
@@ -49,7 +54,6 @@ pub struct Packer<'p> {
     /// Those values are borrowed all the time, so no address can come to mean
     /// another one.
     borrowed: PhantomData<&'p Value>,
-    types: FastMap<*const StructType, usize>,
     /// The functions of the closures in it, each once.
     functions: Vec<usize>,
     has_function: Vec<bool>,
@@ -65,12 +69,10 @@ enum Visit<'p> {
 
 impl<'p> Packer<'p> {
     pub fn new(program: &'p Program) -> Packer<'p> {
-        let types = program.structs.iter().enumerate();
         Packer {
             nodes: Vec::new(),
             known: FastMap::default(),
             borrowed: PhantomData,
-            types: types.map(|(index, ty)| (Rc::as_ptr(ty), index)).collect(),
             functions: Vec::new(),
             has_function: vec![false; program.functions.len()],
             has_captures: false,
@@ -162,6 +164,8 @@ impl<'p> Packer<'p> {
             Value::Duration(duration) => Node::Duration(*duration),
             Value::Client(client) => Node::Client(client.clone()),
             Value::Limiter(limiter) => Node::Limiter(limiter.clone()),
+            Value::Tools(tools) => Node::Tools(tools.clone()),
+            Value::Shared(memory) => Node::Shared(memory.clone()),
             Value::Array(_) | Value::Map(_) | Value::Struct(_) | Value::Closure(_) => {
                 return Some(None);
             }
@@ -184,7 +188,7 @@ impl<'p> Packer<'p> {
                     .collect();
                 Node::Map(keys.into_iter().zip(held).collect())
             }
-            Value::Struct(value) => Node::Struct(self.types[&Rc::as_ptr(&value.ty)], held),
+            Value::Struct(value) => Node::Struct(value.ty.index, held),
             Value::Closure(closure) => {
                 self.note_function(closure.function);
                 self.has_captures |= !held.is_empty();
@@ -207,11 +211,11 @@ impl From<&Key> for Node {
 /// Where the content of a value is, if copies of the value share it.
 fn address(value: &Value) -> Option<*const ()> {
     Some(match value {
-        Value::String(string) => Rc::as_ptr(string).cast(),
-        Value::Array(array) => Rc::as_ptr(array).cast(),
-        Value::Map(map) => Rc::as_ptr(map).cast(),
-        Value::Struct(value) => Rc::as_ptr(value).cast(),
-        Value::Closure(closure) => Rc::as_ptr(closure).cast(),
+        Value::String(string) => Arc::as_ptr(string).cast(),
+        Value::Array(array) => Arc::as_ptr(array).cast(),
+        Value::Map(map) => Arc::as_ptr(map).cast(),
+        Value::Struct(value) => Arc::as_ptr(value).cast(),
+        Value::Closure(closure) => Arc::as_ptr(closure).cast(),
         _ => return None,
     })
 }
@@ -263,6 +267,8 @@ impl Parcel {
                 }
                 Node::Client(client) => Value::Client(client.clone()),
                 Node::Limiter(limiter) => Value::Limiter(limiter.clone()),
+                Node::Tools(tools) => Value::Tools(tools.clone()),
+                Node::Shared(memory) => Value::Shared(memory.clone()),
             };
             values.push(value);
         }
@@ -315,7 +321,7 @@ mod tests {
             let Value::Struct(point) = &values[2] else {
                 unreachable!()
             };
-            assert!(Rc::ptr_eq(&point.ty, &program.structs[1]));
+            assert!(Arc::ptr_eq(&point.ty, &program.structs[1]));
             // With captures, only the same closure is equal.
             assert_eq!(values[3], values[4]);
             let (Value::Array(array), Value::Map(map)) = (&values[0], &values[1]) else {
@@ -324,7 +330,7 @@ mod tests {
             let Some(Value::Array(inner)) = map.entries.values().next() else {
                 unreachable!()
             };
-            assert!(Rc::ptr_eq(array, inner));
+            assert!(Arc::ptr_eq(array, inner));
             texts.join(" ")
         });
         let want = "[1, nil, é] {2: [1, nil, é], k: true} P { x: 3 } fn f fn f <unset>";

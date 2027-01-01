@@ -1,7 +1,7 @@
 //! Turns HTTP messages into the structs a program works with, and back.
 
 use std::collections::BTreeMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::http::limits::Decision;
 use crate::http::{Headers, Request, Response, check_header};
@@ -36,7 +36,7 @@ fn text(text: &str) -> Value {
 }
 
 /// The fields are in the order that the verifier wants.
-pub fn request(ty: &Rc<StructType>, request: Request) -> Value {
+pub fn request(ty: &Arc<StructType>, request: Request) -> Value {
     let fields = [
         text(&request.method),
         text(&request.path),
@@ -51,7 +51,7 @@ pub fn request(ty: &Rc<StructType>, request: Request) -> Value {
     Value::structure(ty.clone(), fields.into())
 }
 
-pub fn response(ty: &Rc<StructType>, response: Response) -> Value {
+pub fn response(ty: &Arc<StructType>, response: Response) -> Value {
     let fields = [
         Value::Number(Number::from(i128::from(response.status))),
         first_values(&response.headers),
@@ -61,7 +61,7 @@ pub fn response(ty: &Rc<StructType>, response: Response) -> Value {
 }
 
 /// The response to a request that a limiter refuses, or nil.
-pub fn refusal(ty: &Rc<StructType>, decision: &Decision) -> Value {
+pub fn refusal(ty: &Arc<StructType>, decision: &Decision) -> Value {
     let Some(body) = &decision.refusal else {
         return Value::Nil;
     };
@@ -82,10 +82,10 @@ pub fn with_headers(mut response: Value, decision: &Decision) -> Value {
     let Value::Struct(fields) = &mut response else {
         unreachable!("the verifier checks the type of every operand");
     };
-    let Value::Map(headers) = &mut Rc::make_mut(fields).fields[1] else {
+    let Value::Map(headers) = &mut Arc::make_mut(fields).fields[1] else {
         unreachable!("the verifier checks the type of every field");
     };
-    let entries = &mut Rc::make_mut(headers).entries;
+    let entries = &mut Arc::make_mut(headers).entries;
     for (name, value) in &decision.headers {
         let is_same = |key: &Key| matches!(key, Key::String(k) if k.eq_ignore_ascii_case(name));
         entries.retain(|key, _| !is_same(key));
@@ -115,6 +115,17 @@ pub fn read_response(value: &Value) -> Result<Response, String> {
         headers,
         body: body.to_string(),
     })
+}
+
+/// What a message in a request needs.
+pub fn headers_and_body(request: &Value) -> (Headers, &str) {
+    let Value::Struct(request) = request else {
+        unreachable!("the verifier checks the type of every operand");
+    };
+    let [_, _, _, _, _, headers, _, Value::String(body), _] = &*request.fields else {
+        unreachable!("the verifier checks the type of every field");
+    };
+    (read_headers(headers), body)
 }
 
 pub fn read_headers(value: &Value) -> Headers {

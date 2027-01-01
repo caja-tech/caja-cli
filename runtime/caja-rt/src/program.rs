@@ -1,9 +1,10 @@
 //! A verified program, in the compact form the interpreter runs.
 
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::number::Number;
+use crate::syntax::Refusal;
 use crate::value::{Key, Origin, StructType, Value};
 
 /// A register's position in its function's frame.
@@ -15,21 +16,29 @@ pub struct Program {
     pub functions: Vec<Function>,
     pub globals: Vec<String>,
     pub entry: usize,
+    /// The function that answers questions, after the entry has run.
+    pub oracle: Option<usize>,
+    /// Why nobody can ask the program: what it does, and where.
+    pub refusals: Vec<Refusal>,
+    /// The files that whoever starts the program can name.
+    pub options: Vec<String>,
     /// In the order of the file.
-    pub structs: Vec<Rc<StructType>>,
+    pub structs: Vec<Arc<StructType>>,
     /// The structs of the `http` module, if the program needs it.
     pub http: Option<HttpTypes>,
+    /// Whether it may offer tools to agents. Standard output is theirs then.
+    pub offers_tools: bool,
 }
 
 #[derive(Clone, Debug)]
 pub struct HttpTypes {
-    pub request: Rc<StructType>,
-    pub response: Rc<StructType>,
+    pub request: Arc<StructType>,
+    pub response: Arc<StructType>,
 }
 
 #[derive(Debug)]
 pub struct Function {
-    pub name: Rc<str>,
+    pub name: Arc<str>,
     /// The results of earlier calls are kept and reused.
     pub is_memo: bool,
     /// Parameters come first, then captures, both in order.
@@ -46,13 +55,13 @@ pub struct Function {
 #[derive(Debug, Default)]
 pub struct Details {
     /// The names of the registers.
-    pub registers: Vec<Rc<str>>,
+    pub registers: Vec<Arc<str>>,
     /// The built-ins that are called and the types that are tested, by the
     /// position of the instruction.
-    pub names: HashMap<usize, Rc<str>>,
+    pub names: HashMap<usize, Arc<str>>,
     /// The names of the fields that are read, by the position of the
     /// instruction and in its path.
-    pub fields: HashMap<(usize, usize), Rc<str>>,
+    pub fields: HashMap<(usize, usize), Arc<str>>,
     /// The registers that each instruction reads, all in one row, and where
     /// those of each instruction end.
     pub reads: Vec<Register>,
@@ -120,13 +129,76 @@ pub enum SystemCall {
     Admit,
     Refusal,
     Finish,
+    Offer,
+    Prepare,
+    Respond,
+    Attempt,
+    OptionFile,
+    RefuseOption,
+    Fail,
+    Kept,
+    Keep,
+    ReplaceKept,
+    Tell,
+    NewShared,
+    ReadShared,
+    StartUpdate,
+    EndUpdate,
 }
 
 impl SystemCall {
+    /// Whether a program may do it while it answers a question from the command
+    /// line: if it only reads the clock, waits, or gets a random number, or
+    /// prepares a server. The server itself doesn't start then.
+    pub fn is_harmless(self) -> bool {
+        use SystemCall::{
+            AddMiddleware, AddRoute, EndUpdate, Handlers, Keep, Kept, LimitConcurrency, LimitRate,
+            Middleware, NewRouter, NewShared, Now, OptionFile, Prepare, Random, ReadShared,
+            ReplaceKept, Since, Sleep, StartUpdate, Tell, Today,
+        };
+        matches!(
+            self,
+            Now | Today
+                | Since
+                | Sleep
+                | Random
+                | NewRouter
+                | AddRoute
+                | AddMiddleware
+                | Handlers
+                | Middleware
+                | LimitRate
+                | LimitConcurrency
+                | Prepare
+                | OptionFile
+                | Kept
+                | Keep
+                | ReplaceKept
+                | Tell
+                | NewShared
+                | ReadShared
+                | StartUpdate
+                | EndUpdate
+        )
+    }
+
+    /// Whether a function that computes a shared value can do this. It must not
+    /// wait, and what it notes for the next program only counts at its end.
+    pub fn fits_in_update(self) -> bool {
+        use SystemCall::{EndUpdate, Keep, Now, Random, ReplaceKept, Since, Tell, Today};
+        matches!(
+            self,
+            EndUpdate | Now | Today | Since | Random | Keep | ReplaceKept | Tell
+        )
+    }
+
     /// Whether the task may have to wait for it.
     pub fn may_wait(self) -> bool {
-        use SystemCall::{Admit, Send, Serve, Sleep};
-        matches!(self, Sleep | Serve | Send | Admit)
+        use SystemCall::{Admit, Attempt, Offer, Respond, Send, Serve, Sleep, StartUpdate};
+        matches!(
+            self,
+            Sleep | Serve | Offer | Send | Admit | Respond | Attempt | StartUpdate
+        )
     }
 }
 
@@ -168,8 +240,9 @@ pub enum Check {
     Router,
     Client,
     Limiter,
+    Tools,
     Pass,
-    Struct(Box<[Rc<StructType>]>),
+    Struct(Box<[Arc<StructType>]>),
     Array(Box<Check>),
     /// For the keys and the values.
     Map(Box<Check>, Box<Check>),
@@ -198,10 +271,9 @@ impl Check {
             | (Check::Router, Value::Router(_))
             | (Check::Client, Value::Client(_))
             | (Check::Limiter, Value::Limiter(_))
+            | (Check::Tools, Value::Tools(_))
             | (Check::Pass, Value::Pass(_)) => true,
-            (Check::Struct(types), Value::Struct(value)) => {
-                types.iter().any(|ty| Rc::ptr_eq(ty, &value.ty))
-            }
+            (Check::Struct(types), Value::Struct(value)) => types.iter().any(|ty| ty.is(&value.ty)),
             (Check::Array(items), Value::Array(array)) => {
                 matches!(**items, Check::Always) || array.items.iter().all(|v| items.accepts(v))
             }
@@ -275,7 +347,7 @@ pub enum Op {
     Array(Register, Box<[Source]>),
     Map(Register, Box<[(Source, Source)]>),
     /// The fields are in declared order.
-    Struct(Register, Rc<StructType>, Box<[Source]>),
+    Struct(Register, Arc<StructType>, Box<[Source]>),
     Get(Register, Register, Box<[Step]>),
     Set(Register, Box<[Step]>, Source),
     Is(Register, Register, Check),

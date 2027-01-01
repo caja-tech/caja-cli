@@ -19,6 +19,12 @@ type ufcsCandidate struct {
 	// which is the same answer `math.abs` already gives.
 	defToken lexer.Token
 	defFile  string
+	literal  *ast.FunctionLiteral // see ScopeEntry
+}
+
+// takes tells whether the function can be called with this many arguments.
+func (c ufcsCandidate) takes(arguments int) bool {
+	return arguments == c.fn.Arity() || arguments < c.fn.Arity() && c.literal.HasDefault(arguments)
 }
 
 // resolveUFCS attempts to resolve n (a property expression in call position,
@@ -52,6 +58,7 @@ func (a *Analyzer) resolveUFCS(n *ast.PropertyExpression, receiverType symbol.Sy
 		c := candidates[0]
 		a.nodeSymbols[n.Property] = c.fn
 		a.ufcsMatches[n] = c.modulePath
+		a.noteFunction(n.Property, c.literal)
 		a.recordUFCSDefinition(n, c)
 		return c.fn, true
 	default:
@@ -74,21 +81,25 @@ func (a *Analyzer) ufcsCandidates(methodName string, receiverType symbol.Symbol)
 
 	var candidates []ufcsCandidate
 	seen := make(map[*symbol.FunctionSymbol]bool)
+	// Each import of a module has its own symbols for the same functions.
+	modules := make(map[string]bool)
 
-	addCandidate := func(modulePath, moduleAlias string, fnSym *symbol.FunctionSymbol, defToken lexer.Token, defFile string) {
-		if len(fnSym.ParamTypes()) == 0 || seen[fnSym] {
+	addCandidate := func(modulePath, moduleAlias string, fnSym *symbol.FunctionSymbol, defToken lexer.Token, defFile string, literal *ast.FunctionLiteral) {
+		if len(fnSym.ParamTypes()) == 0 || seen[fnSym] || modules[modulePath] {
 			return
 		}
-		if !acceptsReceiver(fnSym.ParamTypes()[0], receiverType) {
+		if !acceptsReceiver(fnSym.Opened().ParamTypes()[0], receiverType) {
 			return
 		}
 		seen[fnSym] = true
+		modules[modulePath] = modulePath != ""
 		candidates = append(candidates, ufcsCandidate{
 			modulePath:  modulePath,
 			moduleAlias: moduleAlias,
 			fn:          fnSym,
 			defToken:    defToken,
 			defFile:     defFile,
+			literal:     literal,
 		})
 	}
 
@@ -102,7 +113,7 @@ func (a *Analyzer) ufcsCandidates(methodName string, receiverType symbol.Symbol)
 			if propSym, ok := modSym.GetSymbol(methodName); ok {
 				if fnSym, ok := propSym.(*symbol.FunctionSymbol); ok {
 					addCandidate(modSym.FilePath, name, fnSym,
-						modSym.Definitions[methodName], modSym.FilePath)
+						modSym.Definitions[methodName], modSym.FilePath, modSym.Functions[methodName])
 				}
 			}
 			continue
@@ -124,7 +135,7 @@ func (a *Analyzer) ufcsCandidates(methodName string, receiverType symbol.Symbol)
 			}
 			// A same-file declaration's own token is where go-to-definition should land;
 			// leaving defFile empty makes GetDefinition fall back to this file.
-			addCandidate(modulePath, "", fnSym, entry.DefinitionToken, modulePath)
+			addCandidate(modulePath, "", fnSym, entry.DefinitionToken, modulePath, entry.Function)
 		}
 	}
 
@@ -207,8 +218,7 @@ func (a *Analyzer) resolveStructReceiverUFCS(n *ast.PropertyExpression, structDe
 // struct's own same-named function field.
 //
 // It drops "blanket" candidates — ones whose first parameter is an
-// unconstrained generic, so its Type() is ANY_OBJ and Equals matches every
-// receiver. cast.to and http.toJSON are exactly this shape, so without the
+// unconstrained generic, so it takes every receiver. cast.to and http.toJSON are exactly this shape, so without the
 // demotion a struct with a field named `to` in any file that imports cast
 // would suddenly be ambiguous. A struct's own field beats a function that
 // matches everything (the "inherent member wins over a blanket impl" rule);
@@ -217,7 +227,7 @@ func (a *Analyzer) structUFCSCandidates(methodName string, receiverType symbol.S
 	all := a.ufcsCandidates(methodName, receiverType)
 	specific := make([]ufcsCandidate, 0, len(all))
 	for _, c := range all {
-		if c.fn.ParamTypes()[0].Type() == environment.ANY_OBJ {
+		if c.fn.Opened().ParamTypes()[0].Type() == environment.ANY_OBJ {
 			continue
 		}
 		specific = append(specific, c)
@@ -233,10 +243,13 @@ func (a *Analyzer) structUFCSCandidates(methodName string, receiverType symbol.S
 // actually declares type parameters, which is why this does too: a struct
 // field's function type never has TypeParameters, so inferring against one
 // would bind a stray generic freely and claim a match that isn't there.
-// inferTypes/substituteTypes are pure and report nothing, so this is
+// Infer and Substitute are pure and report nothing, so this is
 // side-effect free.
-func callMatches(fn *symbol.FunctionSymbol, argSymbols []symbol.Symbol) bool {
+func callMatches(fn *symbol.FunctionSymbol, argSymbols []symbol.Symbol, literal *ast.FunctionLiteral) bool {
 	params := fn.ParamTypes()
+	if given := len(argSymbols); given < len(params) && literal.HasDefault(given) {
+		params = params[:given]
+	}
 	if len(argSymbols) != len(params) {
 		return false
 	}
@@ -255,12 +268,12 @@ func callMatches(fn *symbol.FunctionSymbol, argSymbols []symbol.Symbol) bool {
 		if argSymbols[i] == nil {
 			return false
 		}
-		if err := inferTypes(param, argSymbols[i], inferred); err != nil {
+		if err := symbol.Infer(param, argSymbols[i], inferred); err != nil {
 			return false
 		}
 	}
 	for i, param := range params {
-		if !substituteTypes(param, inferred).Equals(argSymbols[i]) {
+		if !symbol.Substitute(param, inferred).Equals(argSymbols[i]) {
 			return false
 		}
 	}
@@ -420,7 +433,7 @@ func (a *Analyzer) resolveStructOverload(n *ast.CallExpression, prop *ast.Proper
 
 	viable := make([]ufcsCandidate, 0, len(p.candidates))
 	for _, c := range p.candidates {
-		if c.fn.Arity() == explicitN+1 {
+		if c.takes(explicitN + 1) {
 			viable = append(viable, c)
 		}
 	}
@@ -471,14 +484,14 @@ func (a *Analyzer) resolveStructOverload(n *ast.CallExpression, prop *ast.Proper
 	receiverArgs := append([]symbol.Symbol{p.receiver}, argSymbols...)
 	matches := make([]ufcsCandidate, 0, len(viable))
 	for _, c := range viable {
-		if callMatches(c.fn, receiverArgs) {
+		if callMatches(c.fn, receiverArgs, c.literal) {
 			matches = append(matches, c)
 		}
 	}
 	// When the field rejects these arguments the contest is the function
 	// side's alone — including the "neither accepts them" case, where falling
 	// back to the field gets precise per-argument type errors.
-	if !callMatches(p.field, argSymbols) {
+	if !callMatches(p.field, argSymbols, nil) {
 		return a.decideWithoutField(prop, methodName, p.field, matches), argSymbols
 	}
 	if len(matches) == 0 {
@@ -510,6 +523,7 @@ func (a *Analyzer) decideWithoutField(prop *ast.PropertyExpression, methodName s
 // hover and signature help.
 func (a *Analyzer) winUFCS(prop *ast.PropertyExpression, c ufcsCandidate) symbol.Symbol {
 	a.ufcsMatches[prop] = c.modulePath
+	a.noteFunction(prop.Property, c.literal)
 	a.nodeSymbols[prop.Property] = c.fn
 	a.nodeSymbols[prop] = c.fn
 	a.recordUFCSDefinition(prop, c)
@@ -552,6 +566,7 @@ type UFCSMethod struct {
 	Name        string
 	ModuleAlias string // the module it came through, or "" for a function declared in this file
 	Fn          *symbol.FunctionSymbol
+	Literal     *ast.FunctionLiteral // see ScopeEntry
 }
 
 // UFCSMethodsFor lists every function callable as `receiver.name(...)` for a receiver of
@@ -577,16 +592,18 @@ func (a *Analyzer) UFCSMethodsFor(receiverType symbol.Symbol) []UFCSMethod {
 
 	var methods []UFCSMethod
 	seen := make(map[*symbol.FunctionSymbol]bool)
+	// Each import of a module has its own symbols for the same functions.
+	modules := make(map[string]bool)
 
-	add := func(name, moduleAlias string, fnSym *symbol.FunctionSymbol) {
+	add := func(name, moduleAlias string, fnSym *symbol.FunctionSymbol, literal *ast.FunctionLiteral) {
 		if fnSym == nil || len(fnSym.ParamTypes()) == 0 || seen[fnSym] {
 			return
 		}
-		if !acceptsReceiver(fnSym.ParamTypes()[0], receiverType) {
+		if !acceptsReceiver(fnSym.Opened().ParamTypes()[0], receiverType) {
 			return
 		}
 		seen[fnSym] = true
-		methods = append(methods, UFCSMethod{Name: name, ModuleAlias: moduleAlias, Fn: fnSym})
+		methods = append(methods, UFCSMethod{Name: name, ModuleAlias: moduleAlias, Fn: fnSym, Literal: literal})
 	}
 
 	for _, scopeName := range names {
@@ -599,6 +616,10 @@ func (a *Analyzer) UFCSMethodsFor(receiverType symbol.Symbol) []UFCSMethod {
 			}
 			sort.Strings(exported)
 
+			if modules[modSym.FilePath] {
+				continue
+			}
+			modules[modSym.FilePath] = true
 			for _, exportName := range exported {
 				if modSym.IsPrivate(exportName) {
 					continue
@@ -608,14 +629,14 @@ func (a *Analyzer) UFCSMethodsFor(receiverType symbol.Symbol) []UFCSMethod {
 					continue
 				}
 				if fnSym, ok := propSym.(*symbol.FunctionSymbol); ok {
-					add(exportName, scopeName, fnSym)
+					add(exportName, scopeName, fnSym, modSym.Functions[exportName])
 				}
 			}
 			continue
 		}
 
 		if fnSym, ok := entry.Sym.(*symbol.FunctionSymbol); ok {
-			add(scopeName, "", fnSym)
+			add(scopeName, "", fnSym, entry.Function)
 		}
 	}
 

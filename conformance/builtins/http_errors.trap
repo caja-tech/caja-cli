@@ -1,0 +1,2 @@
+a request may take from 0.001 to 86400 seconds, and not 0
+http_errors.caja:36

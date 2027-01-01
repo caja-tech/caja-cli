@@ -1,0 +1,10 @@
+const smallest = 0
+define Positive constraints Number with: fn(n: Number) -> Boolean { return n > smallest }
+type Item struct {
+	name String
+	price Positive
+}
+const discount = 0.5
+const cost = fn(item: Item, count: Positive, factor: Number = discount) -> Number {
+	return item.price * count * factor
+}

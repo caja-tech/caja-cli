@@ -3,7 +3,7 @@
 //! where that saves copying.
 
 use std::ops::{Deref, Range};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::value::{Array, Value};
 
@@ -15,7 +15,7 @@ pub enum Items {
     Own(Vec<Value>),
     /// `all` has items of its own, and more than a view leaves out.
     View {
-        all: Rc<Array>,
+        all: Arc<Array>,
         range: Range<usize>,
     },
 }
@@ -35,7 +35,7 @@ impl Items {
     pub fn push(&mut self, item: Value) {
         // This makes a queue fast.
         if let Items::View { all, range } = self
-            && let Some(all) = Rc::get_mut(all)
+            && let Some(all) = Arc::get_mut(all)
             && range.end == all.items.len()
         {
             all.items.own().push(item);
@@ -71,7 +71,7 @@ impl Deref for Items {
 }
 
 /// These items of an array. Without all of them, there are none.
-pub fn part(array: &mut Rc<Array>, part: Range<usize>) -> Value {
+pub fn part(array: &mut Arc<Array>, part: Range<usize>) -> Value {
     let Some(items) = array.items.get(part.clone()) else {
         return Value::array(Vec::new());
     };
@@ -87,7 +87,7 @@ pub fn part(array: &mut Rc<Array>, part: Range<usize>) -> Value {
     if let Some(Array {
         items: Items::View { range, .. },
         ..
-    }) = Rc::get_mut(array)
+    }) = Arc::get_mut(array)
     {
         *range = part;
         return Value::Array(array.clone());
@@ -107,11 +107,11 @@ mod tests {
         range.map(|n| Value::Number(n.into())).collect()
     }
 
-    fn array(range: Range<usize>) -> Rc<Array> {
+    fn array(range: Range<usize>) -> Arc<Array> {
         inner(Value::array(numbers(range)))
     }
 
-    fn inner(value: Value) -> Rc<Array> {
+    fn inner(value: Value) -> Arc<Array> {
         match value {
             Value::Array(array) => array,
             value => panic!("{value} isn't an array"),
@@ -145,7 +145,7 @@ mod tests {
         assert_eq!(*first.items, numbers(10..100));
         assert_eq!(*second.items, numbers(15..90));
         match &second.items {
-            Items::View { all: base, .. } => assert!(Rc::ptr_eq(base, &all)),
+            Items::View { all: base, .. } => assert!(Arc::ptr_eq(base, &all)),
             Items::Own(_) => panic!("it should be a view"),
         }
     }
@@ -155,8 +155,8 @@ mod tests {
         let mut all = array(0..20);
         let mut tail = inner(part(&mut all, 1..20));
         let other = inner(part(&mut all, 1..20));
-        Rc::make_mut(&mut tail).items.push(Value::Nil);
-        Rc::make_mut(&mut tail).items.own()[0] = Value::Nil;
+        Arc::make_mut(&mut tail).items.push(Value::Nil);
+        Arc::make_mut(&mut tail).items.own()[0] = Value::Nil;
         assert_eq!(tail.items.len(), 20);
         assert_eq!(*other.items, numbers(1..20));
         assert_eq!(*all.items, numbers(0..20));
@@ -167,7 +167,7 @@ mod tests {
         let mut queue = array(0..20);
         for next in 20..10_000 {
             queue = inner(part(&mut queue, 1..20));
-            Rc::make_mut(&mut queue)
+            Arc::make_mut(&mut queue)
                 .items
                 .push(numbers(next..next + 1).remove(0));
             assert_eq!(*queue.items, numbers(next - 19..next + 1));

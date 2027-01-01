@@ -12,9 +12,11 @@ func NewGenericSymbol(name string) *GenericSymbol {
 	return &GenericSymbol{Name: name}
 }
 
-// Type returns ANY_OBJ because a generic type can represent any object at runtime.
+// Type returns a type of its own. A type parameter can stand for anything, so
+// nothing is known about its values. That is the opposite of ANY_OBJ, which
+// fits everywhere.
 func (gs *GenericSymbol) Type() environment.ObjectType {
-	return environment.ANY_OBJ
+	return environment.GENERIC_OBJ
 }
 
 // String returns the generic parameter's name.
