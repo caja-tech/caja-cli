@@ -2256,14 +2256,8 @@ func (a *Analyzer) analyzeInfixExpression(n *ast.InfixExpression) symbol.Symbol 
 		return symbol.AnySymbol()
 	}
 
-	switch n.Operator {
-	case "<", ">", "<=", ">=":
-		for _, side := range []symbol.Symbol{leftSymbol, rightSymbol} {
-			if generic, ok := side.(*symbol.GenericSymbol); ok {
-				a.reportError(n.Token, fmt.Sprintf("type error: operator '%s' can't compare values of type %s, because it can stand for a type without an order. Suggestion: add a parameter that compares them, such as 'comesBefore: fn(%s, %s) -> Boolean'", n.Operator, generic, generic, generic))
-				return symbol.NewBasicSymbol(environment.BOOLEAN_OBJ)
-			}
-		}
+	if result := a.checkOpenTypes(n, leftSymbol, rightSymbol); result != nil {
+		return result
 	}
 
 	if leftSymbol.Type() == environment.ANY_OBJ || rightSymbol.Type() == environment.ANY_OBJ {
@@ -2320,6 +2314,36 @@ func (a *Analyzer) analyzeInfixExpression(n *ast.InfixExpression) symbol.Symbol 
 	}
 
 	return symbol.AnySymbol()
+}
+
+// checkOpenTypes reports an operator for a value of a type parameter, which can
+// stand for a type without that operator. It returns the type of the result, or
+// nil if there is nothing to report.
+func (a *Analyzer) checkOpenTypes(n *ast.InfixExpression, left, right symbol.Symbol) symbol.Symbol {
+	open, ok := left.(*symbol.GenericSymbol)
+	other := right
+	if !ok {
+		if open, ok = right.(*symbol.GenericSymbol); !ok {
+			return nil
+		}
+		other = left
+	}
+	switch n.Operator {
+	case "<", ">", "<=", ">=":
+		a.reportError(n.Token, fmt.Sprintf("type error: operator '%s' can't compare values of type %s, because it can stand for a type without an order. Suggestion: add a parameter that compares them, such as 'comesBefore: fn(%s, %s) -> Boolean'", n.Operator, open, open, open))
+		return symbol.NewBasicSymbol(environment.BOOLEAN_OBJ)
+	case "+", "-", "*", "/", "%", "^":
+		suggestion := fmt.Sprintf("add a parameter that combines them, such as 'combine: fn(%s, %s) -> %s'", open, open, open)
+		if n.Operator == "+" && other.Type() == environment.STRING_OBJ {
+			suggestion = "put the value into the text, as in \"${value}\""
+		}
+		a.reportError(n.Token, fmt.Sprintf("type error: operator '%s' can't be used with values of type %s, because it can stand for any type. Suggestion: %s", n.Operator, open, suggestion))
+		return symbol.AnySymbol()
+	case "and", "or":
+		a.reportError(n.Token, fmt.Sprintf("type error: operator '%s' requires two Booleans, got %s and %s", n.Operator, left, right))
+		return symbol.NewBasicSymbol(environment.BOOLEAN_OBJ)
+	}
+	return nil
 }
 
 // checkOrdered reports two values that have no order between them.

@@ -72,7 +72,7 @@ All notable changes to the Caja Language and CLI will be documented in this file
 ### Changed
 - **Breaking: `caja encode` and `caja decode` are gone.** To share a program, build it with `caja build`, or send its source.
 - **Breaking: `and`, `or` and `xor` can't be mixed without parentheses.** `a or b and c` meant `(a or b) and c`, but most languages read it as `a or (b and c)`. The error shows both ways to write it.
-- **Breaking: `<`, `<=`, `>` and `>=` can't compare two values of a type parameter.** In `fn<T>(a: T, b: T)`, `a < b` compiled, and then failed for anything but numbers. Take a function that compares them instead, as `sortedBy` of `@caja/collections` does.
+- **Breaking: values of a type parameter can't be compared with `<`, `<=`, `>` and `>=`, or used with `+`, `-`, `*`, `/`, `%` and `^`.** In `fn<T>(a: T, b: T)`, `a < b` and `a - b` compiled, and then failed for anything but numbers. Take a function that does it instead, as `sortedBy` of `@caja/collections` does. To add a value to a text, write `"${value}"`.
 - **Breaking: imports are no longer re-exported.** A module exports only what it declares. To forward a name, declare it (`let registerRoutes = router.registerRoutes`, or `type MyPoint Point` for a type). An imported `enum` cannot be forwarded this way, so import it from the module that declares it.
 - **Breaking: programs run on the Caja runtime.** `run`, `build`, `serve` and `listen` use it. Caja no longer turns programs into Go, or downloads a Go toolchain, and `--emit-go` is gone. Results can differ. The most important differences:
   - A `Number` is an exact decimal with 34 digits, so `0.1 + 0.2` is `0.3`.

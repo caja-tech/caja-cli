@@ -570,7 +570,7 @@ What came up while building it:
 - **No program here was wrong.** Only three tests mixed them: one about the operators themselves, and two about the compiler. The models, packages and templates had parentheses already.
 - **The suggestions use the words of the program,** not a form that the compiler made up. A value that is long or has several lines is shown as `...`.
 - **A long chain gives one error,** not one for each change of the operator. For `a and b or c and d`, it suggests `((a and b) or c) and d`, as before, and `(a and b) or (c and d)`, as in most languages.
-- **Generic functions:** comparing two values of type `T` with `<` is a compile error now. `-`, `*`, `/`, `%` and `^` still have the same gap: they compile for every `T`, and stop for anything but numbers.
+- **Generic functions:** comparing two values of type `T` with `<` is a compile error now, and so are `+`, `-`, `*`, `/`, `%` and `^`. They compiled for every `T`, and then stopped for most.
 - **Streams are faster again.** Since phase 17, the `streams` benchmark took about 15% longer. About half of that was a lock, which each task of a stream took to see whether the stream still runs. Now that is a flag. Another 3% came from a field that made every task larger. The rest is the price of values that threads can share. What made up for it is older: the registers of each element were allocated twice, which cost 14%. Together, `streams` takes 20% less time than before these changes, and 8% less than before phase 17.
 
 ## Proposed answers to the open questions
