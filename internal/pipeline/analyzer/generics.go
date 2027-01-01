@@ -7,94 +7,8 @@ import (
 	"caja-cli/internal/pipeline/lexer"
 	"fmt"
 	"maps"
+	"strings"
 )
-
-// inferTypes recursively walks the expected type and the actual type to resolve
-// any GenericSymbols. It populates the inferred map.
-func inferTypes(expected symbol.Symbol, actual symbol.Symbol, inferred map[string]symbol.Symbol) error {
-	// If expected is a GenericSymbol, try to bind or verify it
-	if gen, ok := expected.(*symbol.GenericSymbol); ok {
-		if existing, exists := inferred[gen.Name]; exists {
-			// If we already inferred this type, the new actual type must match it.
-			// e.g. fn(T, T) called with (Number, String) would fail here.
-			if _, isConstrained := existing.(*symbol.ConstraintSymbol); isConstrained && actual.Type() != environment.ANY_OBJ && actual.Equals(existing) {
-				// A Positive and a Number are both Numbers.
-				inferred[gen.Name] = actual
-				return nil
-			}
-			if !existing.Equals(actual) {
-				return fmt.Errorf("conflicting types for %s: %s and %s", gen.Name, existing.String(), actual.String())
-			}
-			return nil
-		}
-		// Bind new type
-		inferred[gen.Name] = actual
-		return nil
-	}
-
-	// If expected is an ArraySymbol
-	if expArr, ok := expected.(*symbol.ArraySymbol); ok {
-		if actArr, ok := actual.(*symbol.ArraySymbol); ok {
-			return inferTypes(expArr.ElementSymbol(), actArr.ElementSymbol(), inferred)
-		}
-	}
-
-	// If expected is a MapSymbol
-	if expMap, ok := expected.(*symbol.MapSymbol); ok {
-		if actMap, ok := actual.(*symbol.MapSymbol); ok {
-			if err := inferTypes(expMap.Key, actMap.Key, inferred); err != nil {
-				return err
-			}
-			return inferTypes(expMap.Value, actMap.Value, inferred)
-		}
-	}
-
-	// If expected is a FunctionSymbol
-	if expFn, ok := expected.(*symbol.FunctionSymbol); ok {
-		if actFn, ok := actual.(*symbol.FunctionSymbol); ok {
-			actFn = actFn.Opened()
-			if expFn.Arity() != actFn.Arity() {
-				return fmt.Errorf("arity mismatch")
-			}
-			for i, pType := range expFn.ParamTypes() {
-				if gen, ok := pType.(*symbol.GenericSymbol); ok {
-					if existing, ok := inferred[gen.Name]; ok && actFn.ParamTypes()[i].Equals(existing) {
-						continue // it takes more than it has to
-					}
-				}
-				if err := inferTypes(pType, actFn.ParamTypes()[i], inferred); err != nil {
-					return err
-				}
-			}
-			return inferTypes(expFn.ReturnType(), actFn.ReturnType(), inferred)
-		}
-	}
-
-	// If expected is an instance of a generic struct
-	if expStruct := symbol.StructDefinition(expected); expStruct != nil {
-		actStruct := symbol.StructDefinition(actual)
-		if actStruct != nil && actStruct.Name == expStruct.Name && len(actStruct.InstantiatedTypes) == len(expStruct.InstantiatedTypes) {
-			for i, typeArg := range expStruct.InstantiatedTypes {
-				if err := inferTypes(typeArg, actStruct.InstantiatedTypes[i], inferred); err != nil {
-					return err
-				}
-			}
-		}
-	}
-
-	// Basic types, Nullable, etc... just pass as they are if no generics inside.
-	// A plain value can stand for a nullable one, but nil says nothing.
-	if expNull, ok := expected.(*symbol.NullableSymbol); ok {
-		if actNull, ok := actual.(*symbol.NullableSymbol); ok {
-			return inferTypes(expNull.Underlying, actNull.Underlying, inferred)
-		}
-		if _, isNil := actual.(*symbol.NullSymbol); !isNil {
-			return inferTypes(expNull.Underlying, actual, inferred)
-		}
-	}
-
-	return nil
-}
 
 // resolveTypeArguments returns the types written for the type parameters of
 // function, which must be as many.
@@ -144,4 +58,46 @@ func instantiate(part symbol.Symbol, function *symbol.FunctionSymbol, inferred m
 	}
 	maps.Copy(all, inferred)
 	return symbol.Substitute(part, all)
+}
+
+// inferFromPlace finds out what the type parameters that the arguments of a call
+// say nothing about stand for, from the type that its place asks for.
+func (a *Analyzer) inferFromPlace(n *ast.CallExpression, function *symbol.FunctionSymbol, inferred map[string]symbol.Symbol) {
+	expected, result := a.expectedTypeOf(n), function.ReturnType()
+	if expected == nil || result == nil {
+		return
+	}
+	if nullable, ok := expected.(*symbol.NullableSymbol); ok {
+		if _, isNullable := result.(*symbol.NullableSymbol); !isNullable {
+			expected = nullable.Underlying
+		}
+	}
+	// Whether the types fit together is checked where the result goes.
+	types := maps.Clone(inferred)
+	_ = symbol.Infer(result, expected, types)
+	for name, typ := range types {
+		if _, isKnown := inferred[name]; !isKnown && typ.Type() != environment.ANY_OBJ {
+			inferred[name] = typ
+		}
+	}
+}
+
+// unknownIn returns a type parameter in the result of function that nothing
+// says anything about, or "".
+func unknownIn(function *symbol.FunctionSymbol, inferred map[string]symbol.Symbol) string {
+	for _, name := range function.TypeParameters {
+		if _, isKnown := inferred[name]; !isKnown && symbol.Mentions(function.ReturnType(), name) {
+			return name
+		}
+	}
+	return ""
+}
+
+func (a *Analyzer) reportUnknownType(n *ast.CallExpression, function *symbol.FunctionSymbol, name string) {
+	types, callee := strings.Join(function.TypeParameters, ", "), n.Function.String()
+	if property, ok := n.Function.(*ast.PropertyExpression); ok {
+		callee = property.Object.String() + "." + property.Property.Value
+	}
+	a.reportError(n.Token, fmt.Sprintf("type error: nothing says what %s stands for in this call of '%s'. Suggestion: write the type, as in %s::<%s>(...), with a type like Number for %s",
+		name, callee, callee, types, name))
 }

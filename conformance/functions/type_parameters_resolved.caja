@@ -1,0 +1,54 @@
+import "log"
+import "array"
+import "http"
+
+define Positive constraints Number with: fn(n: Number) -> Boolean { return n > 0 }
+type Basket struct { items [Number] }
+
+const same = fn<T>(a: T) -> T { return a }
+const listOf = fn<T>(a: T) -> [T] { return [a] }
+const none = fn<T>() -> [T] { return [] }
+const maybe = fn<T>() -> T? { return nil }
+const apply = fn<A, B>(a: A, h: fn(A) -> B) -> B { return h(a) }
+const applyLate = fn<A, B>(h: fn(A) -> B, a: A) -> B { return h(a) }
+const twice = fn<T>(h: fn(T) -> T) -> fn(T) -> T { return fn(a: T) -> T { return h(h(a)) } }
+const compose = fn<A, B, C>(f: fn(A) -> B, g: fn(B) -> C) -> fn(A) -> C {
+	return fn(a: A) -> C { return g(f(a)) }
+}
+const next = fn(n: Number) -> Number { return n + 1 }
+
+# A generic function calls another one, with a type parameter of its own.
+const through = fn<R>(a: R) -> R {
+	let b = same::<R>(a)
+	return b
+}
+log.info("through", [through::<Number>(10) + 1, through(10) + 1])
+
+# A generic function as an argument stands for what the others say.
+log.info("apply", [apply(10, same) + 1, applyLate(same, 10) + 1])
+log.info("list", array.push(apply(1, listOf), 2))
+log.info("twice", [apply(1, twice(same)) + 1, twice(next)(1)])
+log.info("compose", [compose(next, same)(1) + 1, compose(same, next)(1) + 1])
+const swapped = fn<A, B>(a: A, b: B) -> B { return apply(b, same) }
+log.info("same names", swapped("x", 1) + 1)
+let small: Positive? = 3
+if (small != nil) { log.info("constrained", apply(small, same) + 1) }
+
+# The place of a call says it, when its arguments don't.
+let texts: [String] = none()
+let perhaps: [String]? = none()
+let later = [1]
+later = none()
+let branch: [Number] = if (array.len(later) == 0) { none() } else { [1] }
+let same2: fn(Number) -> Number = twice(same)
+const returned = fn<R>(a: R) -> [R] { return array.push(none::<R>(), a) }
+const total = fn(numbers: [Number]) -> Number { return array.len(numbers) }
+log.info("places", [array.len(texts), array.len(later), array.len(branch), total(none()), same2(4)])
+log.info("field", Basket { items: none() })
+log.info("nullable", perhaps == texts)
+log.info("returned", returned(1))
+log.info("written", [maybe::<Number>() == nil, array.len(none::<String>()) == 0])
+
+# Nothing is known about the types in JSON, until the program runs.
+let json = http.parseJSON("{\"list\": [1, 2, 3]}")
+log.info("JSON", [array.tail(json["list"]), apply(json["list"], same)])

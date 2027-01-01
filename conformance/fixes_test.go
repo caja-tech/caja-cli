@@ -859,7 +859,7 @@ let count = fn<T>(xs: [T], extra: T) -> Number { return array.len(xs) + array.le
 let wrap = fn<T>(x: T) -> [T] { return array.push([], x) }
 log.info("len", array.len([]))
 log.info("nested", array.len([[], []]))
-log.info("keys", array.len(map.keys({})))
+log.info("keys", array.len(map.keys::<String, Number>({})))
 log.info("own", count([], 1))
 let numbers = array.push([], 1)
 log.info("sum", numbers[0] + 1)

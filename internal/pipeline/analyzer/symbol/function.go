@@ -53,7 +53,8 @@ func (fs *FunctionSymbol) Equals(other Symbol) bool {
 	}
 
 	if len(fs.TypeParameters) > 0 || len(otherSymbol.TypeParameters) > 0 {
-		return fs.Opened().Equals(otherSymbol.Opened())
+		fs := fs.Opened()
+		return fs.Equals(otherSymbol.For(fs))
 	}
 
 	if fs.symbolType != otherSymbol.symbolType {
@@ -85,19 +86,33 @@ func (fs *FunctionSymbol) Equals(other Symbol) bool {
 
 // isOpen tells whether a type has a type parameter in it.
 func isOpen(sym Symbol) bool {
+	return hasParameter(sym, func(*GenericSymbol) bool { return true })
+}
+
+// Mentions tells whether a type has the type parameter with this name in it.
+func Mentions(sym Symbol, name string) bool {
+	return hasParameter(sym, func(parameter *GenericSymbol) bool { return parameter.Name == name })
+}
+
+func hasParameter(sym Symbol, isWanted func(*GenericSymbol) bool) bool {
+	has := func(part Symbol) bool { return part != nil && hasParameter(part, isWanted) }
 	switch s := sym.(type) {
 	case *GenericSymbol:
-		return true
+		return isWanted(s)
 	case *NullableSymbol:
-		return isOpen(s.Underlying)
+		return has(s.Underlying)
 	case *ArraySymbol:
-		return s.elementSymbol != nil && isOpen(s.elementSymbol)
+		return has(s.elementSymbol)
 	case *MapSymbol:
-		return isOpen(s.Key) || isOpen(s.Value)
+		return has(s.Key) || has(s.Value)
 	case *FunctionSymbol:
-		return s.returnType != nil && isOpen(s.returnType) || slices.ContainsFunc(s.paramTypes, isOpen)
+		return has(s.returnType) || slices.ContainsFunc(s.paramTypes, has)
 	case *StructDefSymbol:
-		return slices.ContainsFunc(s.InstantiatedTypes, isOpen)
+		return slices.ContainsFunc(s.InstantiatedTypes, has)
+	case *StructInstanceSymbol:
+		return has(s.Def)
+	case *AsyncSymbol:
+		return has(s.Underlying)
 	}
 	return false
 }

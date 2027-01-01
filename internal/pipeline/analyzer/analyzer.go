@@ -46,7 +46,7 @@ type Analyzer struct {
 	importedModuleIDs   map[*ast.ImportStatement]string
 	privates            map[string]bool
 	unwrappedPipeArgs   map[ast.Node]symbol.Symbol
-	expectedTypeStack   []symbol.Symbol
+	expectedTypeStack   []expectation
 	// returns has an entry for each function around what is analyzed.
 	returns            []functionReturns
 	streamStageTypes   map[*ast.StreamPipeExpression]symbol.Symbol
@@ -125,7 +125,7 @@ func New(globalEnv *environment.Environment) *Analyzer {
 		checkedForNil:          make(map[*ast.Identifier]bool),
 		privates:               make(map[string]bool),
 		unwrappedPipeArgs:      make(map[ast.Node]symbol.Symbol),
-		expectedTypeStack:      make([]symbol.Symbol, 0),
+		expectedTypeStack:      make([]expectation, 0),
 		streamStageTypes:       make(map[*ast.StreamPipeExpression]symbol.Symbol),
 		topLevelAwaitAsync:     make(map[ast.Node]bool),
 		resolvedCallArgs:       make(map[*ast.CallExpression][]callArgSource),
@@ -147,8 +147,14 @@ func New(globalEnv *environment.Environment) *Analyzer {
 	return analyzer
 }
 
-func (a *Analyzer) pushExpectedType(sym symbol.Symbol) {
-	a.expectedTypeStack = append(a.expectedTypeStack, sym)
+// expectation is the type that a place asks for, and what is in that place.
+type expectation struct {
+	typ  symbol.Symbol
+	node ast.Node
+}
+
+func (a *Analyzer) pushExpectedType(sym symbol.Symbol, node ast.Node) {
+	a.expectedTypeStack = append(a.expectedTypeStack, expectation{sym, node})
 }
 
 func (a *Analyzer) popExpectedType() {
@@ -159,7 +165,18 @@ func (a *Analyzer) popExpectedType() {
 
 func (a *Analyzer) peekExpectedType() symbol.Symbol {
 	if len(a.expectedTypeStack) > 0 {
-		return a.expectedTypeStack[len(a.expectedTypeStack)-1]
+		return a.expectedTypeStack[len(a.expectedTypeStack)-1].typ
+	}
+	return nil
+}
+
+// expectedTypeOf returns the type that the place of node asks for, or nil. In
+// contrast to peekExpectedType, it isn't that of something around node.
+func (a *Analyzer) expectedTypeOf(node ast.Node) symbol.Symbol {
+	if len(a.expectedTypeStack) > 0 {
+		if last := a.expectedTypeStack[len(a.expectedTypeStack)-1]; last.node == node {
+			return last.typ
+		}
 	}
 	return nil
 }
@@ -170,7 +187,7 @@ func (a *Analyzer) analyzeExpecting(node ast.Node, expected symbol.Symbol) symbo
 	if nullable, ok := expected.(*symbol.NullableSymbol); ok {
 		expected = nullable.Underlying
 	}
-	a.pushExpectedType(expected)
+	a.pushExpectedType(expected, node)
 	defer a.popExpectedType()
 	return a.analyze(node)
 }
@@ -1197,7 +1214,7 @@ func (a *Analyzer) analyzeLetStatement(n *ast.LetStatement) symbol.Symbol {
 
 	if n.Value != nil {
 		if hasExplicitType {
-			a.pushExpectedType(explicitType)
+			a.pushExpectedType(explicitType, n.Value)
 		}
 		if fnLit, ok := n.Value.(*ast.FunctionLiteral); ok && fnLit.IsMemo {
 			a.memoBindingAllowed = true
@@ -1334,7 +1351,7 @@ func (a *Analyzer) analyzeConstStatement(n *ast.ConstStatement) symbol.Symbol {
 
 	if n.Value != nil {
 		if hasExplicitType {
-			a.pushExpectedType(explicitType)
+			a.pushExpectedType(explicitType, n.Value)
 		}
 		if fnLit, ok := n.Value.(*ast.FunctionLiteral); ok && fnLit.IsMemo {
 			a.memoBindingAllowed = true
@@ -1730,7 +1747,7 @@ func (a *Analyzer) analyzeReturnStatement(n *ast.ReturnStatement) symbol.Symbol 
 		if inFunction {
 			expected = a.returns[len(a.returns)-1].expected
 		}
-		a.pushExpectedType(expected)
+		a.pushExpectedType(expected, n.ReturnValue)
 		value = a.analyzeTopLevelValue(n.ReturnValue)
 		a.popExpectedType()
 	}
@@ -1746,11 +1763,15 @@ func (a *Analyzer) analyzeReturnStatement(n *ast.ReturnStatement) symbol.Symbol 
 func (a *Analyzer) analyzeAssignStatement(n *ast.AssignStatement) symbol.Symbol {
 	var sym symbol.Symbol
 	sym = symbol.AnySymbol()
+	entry, exists := a.findVarSymbolInScope(n.Name.Value)
 	if n.Value != nil {
-		sym = a.analyze(n.Value)
+		var expected symbol.Symbol
+		if exists {
+			expected = symbol.WithoutActive(entry.Sym)
+		}
+		sym = a.analyzeExpecting(n.Value, expected)
 	}
 
-	entry, exists := a.findVarSymbolInScope(n.Name.Value)
 	if !exists {
 		a.reportError(n.Token, fmt.Sprintf("semantic error: undeclared variable '%s'. Use 'let' to declare it.", n.Name.Value))
 	} else if entry.IsConstant {
@@ -2375,8 +2396,9 @@ func (a *Analyzer) analyzeIfExpression(n *ast.IfExpression) symbol.Symbol {
 		return symbol.AnySymbol()
 	}
 	var branches []symbol.Symbol
+	expected := a.expectedTypeOf(n)
 	a.analyzeConditional(n, func(block *ast.BlockStatement) symbol.Symbol {
-		value := a.analyzeBranchValue(block)
+		value := a.analyzeBranchValue(block, expected)
 		if value != nil {
 			branches = append(branches, value)
 		}
@@ -2399,7 +2421,7 @@ func (a *Analyzer) analyzeIfExpression(n *ast.IfExpression) symbol.Symbol {
 
 // analyzeBranchValue analyzes a branch of an if whose value something uses. It
 // gives nil for a branch that returns, and so has no value.
-func (a *Analyzer) analyzeBranchValue(block *ast.BlockStatement) symbol.Symbol {
+func (a *Analyzer) analyzeBranchValue(block *ast.BlockStatement, expected symbol.Symbol) symbol.Symbol {
 	if ast.GuaranteesReturn(block) {
 		a.analyzeBlockStatement(block)
 		return nil
@@ -2409,6 +2431,10 @@ func (a *Analyzer) analyzeBranchValue(block *ast.BlockStatement) symbol.Symbol {
 	for i, statement := range block.Statements {
 		last, isExpression := statement.(*ast.ExpressionStatement)
 		if i == len(block.Statements)-1 && isExpression {
+			if expected != nil {
+				a.pushExpectedType(expected, last.Expression)
+				defer a.popExpectedType()
+			}
 			value := a.analyze(last.Expression)
 			if def, ok := value.(*symbol.StructDefSymbol); ok && def.Name == "Nothing" {
 				break
@@ -2618,6 +2644,7 @@ func (a *Analyzer) analyzeCallExpression(n *ast.CallExpression) symbol.Symbol {
 		argsToCheck = n.Arguments
 	}
 
+	fits := len(argsToCheck) == len(fnSymbol.ParamTypes())
 	inferredTypes := make(map[string]symbol.Symbol)
 	hasTypeArguments := len(n.TypeArguments) > 0 && len(n.TypeArguments) == len(fnSymbol.TypeParameters)
 	if hasTypeArguments {
@@ -2642,13 +2669,13 @@ func (a *Analyzer) analyzeCallExpression(n *ast.CallExpression) symbol.Symbol {
 					for j, before := range argsToCheck[:i] {
 						if !isEmptyLiteral(before) && !isDefault(before) {
 							// A conflict is reported below.
-							_ = inferTypes(fnSymbol.ParamTypes()[j], argSymbols[j], known)
+							_ = symbol.Infer(fnSymbol.ParamTypes()[j], argSymbols[j], known)
 						}
 					}
 				}
 				expectedArgType = instantiate(expectedArgType, fnSymbol, known)
 			}
-			a.pushExpectedType(expectedArgType)
+			a.pushExpectedType(expectedArgType, arg)
 		}
 
 		// preArgs holds arguments a struct-overload tiebreak already analyzed;
@@ -2686,14 +2713,32 @@ func (a *Analyzer) analyzeCallExpression(n *ast.CallExpression) symbol.Symbol {
 				a.reportError(n.Token, fmt.Sprintf("arity error: expected %d generic type arguments, got %d", len(fnSymbol.TypeParameters), len(n.TypeArguments)))
 			}
 		} else {
+			infer := func(i int) {
+				if err := symbol.Infer(fnSymbol.ParamTypes()[i], argSymbols[i], inferredTypes); err != nil {
+					fits = false
+					a.reportError(n.Token, fmt.Sprintf("type inference error: %v", err))
+				}
+			}
+			var generic []int
 			for i := range argsToCheck {
-				// An empty literal says nothing about the types.
-				if i < len(fnSymbol.ParamTypes()) && !isEmptyLiteral(argsToCheck[i]) && !isDefault(argsToCheck[i]) {
-					expectedType := fnSymbol.ParamTypes()[i]
-					err := inferTypes(expectedType, argSymbols[i], inferredTypes)
-					if err != nil {
-						a.reportError(n.Token, fmt.Sprintf("type inference error: %v", err))
-					}
+				// An empty literal says nothing about the types, and a generic
+				// function depends on what the others say.
+				if i >= len(fnSymbol.ParamTypes()) || isEmptyLiteral(argsToCheck[i]) || isDefault(argsToCheck[i]) {
+					continue
+				}
+				if function, ok := argSymbols[i].(*symbol.FunctionSymbol); ok && len(function.TypeParameters) > 0 {
+					generic = append(generic, i)
+					continue
+				}
+				infer(i)
+			}
+			for _, i := range generic {
+				infer(i)
+			}
+			a.inferFromPlace(n, fnSymbol, inferredTypes)
+			for i, sym := range argSymbols {
+				if i < len(fnSymbol.ParamTypes()) && sym.Type() == environment.ANY_OBJ {
+					symbol.InferAny(fnSymbol.ParamTypes()[i], inferredTypes)
 				}
 			}
 		}
@@ -2712,6 +2757,7 @@ func (a *Analyzer) analyzeCallExpression(n *ast.CallExpression) symbol.Symbol {
 		if i < len(fnSymbol.ParamTypes()) && !isDefault(argsToCheck[i]) {
 			expectedType := fnSymbol.ParamTypes()[i]
 			if !instantiate(expectedType, fnSymbol, inferredTypes).Equals(argSymbol) {
+				fits = false
 				finalExpected := symbol.Substitute(expectedType, inferredTypes)
 				a.reportError(n.Token, fmt.Sprintf("type error: argument %d expected %s, got %s", i+1, finalExpected.String(), argSymbol.String()))
 			}
@@ -2719,6 +2765,10 @@ func (a *Analyzer) analyzeCallExpression(n *ast.CallExpression) symbol.Symbol {
 	}
 
 	if fnSymbol.ReturnType() != nil {
+		if unknown := unknownIn(fnSymbol, inferredTypes); unknown != "" && fits {
+			a.reportUnknownType(n, fnSymbol, unknown)
+			return symbol.AnySymbol()
+		}
 		return instantiate(fnSymbol.ReturnType(), fnSymbol, inferredTypes)
 	}
 

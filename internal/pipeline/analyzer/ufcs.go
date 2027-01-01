@@ -243,7 +243,7 @@ func (a *Analyzer) structUFCSCandidates(methodName string, receiverType symbol.S
 // actually declares type parameters, which is why this does too: a struct
 // field's function type never has TypeParameters, so inferring against one
 // would bind a stray generic freely and claim a match that isn't there.
-// inferTypes/Substitute are pure and report nothing, so this is
+// Infer and Substitute are pure and report nothing, so this is
 // side-effect free.
 func callMatches(fn *symbol.FunctionSymbol, argSymbols []symbol.Symbol, literal *ast.FunctionLiteral) bool {
 	params := fn.ParamTypes()
@@ -268,7 +268,7 @@ func callMatches(fn *symbol.FunctionSymbol, argSymbols []symbol.Symbol, literal 
 		if argSymbols[i] == nil {
 			return false
 		}
-		if err := inferTypes(param, argSymbols[i], inferred); err != nil {
+		if err := symbol.Infer(param, argSymbols[i], inferred); err != nil {
 			return false
 		}
 	}
